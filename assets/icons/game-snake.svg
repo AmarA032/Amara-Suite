@@ -1,0 +1,16 @@
+<!-- Amara Suite: yılan simgesi (Lucide çizgisine uygun, özgün çizim) -->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M3 20h10.5a3.5 3.5 0 0 0 0-7h-5a3.5 3.5 0 0 1 0-7H16" />
+  <circle cx="18" cy="6" r="2" />
+  <path d="M20 6h2" />
+</svg>

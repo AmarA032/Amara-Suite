@@ -1,0 +1,59 @@
+name: Bug Report
+description: Report a crash, unexpected error, or broken tool in Amara Suite
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Tip: in Amara Suite, **Settings → Report a bug** automatically copies your version, OS, and last error log to your clipboard.
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: App report / Error details
+      description: Paste the output from "Settings → Report a bug" (or write your OS and Amara Suite version).
+      placeholder: |
+        Amara Suite 3.0.0 · Windows 11 · Python 3.13 · en
+        ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: tool
+    attributes:
+      label: Affected tool / area
+      options:
+        - General / Startup / UI
+        - Video Download
+        - Codec Converter
+        - File Compressor
+        - Cut & Trim Studio
+        - Speed & Loop
+        - Vertical Video (9:16)
+        - GIF Studio
+        - FPS Booster (RIFE)
+        - AI Upscaler (Real-ESRGAN)
+        - AI Subtitles (Whisper)
+        - Vocal Splitter (MDX-Net)
+        - AI Voice Enhance (Denoise / De-Reverb)
+        - Audio Normalize
+        - Background Remover (RVM / BiRefNet / MODNet)
+        - Magic Eraser (LaMa Inpainting)
+        - Image Tools
+        - Utilities / Fun
+        - Auto-Updater / Installer
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: What happened & steps to reproduce
+      description: Briefly describe what you did, what you expected, and what happened instead.
+      placeholder: |
+        1. Dropped an MP4 file into...
+        2. Clicked...
+        3. Saw error...
+    validations:
+      required: true

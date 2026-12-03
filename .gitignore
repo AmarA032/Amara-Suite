@@ -1,0 +1,38 @@
+# Gizli imza anahtarı ve eski lisanslar — ASLA yükleme
+keys/
+
+# Derleme ve paket çıktıları
+build/
+dist/
+dist_*/
+*.spec
+
+# Python ortamı ve önbellek
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Geliştirici / araç çalışma klasörleri ve iç notlar
+.claude/
+.superpowers/
+docs/
+
+# Büyük medya ve eski pazarlama arşivleri (repoyu şişirmesin)
+marketing/_eski_*/
+marketing/shorts/
+marketing/*.mp4
+*.mp4
+*.mkv
+*.mov
+*.zip
+*.tar.gz
+*.exe
+*.sig
+
+# İşletim sistemi artıkları
+.DS_Store
+Thumbs.db
+desktop.ini

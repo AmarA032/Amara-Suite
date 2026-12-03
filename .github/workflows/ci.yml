@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  syntax-and-locales:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Check Python syntax & locale key parity
+        run: |
+          python - <<'PY'
+          import json, pathlib, py_compile
+
+          py_files = (
+              list(pathlib.Path("amara").rglob("*.py"))
+              + list(pathlib.Path("tools").rglob("*.py"))
+              + [pathlib.Path("Main.py"), pathlib.Path("installer/setup_main.py")]
+          )
+          for f in py_files:
+              py_compile.compile(str(f), doraise=True)
+          print(f"Syntax OK: {len(py_files)} files")
+
+          locales = {}
+          for p in sorted(pathlib.Path("locales").glob("*.json")):
+              locales[p.stem] = set(json.loads(p.read_text(encoding="utf-8")).keys())
+          base = locales["en"]
+          for code, keys in locales.items():
+              missing, extra = base - keys, keys - base
+              assert not missing and not extra, f"{code}: missing={missing}, extra={extra}"
+          print(f"Locales OK: {len(locales)} languages, {len(base)} keys each")
+          PY
+
+  selftest:
+    needs: syntax-and-locales
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install Linux Qt & FFmpeg system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg libegl1 libgl1 libxkbcommon0 libdbus-1-3 libxcb-cursor0 libfontconfig1
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+      - name: Run built-in Amara Suite self-test
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+          AMARA_SELFTEST: selftest_report.txt
+        run: |
+          python Main.py
+          cat selftest_report.txt
+          python - <<'PY'
+          import pathlib
+          lines = pathlib.Path("selftest_report.txt").read_text(encoding="utf-8").splitlines()
+          bad = [l for l in lines if "ERROR" in l or "FAIL" in l]
+          assert not bad, f"Self-test failures:\n" + "\n".join(bad)
+          assert any(l.startswith("version: ") for l in lines), "Missing version line"
+          print(f"Self-test passed ({len(lines)} checks)")
+          PY

@@ -1,0 +1,89 @@
+# Changelog
+
+All notable changes to **Amara Suite** are documented in this file.
+
+---
+
+## [3.0.0] — Free & Open Source
+
+Amara Suite is now **100% free and open source under the GNU GPL v3.0 license**, bringing **27 offline tools** with three major new AI upgrades.
+
+### Added
+- **Magic Eraser (AI Object & Watermark Remover):** Brush over unwanted objects, people, text, or watermarks in photos — powered locally by **LaMa Inpainting** (ONNX) with undoable mask canvas, context-aware high-resolution blending, and live before/after comparison.
+- **AI Voice Enhance (Noise & Reverb Remover):** Studio-grade offline speech cleaning for audio and video (lossless video copy): 48 kHz full-band noise suppression via **DeepFilterNet 3**, room echo removal via **UVR Reverb HQ (MDX-Net)**, plus a one-click **Studio** mode with EBU R128 loudness normalization.
+- **Robust Video Matting (RVM, GPL-3.0):** Now enabled thanks to going GPL-3.0 — temporal-memory video background removal in Background Remover for dramatically smoother hair and motion edges (50+ FPS on GPU).
+- Official GNU GPL v3.0 [`LICENSE`](LICENSE), rewritten [`README.md`](README.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`SECURITY.md`](SECURITY.md), `.github/FUNDING.yml`, issue/PR templates, and GitHub Actions CI.
+
+### Changed
+- Removed all Pro paywalls, license keys, and weekly trial limits — all 27 tools are completely free and unlimited.
+- Replaced the Settings license card with an **Open source · GPL-3.0** card linking to GitHub and optional Buy Me a Coffee support.
+- Pointed **Settings → Report a bug** directly to GitHub Issues.
+- Simplified Windows and Linux build pipelines into a single unified free release (preserving Ed25519 `.sig` update signature verification).
+- Made the data directory shown in **Settings → About** cross-platform across Windows and Linux.
+- Updated `What's new`, `THIRD_PARTY_NOTICES.txt`, and all 10 locales (`en`, `tr`, `de`, `es`, `fr`, `ru`, `ar`, `zh`, `ja`, `ko`).
+
+### Fixed
+- Added missing home action descriptions (`act.speed`, `act.vertical`) across all 10 languages.
+- Fixed Qt mnemonic ampersand swallowing in the English Settings support button.
+
+---
+
+## [2.2.0]
+
+### Added
+- **Speed & Loop**: speed up or slow down video/audio (0.25×–4×) with pitch preservation, reverse playback, boomerang, and repeat loops.
+- **Vertical Video (9:16)**: landscape-to-vertical conversion with smart subject/motion tracking (MODNet + scene-cut detection), manual framing, or blurred fit.
+- **Shorts-style animated captions** in AI Subtitles: word-by-word ASS captions with customizable font, size, color, outline, position, animation, and live preview.
+- **Quick Search (`Ctrl+K`)**: accent-insensitive command palette for tools and recent files.
+- **GIF Studio live preview**: looping playback, dual-handle filmstrip range bar, quick duration chips, Discord fit, and file size estimation.
+- **Saved Presets** per tool with one-click undo on delete.
+- **Result Card workflow**: send output directly to another tool, drag straight into Discord or folders, or copy to clipboard.
+- Morphing page transitions, result card expansion with self-drawing checkmarks, rolling numbers, in-app confirmation dialogs, and click-to-skip Horizon intro.
+- Accessibility pass: WCAG-checked contrast across all themes, keyboard file selection (`Tab`, `Enter`, `Ctrl+O`), screen reader labels, actionable error hints, and Windows reduced-motion / high-contrast detection on first run.
+
+### Fixed
+- Fixed UwU and light themes turning grey after toggling Horizon mode.
+- Fixed small popup windows flashing when opening GIF Studio for the first time.
+- Fixed minor timestamp rounding display (e.g., `4.3 s` showing as `4.2 s`).
+
+---
+
+## [2.1.2]
+
+### Added
+- Custom frameless window with integrated minimize, maximize (including Windows 11 Snap Layouts), and close controls (optional **System title bar** toggle in Settings).
+- Subtle Horizon breathing while jobs run, sidebar dimming during drag-and-drop, smooth window fade-out on close, and auto-hiding scrollbars.
+
+---
+
+## [2.1.1]
+
+### Added
+- Three new Fun tools: **Name Wheel**, **Minesweeper**, and **Snake**.
+- **Sound style** switch in Settings (cinematic New vs. Classic clicks).
+- **Report a bug** shortcut in Settings that copies diagnostics and version info.
+- Self-updating on Linux (`install.sh` + signed `.tar.gz` atomic swap).
+- Automatic on-demand Deno runtime setup for YouTube downloads.
+- Uninstall option to also clean up downloaded helpers and AI models.
+
+### Fixed
+- Compressor presets now preserve source resolution, frame rate, and audio instead of downscaling.
+- Fixed `LD_LIBRARY_PATH` inheritance breaking system FFmpeg on packaged Linux builds.
+
+---
+
+## [2.1.0] — Horizon
+
+### Added
+- **Horizon ("Ufuk") Mode**: deep black OpenGL glowing planet edge reacting to mouse movement, file colors, and live audio, plus refractive glass drop zones and Calm mode.
+- **Home screen** redesigned around smart drag-and-drop file action suggestions.
+- New local AI tools: **AI Subtitles** (`whisper.cpp`), **AI Upscaler** (Real-ESRGAN via ONNX Runtime without PyTorch), **Background Remover** (photo & video), and **Vocal Splitter** (MDX-Net).
+- Real timeline **Cut & Trim Studio** with filmstrip, waveform, glass loupe, split/remove, and undo/redo.
+- Default **Convert to H.264** option in Video Download for Premiere Pro & After Effects compatibility.
+- Full **Linux (64-bit)** support.
+
+---
+
+## [2.0.0]
+
+- Complete rewrite in PySide6 with editorial design language, 10-language instant i18n, GPU hardware encoding (NVENC / AMF / QuickSync), non-blocking job architecture with cancellation, and signed auto-updates.

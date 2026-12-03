@@ -1,0 +1,75 @@
+Amara Suite - open-source and third-party software notices
+==========================================================
+
+Amara Suite is free and open-source software licensed under the GNU General Public
+License v3.0 (GPL-3.0, see GPL-3.0.txt and LICENSE in the repository).
+Source code: https://github.com/AmarA032/Amara-Suite
+
+It includes the open-source components below, each under its own license.
+Full license texts are in this folder.
+
+Qt / PySide6 (LGPL-3.0)
+-----------------------
+This application uses Qt 6 and Qt for Python (PySide6) under the GNU Lesser General Public
+License v3 (LGPL-3.0, see LGPL-3.0.txt and GPL-3.0.txt). Qt and PySide6 are not modified.
+They are dynamically linked: their DLLs and Python modules are separate files in the
+"_internal\PySide6" and "_internal\shiboken6" folders of the installation, and you may
+replace them with your own (compatible) builds. The complete source code of Qt and PySide6
+is available at https://download.qt.io/ and https://code.qt.io/ .
+Qt is a trademark of The Qt Company Ltd.
+
+Components
+----------
+- Qt for Python (PySide6) + Qt 6 6.12.0 - LGPL-3.0 - https://download.qt.io/official_releases/QtForPython/
+- Qt for Python Addons (QtMultimedia) 6.12.0 - LGPL-3.0 - https://code.qt.io/cgit/pyside/pyside-setup.git/
+- Shiboken6 6.12.0 - LGPL-3.0 - https://code.qt.io/cgit/pyside/pyside-setup.git/
+- Pillow 13.0.0 - MIT-CMU (HPND) - https://github.com/python-pillow/Pillow  [Pillow-LICENSE]
+- yt-dlp 2026.10.26 - Unlicense - https://github.com/yt-dlp/yt-dlp  [yt-dlp-LICENSE]
+- yt-dlp-ejs (YouTube challenge solver scripts, bundles meriyah and astring) 0.8.0 - Unlicense / ISC (meriyah) / MIT (astring) - https://github.com/yt-dlp/ejs  [yt-dlp-ejs-LICENSE]
+- python-qrcode 8.2 - BSD-3-Clause - https://github.com/lincolnloop/python-qrcode  [python-qrcode-LICENSE]
+- pynput 1.8.2 - LGPL-3.0 - https://github.com/moses-palmer/pynput  [pynput-COPYING.LGPL]
+- six 1.17.0 - MIT - https://github.com/benjaminp/six  [six-LICENSE]
+- colorama 0.4.6 - BSD-3-Clause - https://github.com/tartley/colorama  [colorama-LICENSE.txt]
+- NumPy 2.5.4 - BSD-3-Clause - https://github.com/numpy/numpy  [NumPy-LICENSE.txt, NumPy-COPYING, NumPy-LICENSE, NumPy-dragon4_LICENSE.txt, NumPy-LICENSE.md]
+- ONNX Runtime (DirectML) 1.24.4 - MIT - https://github.com/microsoft/onnxruntime  [ONNX-LICENSE, ONNX-ThirdPartyNotices.txt]
+- FlatBuffers 25.12.19 - Apache-2.0 - https://github.com/google/flatbuffers
+- Protocol Buffers 7.36.2 - BSD-3-Clause - https://github.com/protocolbuffers/protobuf  [Protocol-LICENSE]
+- packaging 26.3 - Apache-2.0 / BSD-2-Clause - https://github.com/pypa/packaging  [packaging-LICENSE, packaging-LICENSE.APACHE, packaging-LICENSE.BSD]
+- Python runtime - PSF License - https://www.python.org  [PSF-LICENSE.txt]
+- PyInstaller bootloader - GPL-2.0 with bootloader exception
+- Montserrat font - SIL Open Font License 1.1 - https://github.com/JulietaUla/Montserrat  [OFL-Montserrat.txt]
+- Lucide icons - ISC License - https://lucide.dev  [LICENSE-lucide.txt]
+- "Amara Display" font - a Modified Version of Playfair Display (static weights generated from the variable
+  font, renamed because "Playfair Display" is a Reserved Font Name) - SIL Open Font License 1.1 -
+  https://github.com/clauseggers/Playfair  [OFL-PlayfairDisplay.txt]
+
+Optional components downloaded at runtime only if the user asks (not included in the installer)
+-----------------------------------------------------------------------------------------------
+- FFmpeg (essentials build by gyan.dev) - GPL-3.0 - https://ffmpeg.org / https://www.gyan.dev/ffmpeg/builds/
+  Runs as a separate program; source: https://github.com/FFmpeg/FFmpeg
+- rife-ncnn-vulkan + RIFE models - MIT - https://github.com/nihui/rife-ncnn-vulkan
+- Deno (JavaScript runtime used by yt-dlp for YouTube links; fetched on the first YouTube download only if no
+  JavaScript runtime is installed) - MIT - https://github.com/denoland/deno
+- whisper.cpp / ggml (speech engine for AI Subtitles) - MIT - https://github.com/ggml-org/whisper.cpp
+- Whisper models (OpenAI, converted by ggml-org) - MIT - https://huggingface.co/ggerganov/whisper.cpp
+- Silero VAD model - MIT - https://github.com/snakers4/silero-vad
+- Vocal Splitter models: Kim_Vocal_2 and UVR-MDX-NET-Inst_HQ_3 (Ultimate Vocal Remover project) - MIT -
+  https://github.com/TRvlvr/model_repo / https://github.com/Anjok07/ultimatevocalremovergui
+- Vocal Splitter 4-part mode: kuielab_a_drums / kuielab_a_bass (KUIELab-MDX-Net, Music Demixing Challenge
+  2021) - MIT - https://github.com/kuielab/mdx-net-submission (files from https://github.com/TRvlvr/model_repo)
+- Background Remover models: IS-Net general use (Apache-2.0, https://github.com/xuebinqin/DIS),
+  Silueta (rembg, MIT, based on U2-Net Apache-2.0, https://github.com/danielgatis/rembg) and
+  BiRefNet lite (MIT, https://github.com/ZhengPeng7/BiRefNet)
+- AI Upscaler models: Real-ESRGAN (realesr-general-x4v3, realesr-animevideov3, RealESRGAN_x4plus,
+  RealESRGAN_x4plus_anime_6B) - BSD-3-Clause - https://github.com/xinntao/Real-ESRGAN
+- Video background model "People (Smooth Video)": Robust Video Matting (RVM, MobileNetV3) - GPL-3.0 -
+  https://github.com/PeterL1n/RobustVideoMatting
+- Video background model "People (MODNet)": MODNet (portrait matting) - Apache-2.0 - https://github.com/ZHKKKe/MODNet
+  (ONNX export downloaded from https://huggingface.co/Xenova/modnet, Apache-2.0). Video "Any subject" uses the
+  IS-Net model listed above.
+- Magic Eraser model: LaMa (Large Mask Inpainting) - Apache-2.0 - https://github.com/advimman/lama
+  (ONNX export from https://huggingface.co/Carve/LaMa-ONNX, Apache-2.0)
+- AI Voice Enhance (Noise Suppression): DeepFilterNet 3 (deep-filter CLI) - MIT / Apache-2.0 -
+  https://github.com/Rikorose/DeepFilterNet
+- AI Voice Enhance (De-Reverb): Reverb_HQ_By_FoxJoy (MDX-Net, Ultimate Vocal Remover model repo) - MIT -
+  https://github.com/TRvlvr/model_repo
