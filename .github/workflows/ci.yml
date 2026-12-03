@@ -55,7 +55,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg libegl1 libgl1 libxkbcommon0 libdbus-1-3 libxcb-cursor0 libfontconfig1
+          sudo apt-get install -y --no-install-recommends ffmpeg xvfb libegl1 libgl1 libxkbcommon0 libdbus-1-3 libxcb-cursor0 libfontconfig1
       - name: Install Python dependencies
         run: pip install -r requirements.txt
       - name: Run built-in Amara Suite self-test
@@ -64,7 +64,11 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           AMARA_SELFTEST: selftest_report.txt
         run: |
-          python Main.py
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            xvfb-run -a python Main.py
+          else
+            python Main.py
+          fi
           cat selftest_report.txt
           python - <<'PY'
           import pathlib
