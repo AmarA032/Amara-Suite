@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Amara Suite | Offline Media &amp; AI Desktop Studio</title>
-  <meta name="description" content="27 offline desktop tools for video, audio, and images on Windows and Linux. Free and open source under GNU GPL v3.0 with optional on-demand AI models." />
-  <meta name="theme-color" content="#0b0c0e" />
+  <meta name="description" content="27 offline desktop tools for video, audio, and images on Windows and Linux. Free and open source under GNU GPL v3.0." />
+  <meta name="theme-color" content="#06070a" />
 
   <meta property="og:type" content="website" />
   <meta property="og:title" content="Amara Suite | Offline Media &amp; AI Desktop Studio" />
@@ -19,24 +19,37 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/style.css" />
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
 </head>
 <body>
-  <a class="skip-link" href="#main" data-i18n="skip_content">Skip to main content</a>
+  <a class="skip-link" href="#ch-1" data-i18n="skip_content">Skip to content</a>
 
-  <header class="site-header">
-    <div class="wrap header-inner">
-      <a href="#main" class="brand-mark">
+  <!-- Fixed Full-Viewport Three.js Stage (Studio Monolith + 3D Horizon) -->
+  <canvas id="stage-3d" aria-hidden="true"></canvas>
+
+  <!-- Minimal Fixed Topbar -->
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a href="#ch-1" class="brand">
         <span class="brand-name">Amara Suite</span>
         <span class="brand-ver" id="header-version">v3.0.0</span>
       </a>
 
-      <nav class="desktop-nav" aria-label="Primary navigation">
-        <a class="nav-link" href="#tools" data-i18n="nav_tools">Tools</a>
-        <a class="nav-link" href="#architecture" data-i18n="nav_specs">Architecture</a>
-        <a class="nav-link" href="https://github.com/AmarA032/Amara-Suite" target="_blank" rel="noopener" id="nav-gh-link" data-i18n="nav_github">GitHub</a>
-      </nav>
+      <nav class="topbar-controls" aria-label="Primary navigation">
+        <a href="#ch-4" class="topbar-link" data-i18n="nav_ch4">Tools</a>
+        <a href="#ch-5" class="topbar-link" data-i18n="nav_ch5">Download</a>
+        <a href="https://github.com/AmarA032/Amara-Suite" target="_blank" rel="noopener" class="topbar-link" data-i18n="nav_github">GitHub</a>
 
-      <div class="header-right">
+        <button type="button" class="ctrl-btn" id="motion-toggle" aria-pressed="false" data-i18n="motion_pause">Pause 3D</button>
+
         <div class="lang-group" role="group" aria-label="Language">
           <button type="button" class="lang-btn" data-lang="en" aria-pressed="true">EN</button>
           <button type="button" class="lang-btn" data-lang="tr" aria-pressed="false">TR</button>
@@ -45,108 +58,118 @@
         <button type="button" class="menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="mobile-drawer" data-i18n="nav_menu">
           Menu
         </button>
-      </div>
+      </nav>
     </div>
 
     <nav class="mobile-drawer" id="mobile-drawer" aria-label="Mobile navigation" hidden>
       <div class="wrap mobile-drawer-inner">
-        <a href="#tools" data-i18n="nav_tools">Tools</a>
-        <a href="#architecture" data-i18n="nav_specs">Architecture</a>
+        <a href="#ch-1" data-i18n="nav_ch1">Intro</a>
+        <a href="#ch-2" data-i18n="nav_ch2">Local</a>
+        <a href="#ch-3" data-i18n="nav_ch3">151 MB</a>
+        <a href="#ch-4" data-i18n="nav_ch4">Tools</a>
+        <a href="#ch-5" data-i18n="nav_ch5">Download</a>
         <a href="https://github.com/AmarA032/Amara-Suite" target="_blank" rel="noopener" data-i18n="nav_github">GitHub</a>
-        <a href="https://amara032.itch.io/amara-suite" target="_blank" rel="noopener" data-i18n="dl_itch">itch.io</a>
       </div>
     </nav>
   </header>
 
-  <main id="main">
-    <!-- Band 1: Asymmetric Editorial Hero + Framed Real App Screenshot -->
-    <section class="hero" aria-labelledby="hero-heading">
-      <canvas id="horizon-canvas" aria-hidden="true"></canvas>
+  <!-- Right-Edge Vertical Chapter Scrubber -->
+  <nav class="chapter-rail" aria-label="Scene chapters">
+    <button type="button" class="rail-btn" data-target="ch-1" aria-current="step">01</button>
+    <button type="button" class="rail-btn" data-target="ch-2">02</button>
+    <button type="button" class="rail-btn" data-target="ch-3">03</button>
+    <button type="button" class="rail-btn" data-target="ch-4">04</button>
+    <button type="button" class="rail-btn" data-target="ch-5">05</button>
+  </nav>
 
-      <div class="wrap hero-inner">
-        <div class="hero-copy">
-          <h1 id="hero-heading" data-i18n="hero_h1">One offline desktop studio for video, audio, and images.</h1>
-          <p class="hero-lead" data-i18n="hero_sub">
-            Amara Suite brings 27 local tools into a single Windows and Linux application. Built with FFmpeg and ONNX Runtime, free under GNU GPL v3.0, with no account and no telemetry.
+  <main id="main">
+    <!-- Chapter 01: Opening Wide Shot -->
+    <section class="chapter is-active" id="ch-1" aria-labelledby="h1-main">
+      <div class="wrap">
+        <div class="story-block">
+          <p class="ch-num" data-i18n="ch1_num">01 / Studio</p>
+          <h1 id="h1-main" data-i18n="ch1_h1">One offline studio for video, audio, and images.</h1>
+          <p class="story-lead" data-i18n="ch1_p">
+            27 local tools built on FFmpeg and ONNX Runtime for Windows and Linux. Free under GNU GPL v3.0, without accounts or telemetry.
           </p>
 
           <p class="os-note" id="mobile-os-note" hidden></p>
 
-          <div class="hero-actions">
-            <a href="https://github.com/AmarA032/Amara-Suite/releases/download/v3.0.0/Amara.Suite.Setup.exe" class="btn-primary" id="primary-dl">
-              <span id="primary-dl-text">Download for Windows</span>
-              <span class="btn-size" id="primary-dl-size">151 MB</span>
+          <div class="cta-row">
+            <a href="https://github.com/AmarA032/Amara-Suite/releases/download/v3.0.0/Amara.Suite.Setup.exe" class="btn-primary" id="hero-dl">
+              <span id="hero-dl-text">Download for Windows</span>
+              <span class="btn-size" id="hero-dl-size">151 MB</span>
             </a>
             <a href="https://github.com/AmarA032/Amara-Suite" target="_blank" rel="noopener" class="btn-secondary" data-i18n="link_source">
-              Source on GitHub
+              Source Code
             </a>
           </div>
 
-          <div class="hero-meta-row">
-            <a href="https://github.com/AmarA032/Amara-Suite/releases/download/v3.0.0/Amara-Suite-3.0.0-linux-x64.tar.gz" class="text-link" id="alt-dl-link">Linux .tar.gz (117 MB)</a>
+          <div class="meta-row">
+            <a href="https://github.com/AmarA032/Amara-Suite/releases/download/v3.0.0/Amara-Suite-3.0.0-linux-x64.tar.gz" class="text-link" id="hero-alt-dl">Linux .tar.gz (117 MB)</a>
             <button type="button" class="text-btn mono" id="hero-sha-btn">Copy SHA-256</button>
             <a href="https://amara032.itch.io/amara-suite" target="_blank" rel="noopener" class="text-link" data-i18n="dl_itch">itch.io</a>
           </div>
+
+          <p class="scroll-cue" data-i18n="ch1_cue">Scroll to fly through the scene, or drag the canvas to inspect.</p>
           <span class="sr-only" id="live-announce" aria-live="polite"></span>
-        </div>
-
-        <div class="hero-visual">
-          <div class="shot-frame">
-            <img
-              id="hero-shot"
-              src="assets/shots/01_home.webp"
-              alt="Amara Suite home screen with quick drop area and navigation"
-              width="1440"
-              height="900"
-              fetchpriority="high"
-            />
-          </div>
-
-          <div class="shot-controls">
-            <div class="shot-tabs" role="tablist" aria-label="Application screens" id="shot-tabs"></div>
-            <button type="button" class="motion-btn" id="motion-toggle" aria-pressed="false" data-i18n="motion_pause">
-              Pause horizon
-            </button>
-          </div>
         </div>
       </div>
     </section>
 
-    <!-- Band 2: Architectural Index of All 27 Tools -->
-    <section class="band-tools" id="tools" aria-labelledby="tools-heading">
-      <div class="wrap tools-layout">
-        <div class="tools-rail">
-          <h2 id="tools-heading" data-i18n="tools_h2">Twenty-seven tools, four drawers.</h2>
-          <p data-i18n="tools_sub">Everything runs locally on your own disk. Filter by category or search by name or engine.</p>
-
-          <div class="search-field">
-            <label for="tool-search" data-i18n="search_label">Filter tools</label>
-            <input
-              type="search"
-              id="tool-search"
-              class="search-input"
-              autocomplete="off"
-              placeholder="Search tool or engine..."
-            />
-          </div>
-
-          <div class="cat-list" role="group" aria-label="Tool categories" id="cat-list">
-            <button type="button" class="cat-btn" data-cat="all" aria-pressed="true" data-i18n="cat_all">All (27)</button>
-            <button type="button" class="cat-btn" data-cat="video" aria-pressed="false" data-i18n="cat_video">Video (10)</button>
-            <button type="button" class="cat-btn" data-cat="audio" aria-pressed="false" data-i18n="cat_audio">Audio (3)</button>
-            <button type="button" class="cat-btn" data-cat="image" aria-pressed="false" data-i18n="cat_image">Image (4)</button>
-            <button type="button" class="cat-btn" data-cat="tools" aria-pressed="false" data-i18n="cat_tools">Utilities (10)</button>
-          </div>
+    <!-- Chapter 02: Z-Axis Oblique Close-Up (Cut & Trim on Monolith) -->
+    <section class="chapter align-right" id="ch-2" aria-labelledby="h2-local">
+      <div class="wrap">
+        <div class="story-block">
+          <p class="ch-num" data-i18n="ch2_num">02 / Local Engine</p>
+          <h2 id="h2-local" data-i18n="ch2_h2">Twenty-seven tools. Zero cloud.</h2>
+          <p class="story-lead" data-i18n="ch2_p">
+            Download, compress to exact MB limits, cut on a waveform timeline, reframe 9:16 clips, transcribe in 99 languages, and split stems directly on your own hardware.
+          </p>
         </div>
+      </div>
+    </section>
 
-        <div class="tools-index-wrap">
-          <div class="index-header" aria-hidden="true">
-            <span data-i18n="col_tool">Tool</span>
-            <span data-i18n="col_desc">Function</span>
-            <span data-i18n="col_engine">Engine</span>
+    <!-- Chapter 03: Opposite Macro Edge Pass (Magic Eraser on Monolith) -->
+    <section class="chapter" id="ch-3" aria-labelledby="h2-light">
+      <div class="wrap">
+        <div class="story-block">
+          <p class="ch-num" data-i18n="ch3_num">03 / Lightweight</p>
+          <h2 id="h2-light" data-i18n="ch3_h2">151 MB core. Optional AI.</h2>
+          <p class="story-lead" data-i18n="ch3_p">
+            No gigabyte installer. Models for Magic Eraser (LaMa), video matting (RVM), 48 kHz voice cleanup (DeepFilterNet 3), and 4x upscaling download only when you ask, verified by SHA-256.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Chapter 04: Pulled-Back Calm Index of All 27 Tools -->
+    <section class="chapter chapter-tools" id="ch-4" aria-labelledby="h2-tools">
+      <div class="wrap">
+        <div class="tools-sheet">
+          <div class="tools-head">
+            <div>
+              <p class="ch-num" data-i18n="ch4_num">04 / Complete Index</p>
+              <h2 id="h2-tools" data-i18n="ch4_h2">Everything inside.</h2>
+            </div>
           </div>
 
-          <ul class="tools-list" id="tools-list"></ul>
+          <div class="tools-controls">
+            <div class="search-wrap">
+              <label for="tool-search" data-i18n="search_label">Filter tools</label>
+              <input type="search" id="tool-search" class="search-input" autocomplete="off" placeholder="Search tool or engine..." />
+            </div>
+
+            <div class="cat-row" role="group" aria-label="Tool categories" id="cat-list">
+              <button type="button" class="cat-btn" data-cat="all" aria-pressed="true" data-i18n="cat_all">All (27)</button>
+              <button type="button" class="cat-btn" data-cat="video" aria-pressed="false" data-i18n="cat_video">Video (10)</button>
+              <button type="button" class="cat-btn" data-cat="audio" aria-pressed="false" data-i18n="cat_audio">Audio (3)</button>
+              <button type="button" class="cat-btn" data-cat="image" aria-pressed="false" data-i18n="cat_image">Image (4)</button>
+              <button type="button" class="cat-btn" data-cat="tools" aria-pressed="false" data-i18n="cat_tools">Utilities (10)</button>
+            </div>
+          </div>
+
+          <ul class="tools-grid-list" id="tools-list"></ul>
 
           <div class="empty-state" id="tools-empty" hidden>
             <p id="tools-empty-text"></p>
@@ -156,57 +179,33 @@
       </div>
     </section>
 
-    <!-- Band 3: Two-Column Technical Specification & Verification Sheet -->
-    <section class="band-specs" id="architecture" aria-labelledby="spec-left-heading">
-      <div class="wrap specs-grid">
-        <div class="spec-col">
-          <h2 id="spec-left-heading" data-i18n="spec_h2_left">Small installer, optional AI.</h2>
-          <p data-i18n="spec_p_left">
-            The desktop setup stays lean because zero AI weights are bundled. Models for subtitles, upscaling, erasing, matting, and voice cleanup download inside the app only when you ask for them, verified by SHA-256 and removable in one click.
+    <!-- Chapter 05: Symmetrical Finale & Signed Release Verification -->
+    <section class="chapter align-center" id="ch-5" aria-labelledby="h2-finale">
+      <div class="wrap">
+        <div class="story-block">
+          <p class="ch-num" data-i18n="ch5_num">05 / Open Source</p>
+          <h2 id="h2-finale" data-i18n="ch5_h2">Free forever. GNU GPL v3.0.</h2>
+          <p class="story-lead" data-i18n="ch5_p">
+            Every tool unlocked permanently. Signed with Ed25519 (.sig) and verifiable by SHA-256.
           </p>
 
-          <dl class="spec-dl">
-            <div class="spec-row">
-              <dt data-i18n="spec_k1">Windows installer</dt>
-              <dd class="mono" id="spec-win-size">151 MB (.exe, x64)</dd>
-            </div>
-            <div class="spec-row">
-              <dt data-i18n="spec_k2">Linux archive</dt>
-              <dd class="mono" id="spec-lin-size">117 MB (.tar.gz, x64)</dd>
-            </div>
-            <div class="spec-row">
-              <dt data-i18n="spec_k3">Bundled AI weights</dt>
-              <dd data-i18n="spec_v3">0 MB (downloaded on first use)</dd>
-            </div>
-            <div class="spec-row">
-              <dt data-i18n="spec_k4">Languages &amp; themes</dt>
-              <dd data-i18n="spec_v4">10 languages (including RTL &amp; CJK), 15 themes</dd>
-            </div>
-          </dl>
-        </div>
+          <p class="rel-status" id="release-status" aria-live="polite" data-i18n="rel_loading">Checking GitHub Releases...</p>
 
-        <div class="spec-col">
-          <h2 data-i18n="spec_h2_right">Free under GNU GPL v3.0.</h2>
-          <p data-i18n="spec_p_right">
-            Every feature is unlocked permanently. Automatic updates check Ed25519 cryptographic signatures (.sig) and SHA-256 hashes before installing. You can inspect the source code, build it yourself, or support development optionally.
-          </p>
+          <div class="cta-row">
+            <a href="https://github.com/AmarA032/Amara-Suite/releases/download/v3.0.0/Amara.Suite.Setup.exe" class="btn-primary" id="final-dl">
+              <span id="final-dl-text">Download for Windows</span>
+              <span class="btn-size" id="final-dl-size">151 MB</span>
+            </a>
+            <button type="button" class="btn-secondary" id="final-sha-btn" data-i18n="dl_sha">Copy SHA-256</button>
+          </div>
 
-          <div class="release-panel">
-            <p class="release-status" id="release-status" aria-live="polite" data-i18n="rel_status_loading">Checking latest GitHub release...</p>
+          <div class="sha-strip" id="sha-full-code">c68690ed04716e07c3c114e2662601b5950351d3d72d4270878d3e48e992b020</div>
 
-            <div class="sha-row">
-              <div>
-                <div style="font-size:0.76rem;color:var(--ink-muted);margin-bottom:4px" id="sha-os-label">Release SHA-256 (Windows)</div>
-                <code class="sha-code" id="sha-full-code">c68690ed04716e07c3c114e2662601b5950351d3d72d4270878d3e48e992b020</code>
-              </div>
-              <button type="button" class="btn-secondary" id="spec-sha-btn" data-i18n="dl_sha">Copy SHA-256</button>
-            </div>
-
-            <div class="spec-links">
-              <a href="https://github.com/AmarA032/Amara-Suite" target="_blank" rel="noopener" class="text-link" data-i18n="link_source">Source on GitHub</a>
-              <a href="https://github.com/AmarA032/Amara-Suite/releases" target="_blank" rel="noopener" class="text-link" data-i18n="link_releases">All Releases</a>
-              <a href="https://buymeacoffee.com/Amara032" target="_blank" rel="noopener" class="text-link" data-i18n="link_coffee">Buy Me a Coffee</a>
-            </div>
+          <div class="meta-row">
+            <a href="https://github.com/AmarA032/Amara-Suite" target="_blank" rel="noopener" class="text-link" data-i18n="link_source">Source Code</a>
+            <a href="https://github.com/AmarA032/Amara-Suite/releases" target="_blank" rel="noopener" class="text-link" data-i18n="link_releases">Releases</a>
+            <a href="https://amara032.itch.io/amara-suite" target="_blank" rel="noopener" class="text-link" data-i18n="dl_itch">itch.io</a>
+            <a href="https://buymeacoffee.com/Amara032" target="_blank" rel="noopener" class="text-link" data-i18n="link_coffee">Buy Me a Coffee</a>
           </div>
         </div>
       </div>
@@ -215,10 +214,10 @@
 
   <footer class="site-footer">
     <div class="wrap footer-inner">
-      <span id="footer-text" data-i18n="footer_copy">Amara Suite · GNU GPL v3.0 · Windows &amp; Linux</span>
+      <span data-i18n="footer_copy">Amara Suite · GNU GPL v3.0 · Windows &amp; Linux</span>
       <nav class="footer-links" aria-label="External links">
         <a href="https://github.com/AmarA032/Amara-Suite" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://github.com/AmarA032/Amara-Suite/releases" target="_blank" rel="noopener" data-i18n="link_releases">All Releases</a>
+        <a href="https://github.com/AmarA032/Amara-Suite/releases" target="_blank" rel="noopener" data-i18n="link_releases">Releases</a>
         <a href="https://amara032.itch.io/amara-suite" target="_blank" rel="noopener">itch.io</a>
         <a href="https://buymeacoffee.com/Amara032" target="_blank" rel="noopener" data-i18n="link_coffee">Buy Me a Coffee</a>
       </nav>

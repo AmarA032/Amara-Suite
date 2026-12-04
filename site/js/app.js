@@ -1,21 +1,20 @@
 /**
- * Amara Suite — Minimal Architectural Page Controller
- * Handles OS detection, live GitHub Release verification (loading/ready/error),
- * EN/TR switching, real screenshot tabs, Horizon pause toggle, mobile nav drawer,
- * and keyboard-accessible 27-tool filtering.
+ * Amara Suite — 5-Chapter Cinematic Scroll Controller
+ * Connects native page scroll to Three.js Z-axis camera choreography,
+ * manages chapter scrubber, OS-smart downloads, GitHub API verification,
+ * EN/TR switching, mobile drawer, 3D pause toggle, and 27-tool filtering.
  */
-import { HorizonCanvas } from "./ufuk-gl.js";
-import { RELEASE_FALLBACK, SCREENSHOTS, TOOLS, COPY } from "./i18n.js";
+import { StudioCinema3D } from "./scene3d.js";
+import { RELEASE_FALLBACK, TOOLS, COPY } from "./i18n.js";
 
 const state = {
   lang: detectInitialLang(),
   os: detectVisitorOS(),
   release: { ...RELEASE_FALLBACK },
-  releaseState: "loading", // "loading" | "ready" | "error"
-  activeShot: "home",
+  releaseState: "loading",
   activeCat: "all",
   query: "",
-  horizonPaused: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  paused3d: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   menuOpen: false,
 };
 
@@ -49,133 +48,8 @@ function t(key, vars = {}) {
 }
 
 function announce(msg) {
-  const live = document.getElementById("live-announce");
-  if (live) live.textContent = msg;
-}
-
-// 1. Subtle Horizon WebGL Motif + Accessible Pause Control (R-39)
-const horizon = new HorizonCanvas(document.getElementById("horizon-canvas"));
-const motionBtn = document.getElementById("motion-toggle");
-
-function renderMotionToggle() {
-  motionBtn.setAttribute("aria-pressed", String(state.horizonPaused));
-  motionBtn.textContent = state.horizonPaused ? t("motion_play") : t("motion_pause");
-}
-
-motionBtn.addEventListener("click", () => {
-  state.horizonPaused = !state.horizonPaused;
-  horizon.setPaused(state.horizonPaused);
-  renderMotionToggle();
-});
-
-// 2. Mobile Navigation Drawer (R-03, R-26, R-32)
-const menuToggle = document.getElementById("menu-toggle");
-const mobileDrawer = document.getElementById("mobile-drawer");
-
-function setMenuOpen(open, returnFocus = false) {
-  state.menuOpen = Boolean(open);
-  menuToggle.setAttribute("aria-expanded", String(state.menuOpen));
-  menuToggle.textContent = state.menuOpen ? t("nav_close") : t("nav_menu");
-  mobileDrawer.hidden = !state.menuOpen;
-  if (!state.menuOpen && returnFocus) {
-    menuToggle.focus();
-  }
-}
-
-menuToggle.addEventListener("click", () => setMenuOpen(!state.menuOpen));
-
-mobileDrawer.querySelectorAll("a").forEach((link) => {
-  link.addEventListener("click", () => setMenuOpen(false));
-});
-
-window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && state.menuOpen) {
-    setMenuOpen(false, true);
-  }
-});
-
-// 3. Real Application Screenshot Switcher (3 real screens, explicit dimensions)
-function renderShotTabs() {
-  const wrap = document.getElementById("shot-tabs");
-  wrap.innerHTML = "";
-  const active = SCREENSHOTS.find((s) => s.id === state.activeShot) || SCREENSHOTS[0];
-  const img = document.getElementById("hero-shot");
-  if (img.getAttribute("src") !== active.src) {
-    img.src = active.src;
-  }
-  img.alt = state.lang === "tr" ? active.altTr : active.altEn;
-
-  SCREENSHOTS.forEach((s) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.role = "tab";
-    btn.className = "shot-tab";
-    btn.setAttribute("aria-selected", String(s.id === state.activeShot));
-    btn.textContent = state.lang === "tr" ? s.tr : s.en;
-    btn.addEventListener("click", () => {
-      state.activeShot = s.id;
-      renderShotTabs();
-    });
-    wrap.appendChild(btn);
-  });
-}
-
-// 4. Smart OS Download & Verification UI
-function activeChecksum() {
-  return state.os.kind === "linux"
-    ? { sha: state.release.linSha256, label: "Linux" }
-    : { sha: state.release.winSha256, label: "Windows" };
-}
-
-function renderReleaseInfo() {
-  const verEl = document.getElementById("header-version");
-  const dlLink = document.getElementById("primary-dl");
-  const dlText = document.getElementById("primary-dl-text");
-  const dlSize = document.getElementById("primary-dl-size");
-  const altLink = document.getElementById("alt-dl-link");
-  const osNote = document.getElementById("mobile-os-note");
-  const statusEl = document.getElementById("release-status");
-  const { sha, label } = activeChecksum();
-
-  verEl.textContent = `v${state.release.version}`;
-  document.getElementById("spec-win-size").textContent = `${state.release.winSizeMB} MB (.exe, x64)`;
-  document.getElementById("spec-lin-size").textContent = `${state.release.linSizeMB} MB (.tar.gz, x64)`;
-  document.getElementById("sha-os-label").textContent = t("sha_label", { os: label });
-  document.getElementById("sha-full-code").textContent = sha;
-
-  if (state.releaseState === "loading") {
-    statusEl.textContent = t("rel_status_loading");
-  } else if (state.releaseState === "ready") {
-    statusEl.textContent = t("rel_status_ready", { v: state.release.version });
-  } else {
-    statusEl.textContent = t("rel_status_err", { v: state.release.version });
-  }
-
-  if (state.os.kind === "linux") {
-    dlLink.href = state.release.linUrl;
-    dlText.textContent = t("dl_lin");
-    dlSize.textContent = `${state.release.linSizeMB} MB`;
-    dlSize.hidden = false;
-    altLink.href = state.release.winUrl;
-    altLink.textContent = t("dl_alt_win", { mb: state.release.winSizeMB });
-    osNote.hidden = true;
-  } else if (state.os.kind === "other") {
-    dlLink.href = state.release.releasePage;
-    dlText.textContent = t("dl_mobile_cta");
-    dlSize.hidden = true;
-    altLink.href = state.release.winUrl;
-    altLink.textContent = `Windows (${state.release.winSizeMB} MB) / Linux (${state.release.linSizeMB} MB)`;
-    osNote.textContent = t("dl_mobile_note", { os: state.os.label });
-    osNote.hidden = false;
-  } else {
-    dlLink.href = state.release.winUrl;
-    dlText.textContent = t("dl_win");
-    dlSize.textContent = `${state.release.winSizeMB} MB`;
-    dlSize.hidden = false;
-    altLink.href = state.release.linUrl;
-    altLink.textContent = t("dl_alt_lin", { mb: state.release.linSizeMB });
-    osNote.hidden = true;
-  }
+  const el = document.getElementById("live-announce");
+  if (el) el.textContent = msg;
 }
 
 async function copyTextSafe(text) {
@@ -184,9 +58,7 @@ async function copyTextSafe(text) {
       await navigator.clipboard.writeText(text);
       return;
     }
-  } catch {
-    // Fallback when clipboard permission is unavailable
-  }
+  } catch {}
   try {
     const ta = document.createElement("textarea");
     ta.value = text;
@@ -200,21 +72,158 @@ async function copyTextSafe(text) {
   } catch {}
 }
 
-document.getElementById("primary-dl").addEventListener("click", (e) => {
-  if (state.os.kind === "other") {
-    e.preventDefault();
-    copyTextSafe(window.location.href);
-    const dlText = document.getElementById("primary-dl-text");
-    dlText.textContent = t("dl_copied");
-    announce(t("dl_copied"));
-    setTimeout(() => renderReleaseInfo(), 1800);
+// 1. Boot Three.js Cinema Engine + Scroll Choreography
+const cinema = new StudioCinema3D(document.getElementById("stage-3d"));
+const chapters = Array.from(document.querySelectorAll(".chapter"));
+const railBtns = Array.from(document.querySelectorAll(".rail-btn"));
+
+function computeChapterProgress() {
+  const last = chapters.length - 1;
+  if (last <= 0) return 0;
+  const y = window.scrollY;
+  const tops = chapters.map((ch) => ch.offsetTop);
+  if (y <= tops[0]) return 0;
+  if (y >= tops[last]) return 1;
+  for (let i = 0; i < last; i++) {
+    if (y >= tops[i] && y <= tops[i + 1]) {
+      const span = Math.max(1, tops[i + 1] - tops[i]);
+      return (i + (y - tops[i]) / span) / last;
+    }
   }
+  return 1;
+}
+
+function updateScroll() {
+  cinema.setScrollProgress(computeChapterProgress());
+
+  // Highlight active chapter based on viewport center
+  const mid = window.scrollY + window.innerHeight * 0.45;
+  let activeIdx = 0;
+  chapters.forEach((ch, idx) => {
+    const top = ch.offsetTop;
+    const bottom = top + ch.offsetHeight;
+    const inView = mid >= top - window.innerHeight * 0.2 && mid <= bottom + window.innerHeight * 0.2;
+    ch.classList.toggle("is-active", inView || (idx === 0 && window.scrollY < 40));
+    if (mid >= top) activeIdx = idx;
+  });
+
+  railBtns.forEach((b, idx) => {
+    if (idx === activeIdx) b.setAttribute("aria-current", "step");
+    else b.removeAttribute("aria-current");
+  });
+}
+
+window.addEventListener("scroll", updateScroll, { passive: true });
+window.addEventListener("resize", updateScroll, { passive: true });
+
+railBtns.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const target = document.getElementById(btn.dataset.target);
+    target?.scrollIntoView({ behavior: state.paused3d ? "auto" : "smooth", block: "start" });
+  });
 });
 
-function wireCopySha(btn) {
+// 2. Motion Pause Control (R-39)
+const motionBtn = document.getElementById("motion-toggle");
+function renderMotionBtn() {
+  motionBtn.setAttribute("aria-pressed", String(state.paused3d));
+  motionBtn.textContent = state.paused3d ? t("motion_play") : t("motion_pause");
+}
+motionBtn.addEventListener("click", () => {
+  state.paused3d = !state.paused3d;
+  cinema.setPaused(state.paused3d);
+  renderMotionBtn();
+});
+
+// 3. Mobile Navigation Drawer (R-03, R-26, R-32)
+const menuToggle = document.getElementById("menu-toggle");
+const mobileDrawer = document.getElementById("mobile-drawer");
+
+function setMenuOpen(open, returnFocus = false) {
+  state.menuOpen = Boolean(open);
+  menuToggle.setAttribute("aria-expanded", String(state.menuOpen));
+  menuToggle.textContent = state.menuOpen ? t("nav_close") : t("nav_menu");
+  mobileDrawer.hidden = !state.menuOpen;
+  if (!state.menuOpen && returnFocus) menuToggle.focus();
+}
+
+menuToggle.addEventListener("click", () => setMenuOpen(!state.menuOpen));
+mobileDrawer.querySelectorAll("a").forEach((a) => a.addEventListener("click", () => setMenuOpen(false)));
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && state.menuOpen) setMenuOpen(false, true);
+});
+
+// 4. Smart OS Downloads + GitHub Releases Sync (loading / ready / error states)
+function activeSha() {
+  return state.os.kind === "linux" ? state.release.linSha256 : state.release.winSha256;
+}
+
+function renderReleaseInfo() {
+  document.getElementById("header-version").textContent = `v${state.release.version}`;
+  document.getElementById("sha-full-code").textContent = activeSha();
+
+  const statusEl = document.getElementById("release-status");
+  if (state.releaseState === "loading") statusEl.textContent = t("rel_loading");
+  else if (state.releaseState === "ready") statusEl.textContent = t("rel_ready", { v: state.release.version });
+  else statusEl.textContent = t("rel_err", { v: state.release.version });
+
+  const pairs = [
+    [document.getElementById("hero-dl"), document.getElementById("hero-dl-text"), document.getElementById("hero-dl-size")],
+    [document.getElementById("final-dl"), document.getElementById("final-dl-text"), document.getElementById("final-dl-size")],
+  ];
+  const altLink = document.getElementById("hero-alt-dl");
+  const osNote = document.getElementById("mobile-os-note");
+
+  for (const [link, txt, sz] of pairs) {
+    if (state.os.kind === "linux") {
+      link.href = state.release.linUrl;
+      txt.textContent = t("dl_lin");
+      sz.textContent = `${state.release.linSizeMB} MB`;
+      sz.hidden = false;
+    } else if (state.os.kind === "other") {
+      link.href = state.release.releasePage;
+      txt.textContent = t("dl_mobile_cta");
+      sz.hidden = true;
+    } else {
+      link.href = state.release.winUrl;
+      txt.textContent = t("dl_win");
+      sz.textContent = `${state.release.winSizeMB} MB`;
+      sz.hidden = false;
+    }
+  }
+
+  if (state.os.kind === "linux") {
+    altLink.href = state.release.winUrl;
+    altLink.textContent = t("dl_alt_win", { mb: state.release.winSizeMB });
+    osNote.hidden = true;
+  } else if (state.os.kind === "other") {
+    altLink.href = state.release.winUrl;
+    altLink.textContent = `Windows (${state.release.winSizeMB} MB) / Linux (${state.release.linSizeMB} MB)`;
+    osNote.textContent = t("dl_mobile_note", { os: state.os.label });
+    osNote.hidden = false;
+  } else {
+    altLink.href = state.release.linUrl;
+    altLink.textContent = t("dl_alt_lin", { mb: state.release.linSizeMB });
+    osNote.hidden = true;
+  }
+}
+
+for (const id of ["hero-dl", "final-dl"]) {
+  document.getElementById(id).addEventListener("click", (e) => {
+    if (state.os.kind === "other") {
+      e.preventDefault();
+      copyTextSafe(window.location.href);
+      document.getElementById(`${id}-text`).textContent = t("dl_copied");
+      announce(t("dl_copied"));
+      setTimeout(() => renderReleaseInfo(), 1800);
+    }
+  });
+}
+
+for (const id of ["hero-sha-btn", "final-sha-btn"]) {
+  const btn = document.getElementById(id);
   btn.addEventListener("click", () => {
-    const { sha } = activeChecksum();
-    copyTextSafe(sha);
+    copyTextSafe(activeSha());
     btn.textContent = t("dl_sha_copied");
     announce(t("dl_sha_copied"));
     setTimeout(() => {
@@ -222,13 +231,10 @@ function wireCopySha(btn) {
     }, 1800);
   });
 }
-wireCopySha(document.getElementById("hero-sha-btn"));
-wireCopySha(document.getElementById("spec-sha-btn"));
 
 async function fetchLatestRelease() {
   state.releaseState = "loading";
   renderReleaseInfo();
-
   try {
     const cached = sessionStorage.getItem("amara_rel_v3");
     let rel = cached ? JSON.parse(cached) : null;
@@ -261,7 +267,7 @@ async function fetchLatestRelease() {
   renderReleaseInfo();
 }
 
-// 5. 27-Tool Architectural Index + Filter + Empty State (R-27)
+// 5. Chapter 04: 27-Tool Compact Index + Search + Empty State
 const searchInput = document.getElementById("tool-search");
 const toolsList = document.getElementById("tools-list");
 const emptyBox = document.getElementById("tools-empty");
@@ -283,21 +289,23 @@ function renderTools() {
     emptyBox.hidden = false;
     return;
   }
-
   emptyBox.hidden = true;
+
   const frag = document.createDocumentFragment();
   for (const tool of filtered) {
     const [name, desc] = tool[state.lang];
     const li = document.createElement("li");
-    li.className = "tool-row";
+    li.className = "tool-item";
     li.innerHTML = `
-      <span class="tool-name"></span>
-      <span class="tool-desc"></span>
-      <span class="tool-engine"></span>
+      <div class="tool-main">
+        <span class="tool-name"></span>
+        <span class="tool-desc"></span>
+      </div>
+      <span class="tool-eng"></span>
     `;
     li.querySelector(".tool-name").textContent = name;
     li.querySelector(".tool-desc").textContent = desc;
-    li.querySelector(".tool-engine").textContent = tool.engine;
+    li.querySelector(".tool-eng").textContent = tool.engine;
     frag.appendChild(li);
   }
   toolsList.appendChild(frag);
@@ -329,7 +337,7 @@ document.getElementById("clear-filter-btn").addEventListener("click", () => {
   searchInput.focus();
 });
 
-// 6. Bilingual Instant Switch
+// 6. Bilingual Instant Switch (EN <-> TR)
 function applyLanguage(lang) {
   state.lang = lang;
   document.documentElement.lang = lang;
@@ -340,7 +348,6 @@ function applyLanguage(lang) {
   document.querySelectorAll(".lang-btn").forEach((b) => {
     b.setAttribute("aria-pressed", String(b.dataset.lang === lang));
   });
-
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     el.textContent = t(el.dataset.i18n);
   });
@@ -349,8 +356,7 @@ function applyLanguage(lang) {
   document.getElementById("hero-sha-btn").textContent = t("dl_sha");
   menuToggle.textContent = state.menuOpen ? t("nav_close") : t("nav_menu");
 
-  renderMotionToggle();
-  renderShotTabs();
+  renderMotionBtn();
   renderReleaseInfo();
   renderTools();
 }
@@ -361,4 +367,5 @@ document.querySelectorAll(".lang-btn").forEach((btn) => {
 
 // Boot
 applyLanguage(state.lang);
+updateScroll();
 fetchLatestRelease();
