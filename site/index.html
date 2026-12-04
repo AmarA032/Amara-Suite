@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Amara Suite — Free &amp; Open-Source Offline Media &amp; AI Studio</title>
+  <meta name="description" content="27 offline desktop tools for video, audio, image &amp; AI. Download, compress, cut, reframe, caption, upscale, clean voice audio, and erase objects locally. 100% Free &amp; Open Source (GPL-3.0) for Windows &amp; Linux." />
+  <meta name="theme-color" content="#030305" />
+
+  <!-- Open Graph / Social Preview -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Amara Suite 3.0 — One Quiet Studio for Video, Audio, Image &amp; AI" />
+  <meta property="og:description" content="27 offline tools. Lightweight ~151 MB core with on-demand AI models. 100% Free &amp; Open Source (GNU GPL v3.0) for Windows &amp; Linux." />
+  <meta property="og:image" content="https://amara032.github.io/Amara-Suite/assets/og-cover.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Amara Suite 3.0 — Free &amp; Open-Source Media &amp; AI Studio" />
+  <meta name="twitter:description" content="27 offline tools for Windows &amp; Linux. No accounts, no subscriptions, no telemetry." />
+  <meta name="twitter:image" content="https://amara032.github.io/Amara-Suite/assets/og-cover.jpg" />
+
+  <link rel="icon" type="image/png" href="assets/favicon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+
+  <!-- Top Floating Glass Navigation -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="#top" class="brand" aria-label="Amara Suite Home">
+        <img src="assets/logo.webp" alt="Amara Suite logo" width="26" height="26" />
+        <span>Amara Suite</span>
+        <span class="brand-tag" id="nav-version">v3.0.0</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#smart-drop" data-i18n="nav_drop">Smart Drop</a>
+        <a href="#studio" data-i18n="nav_studio">Before / After</a>
+        <a href="#lightweight" data-i18n="nav_light">151 MB Design</a>
+        <a href="#toolkit" data-i18n="nav_tools">27 Tools</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button type="button" class="cmd-trigger" id="open-palette-btn" aria-label="Search tools">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <span data-i18n="nav_search">Search</span>
+          <span class="kbd">Ctrl K</span>
+        </button>
+
+        <div class="lang-switch" role="group" aria-label="Language switch">
+          <button type="button" class="lang-btn active" data-lang="en">EN</button>
+          <button type="button" class="lang-btn" data-lang="tr">TR</button>
+        </div>
+
+        <a href="https://github.com/AmarA032/Amara-Suite" target="_blank" rel="noopener" class="gh-pill" id="gh-top-link">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.09 3.29 9.4 7.86 10.92.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11.05 11.05 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.59.23 2.76.11 3.05.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.79-.01 3.17 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+          <span>GitHub</span>
+          <span class="gh-stars" id="gh-stars" hidden>★ 0</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Scene 1: Authentic Ufuk WebGL Hero -->
+  <section class="hero" id="top">
+    <canvas id="ufuk-canvas" aria-hidden="true"></canvas>
+
+    <div class="container hero-content">
+      <div class="eyebrow">
+        <span class="eyebrow-dot"></span>
+        <span data-i18n="hero_eyebrow">Version 3.0 · 100% Free &amp; Open Source · GNU GPL v3.0</span>
+      </div>
+
+      <h1 data-i18n="hero_title">One quiet studio for every media task.</h1>
+
+      <p class="hero-sub" data-i18n="hero_sub">
+        Download, compress, cut, reframe, caption, upscale, clean voice audio, and erase objects — running 100% offline on your own hardware. Zero accounts. Zero subscriptions. Zero telemetry.
+      </p>
+
+      <!-- Smart OS-Aware Download Cluster -->
+      <div class="cta-cluster" id="cta-cluster">
+        <div class="cta-row">
+          <a href="https://github.com/AmarA032/Amara-Suite/releases/download/v3.0.0/Amara.Suite.Setup.exe" class="btn-primary" id="primary-dl-btn">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span id="primary-dl-label">Download for Windows</span>
+            <span class="size-pill" id="primary-dl-size">151 MB</span>
+          </a>
+
+          <a href="https://github.com/AmarA032/Amara-Suite" target="_blank" rel="noopener" class="btn-ghost" id="secondary-repo-btn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            <span data-i18n="dl_source">Source Code</span>
+          </a>
+        </div>
+
+        <p id="mobile-os-note" class="cta-meta" hidden></p>
+
+        <div class="cta-meta">
+          <a href="https://github.com/AmarA032/Amara-Suite/releases/download/v3.0.0/Amara-Suite-3.0.0-linux-x64.tar.gz" id="alt-os-link">Also for Linux (.tar.gz · 117 MB)</a>
+          <span>·</span>
+          <button type="button" class="meta-chip mono" id="copy-sha-btn" title="Copy SHA-256 checksum">SHA-256</button>
+          <span>·</span>
+          <a href="https://amara032.itch.io/amara-suite" target="_blank" rel="noopener" data-i18n="dl_itch">itch.io Mirror</a>
+        </div>
+      </div>
+
+      <div class="trust-strip">
+        <span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span data-i18n="trust_1">No cloud uploads</span>
+        </span>
+        <span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
+          <span data-i18n="trust_2">Ed25519 signed updates</span>
+        </span>
+        <span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+          <span data-i18n="trust_3">10 languages · 15 themes</span>
+        </span>
+      </div>
+
+      <!-- Interactive Ufuk Shape Switcher -->
+      <div class="shape-dock" role="group" aria-label="Horizon shader mode">
+        <span data-i18n="shape_label">Horizon:</span>
+        <button type="button" class="shape-btn active" data-shape="planet" data-i18n="shape_planet">Orbit</button>
+        <button type="button" class="shape-btn" data-shape="sphere" data-i18n="shape_sphere">Sphere</button>
+        <button type="button" class="shape-btn" data-shape="wave" data-i18n="shape_wave">Wave</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Scene 2: Smart Local File Drop & Scenario Simulator -->
+  <section class="section" id="smart-drop">
+    <div class="container">
+      <div class="section-head">
+        <div class="section-eyebrow" data-i18n="drop_eyebrow">Understands Your File Instantly</div>
+        <h2 class="section-title" data-i18n="drop_title">Drop any file right here — see how Amara thinks.</h2>
+        <p class="section-sub" data-i18n="drop_sub">
+          Try dropping a real video, audio, or image from your device (inspected 100% locally in your browser — nothing is ever uploaded), or pick a common scenario below.
+        </p>
+      </div>
+
+      <div class="glass-card drop-workbench">
+        <div class="drop-left">
+          <div class="scenario-pills" id="scenario-pills" role="tablist"></div>
+
+          <label class="drop-target" id="local-drop-zone">
+            <input type="file" id="local-file-input" accept="video/*,audio/*,image/*,.mkv,.webm,.mov,.mp4,.avi,.flac,.wav,.mp3,.ogg,.opus,.webp,.avif,.png,.jpg,.jpeg" />
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin:0 auto;color:var(--warm)"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <div class="drop-target-title" data-i18n="drop_zone_prompt">Drop a video, audio, or photo file to test — or click to pick one</div>
+            <div class="drop-target-sub" data-i18n="drop_zone_privacy">100% local browser inspection · 0 bytes leave your device</div>
+          </label>
+
+          <div class="file-verdict-box">
+            <div>
+              <div class="file-chip-row">
+                <span class="file-chip-name" id="verdict-file-name">valorant_clutch_4k60.mp4</span>
+                <span class="file-chip-meta" id="verdict-file-meta">54.2 MB · 3840×2160 · MP4</span>
+              </div>
+              <div class="verdict-headline" id="verdict-headline" style="margin-top:12px"></div>
+              <p class="verdict-desc" id="verdict-desc"></p>
+            </div>
+
+            <div>
+              <div class="rec-label" data-i18n="drop_rec_label">Recommended workflow in Amara Suite</div>
+              <div class="rec-tools" id="verdict-tools"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="drop-preview-frame">
+          <div class="window-chrome">
+            <div class="chrome-dots"><i></i><i></i><i></i></div>
+            <span id="chrome-title">Amara Suite 3.0 — Offline Studio</span>
+            <span style="font-family:var(--mono);font-size:0.7rem">LOCAL · GPU</span>
+          </div>
+          <img src="assets/shots/04_compressor.webp" alt="Amara Suite live tool preview" id="workbench-shot" loading="lazy" />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Scene 3: Genuine Before/After Split Slider & 48 kHz Voice Enhance -->
+  <section class="section" id="studio">
+    <div class="container">
+      <div class="section-head">
+        <div class="section-eyebrow" data-i18n="cmp_eyebrow">Genuine Engine Outputs</div>
+        <h2 class="section-title" data-i18n="cmp_title">See and hear the difference before you install.</h2>
+        <p class="section-sub" data-i18n="cmp_sub">
+          Every pixel and waveform below was processed locally by Amara Suite v3.0's actual ONNX &amp; FFmpeg engines — zero mock filters.
+        </p>
+      </div>
+
+      <div class="studio-grid">
+        <!-- Left: Interactive Before/After Image Split Stage -->
+        <div class="glass-card compare-card">
+          <div class="segmented" id="compare-tabs" role="tablist">
+            <button type="button" class="seg-btn active" data-cmp="eraser">Magic Eraser (LaMa)</button>
+            <button type="button" class="seg-btn" data-cmp="upscale">4× AI Upscaler</button>
+            <button type="button" class="seg-btn" data-cmp="compress">Target-MB Compress</button>
+          </div>
+
+          <div class="compare-stage" id="compare-stage" tabindex="0" role="slider" aria-label="Before and after comparison slider" aria-valuemin="5" aria-valuemax="95" aria-valuenow="50">
+            <img src="assets/demos/eraser_after.webp" alt="Processed result" id="cmp-after-img" />
+            <div class="compare-before-wrap" id="cmp-before-wrap">
+              <img src="assets/demos/eraser_before.webp" alt="Original input" id="cmp-before-img" />
+            </div>
+            <span class="compare-tag left" id="cmp-before-tag">Original Photo</span>
+            <span class="compare-tag right" id="cmp-after-tag">Erased Locally · 1.5s</span>
+            <div class="compare-divider" id="cmp-divider">
+              <div class="compare-knob">⇄</div>
+            </div>
+          </div>
+
+          <p class="compare-caption" id="cmp-caption"></p>
+        </div>
+
+        <!-- Right: Live 48 kHz DeepFilterNet 3 Audio Studio -->
+        <div class="glass-card audio-card">
+          <div>
+            <div class="audio-badge" data-i18n="aud_eyebrow">NEW IN 3.0 · AI VOICE ENHANCE</div>
+            <h3 data-i18n="aud_title">48 kHz Studio Voice Cleanup</h3>
+            <p data-i18n="aud_desc">
+              Listen to real speech mixed with laptop fan &amp; hum, cleaned offline by DeepFilterNet 3. Toggle live mid-sentence — and watch the Horizon above react to the voice.
+            </p>
+          </div>
+
+          <div class="wave-box">
+            <canvas id="audio-wave-canvas" width="420" height="94" aria-hidden="true"></canvas>
+          </div>
+
+          <div class="audio-controls">
+            <div class="audio-mode-switch" role="group" aria-label="Audio comparison mode">
+              <button type="button" class="aud-mode-btn" data-mode="noisy" data-i18n="aud_noisy">Noisy Mic</button>
+              <button type="button" class="aud-mode-btn active" data-mode="clean" data-i18n="aud_clean">Studio Clean (DFN3)</button>
+            </div>
+
+            <button type="button" class="btn-audio-play" id="audio-play-btn">
+              <span id="audio-play-icon">▶</span>
+              <span id="audio-play-label" data-i18n="aud_play">Play Sample</span>
+            </button>
+          </div>
+
+          <audio id="aud-noisy" src="assets/demos/voice_noisy.mp3" preload="metadata" loop></audio>
+          <audio id="aud-clean" src="assets/demos/voice_clean.mp3" preload="metadata" loop></audio>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Scene 4: "Why Only 151 MB?" Modular On-Demand Size Visualizer -->
+  <section class="section" id="lightweight">
+    <div class="container">
+      <div class="section-head">
+        <div class="section-eyebrow" data-i18n="sz_eyebrow">Lightweight Architecture</div>
+        <h2 class="section-title" data-i18n="sz_title">Why bloat everyone with 4 GB of AI you might never use?</h2>
+        <p class="section-sub" data-i18n="sz_sub">
+          Amara Suite ships a lean ~151 MB core studio. Toggle the optional AI engines below to see how on-demand downloads work — each verified by SHA-256 and removable in one click.
+        </p>
+      </div>
+
+      <div class="glass-card size-card">
+        <div class="size-meter-header">
+          <div>
+            <div class="rec-label" data-i18n="sz_total_label">Footprint on your disk</div>
+            <div class="size-readout">
+              <span id="total-mb-num">193 MB</span>
+              <small id="opt-mb-breakdown">(151 MB core + 42 MB AI)</small>
+            </div>
+          </div>
+          <button type="button" class="btn-reset-size" id="reset-size-btn" data-i18n="sz_reset">Reset to Fresh Install (151 MB)</button>
+        </div>
+
+        <div class="size-bar-track" aria-hidden="true">
+          <div class="size-seg-core" id="bar-core" style="width: 24%"></div>
+          <div class="size-seg-opt" id="bar-opt" style="width: 7%"></div>
+        </div>
+
+        <div class="size-legend">
+          <span><i class="legend-dot" style="background:var(--warm)"></i><span data-i18n="sz_core_label">Core Desktop Studio (20 instant tools + UI + themes)</span></span>
+          <span><i class="legend-dot" style="background:var(--cool)"></i><span data-i18n="sz_opt_label">Selected On-Demand AI Engines</span></span>
+        </div>
+
+        <div class="pack-grid" id="pack-grid"></div>
+
+        <div class="size-footer">
+          <span data-i18n="sz_note">Default fresh install downloads 0 MB of AI models. You stay in complete control.</span>
+          <span style="font-family:var(--mono);font-size:0.75rem;color:var(--ok)">SHA-256 VERIFIED ON DOWNLOAD</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Scene 5: Complete 27-Tool Bento Explorer -->
+  <section class="section" id="toolkit">
+    <div class="container">
+      <div class="section-head">
+        <div class="section-eyebrow" data-i18n="tools_eyebrow">Complete Offline Toolkit</div>
+        <h2 class="section-title" data-i18n="tools_title">27 tools. One coherent design language.</h2>
+        <p class="section-sub" data-i18n="tools_sub">
+          Filter by category or press Ctrl + K anywhere to jump straight to any tool.
+        </p>
+      </div>
+
+      <div class="tools-toolbar">
+        <div class="segmented" id="cat-tabs" role="tablist">
+          <button type="button" class="seg-btn active" data-cat="all" data-i18n="cat_all">All (27)</button>
+          <button type="button" class="seg-btn" data-cat="video" data-i18n="cat_video">Video (10)</button>
+          <button type="button" class="seg-btn" data-cat="audio" data-i18n="cat_audio">Audio (3)</button>
+          <button type="button" class="seg-btn" data-cat="image" data-i18n="cat_image">Image (4)</button>
+          <button type="button" class="seg-btn" data-cat="tools" data-i18n="cat_tools">Utilities &amp; Breaks (10)</button>
+        </div>
+      </div>
+
+      <div class="bento-grid" id="bento-grid"></div>
+    </div>
+  </section>
+
+  <!-- Scene 6: Open Source Trust & Support -->
+  <section class="section" id="open-source">
+    <div class="container">
+      <div class="section-head center">
+        <div class="section-eyebrow" data-i18n="os_eyebrow">Free Forever · Open Source</div>
+        <h2 class="section-title" data-i18n="os_title">Built for daily craft, open to everyone.</h2>
+        <p class="section-sub" data-i18n="os_sub">
+          Licensed under GNU GPL v3.0. Every Pro gate, license check, and weekly limit has been removed permanently. Inspect the code, verify release signatures, or support development with a coffee.
+        </p>
+      </div>
+
+      <div class="os-pillars">
+        <div class="glass-card pillar-card">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--warm)" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          <h3 data-i18n="os_card1_t">Zero Telemetry &amp; Accounts</h3>
+          <p data-i18n="os_card1_d">No analytics SDKs, no login walls, no cloud queues. Your media never leaves your disk.</p>
+        </div>
+        <div class="glass-card pillar-card">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--cool)" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+          <h3 data-i18n="os_card2_t">Cryptographically Signed</h3>
+          <p data-i18n="os_card2_d">Auto-updates verify Ed25519 signatures (.sig) and SHA-256 hashes before touching a byte.</p>
+        </div>
+        <div class="glass-card pillar-card">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent-hi)" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+          <h3 data-i18n="os_card3_t">Support Independent Open Source</h3>
+          <p data-i18n="os_card3_d">Every feature is 100% free. If Amara Suite saves you hours, an optional coffee fuels future releases.</p>
+        </div>
+      </div>
+
+      <div class="os-actions">
+        <a href="https://github.com/AmarA032/Amara-Suite" target="_blank" rel="noopener" class="btn-primary">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.09 3.29 9.4 7.86 10.92.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11.05 11.05 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.59.23 2.76.11 3.05.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.79-.01 3.17 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+          <span data-i18n="btn_github">Explore on GitHub</span>
+        </a>
+
+        <a href="https://buymeacoffee.com/Amara032" target="_blank" rel="noopener" class="btn-coffee">
+          <span>☕</span>
+          <span data-i18n="btn_coffee">Buy Me a Coffee</span>
+        </a>
+
+        <a href="https://amara032.itch.io/amara-suite" target="_blank" rel="noopener" class="btn-ghost" data-i18n="btn_itch">
+          View on itch.io
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <div class="container">
+      <div data-i18n="footer_made">Amara Suite v3.0 · Free &amp; Open Source Software under GNU GPL v3.0.</div>
+    </div>
+  </footer>
+
+  <!-- Ctrl+K Command Palette Modal -->
+  <div class="modal-backdrop" id="palette-modal" aria-hidden="true">
+    <div class="palette-box" role="dialog" aria-modal="true" aria-label="Search tools">
+      <div class="palette-input-wrap">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input type="text" class="palette-input" id="palette-input" autocomplete="off" placeholder="Search 27 tools..." />
+        <span class="kbd">ESC</span>
+      </div>
+      <div class="palette-list" id="palette-list"></div>
+    </div>
+  </div>
+
+  <!-- Tool Screenshot Preview Modal -->
+  <div class="modal-backdrop" id="shot-modal" aria-hidden="true">
+    <div class="shot-modal-box" role="dialog" aria-modal="true">
+      <div class="shot-modal-bar">
+        <div>
+          <strong id="shot-modal-title">Tool Preview</strong>
+          <span id="shot-modal-badge" class="tool-badge" style="margin-left:8px"></span>
+        </div>
+        <button type="button" class="shot-close" id="shot-modal-close">✕ ESC</button>
+      </div>
+      <img src="assets/shots/01_home.webp" alt="Amara Suite screen preview" id="shot-modal-img" />
+    </div>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
