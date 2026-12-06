@@ -9,12 +9,12 @@
 //!   - Quarter-resolution edge foreground color decontamination (`decontaminate`)
 //!   - Outputs: transparent PNG / MOV ProRes 4444 / WebM VP9 alpha, solid color, or blurred background.
 
-use crate::ai_engine::download_model;
+use crate::ai_engine::require_model_file;
 use crate::compress::{unique_output_path, JobProgressEvent};
 use crate::ffmpeg::{clean_win_path, ext_lower, find_ffmpeg, probe_media, quiet_cmd};
 use crate::imaging::{fast_resize_luma, fast_resize_rgb};
 use crate::media_jobs::{emit_log, emit_progress, MediaJobResult};
-use crate::onnx_rt::{ensure_ort_dll, with_file_session};
+use crate::onnx_rt::{require_ort_dll, with_file_session};
 use base64::Engine;
 use image::imageops::{self, FilterType};
 use image::{GrayImage, ImageBuffer, ImageFormat, Rgb, RgbImage, RgbaImage};
@@ -504,7 +504,7 @@ pub async fn run_erase_native(
     mask_data_url: String,
     out_fmt: String,
     out_dir: String,
-    cancel: Arc<AtomicBool>,
+    _cancel: Arc<AtomicBool>,
 ) -> Result<MediaJobResult, String> {
     let started = Instant::now();
     let src = PathBuf::from(&src_path);
@@ -517,8 +517,8 @@ pub async fn run_erase_native(
         .decode(b64)
         .map_err(|e| format!("Invalid mask PNG base64: {e}"))?;
 
-    let dll = ensure_ort_dll(&app, &job_id, &cancel).await?;
-    let model_p = PathBuf::from(download_model(app.clone(), job_id.clone(), "lama".into(), cancel.clone()).await?);
+    let dll = require_ort_dll()?;
+    let model_p = require_model_file("lama")?;
 
     emit_log(&app, &job_id, "Running LaMa Magic Eraser (pure Rust ONNX · CPU)…");
     emit_progress(&app, JobProgressEvent {
@@ -764,8 +764,8 @@ pub async fn run_bgremove_native(
                 "silueta" => "silueta",
                 _ => "isnet",
             };
-            let dll = ensure_ort_dll(&app, &params.job_id, &cancel).await?;
-            let mp = PathBuf::from(download_model(app.clone(), params.job_id.clone(), mid.into(), cancel.clone()).await?);
+            let dll = require_ort_dll()?;
+            let mp = require_model_file(mid)?;
             (Some(dll), Some(mp), mid.to_string())
         } else {
             (None, None, params.method.clone())
@@ -851,8 +851,8 @@ pub async fn run_bgremove_native(
             "isnet" => "isnet",
             _ => "rvm",
         };
-        let dll = ensure_ort_dll(&app, &params.job_id, &cancel).await?;
-        let mp = PathBuf::from(download_model(app.clone(), params.job_id.clone(), mid.into(), cancel.clone()).await?);
+        let dll = require_ort_dll()?;
+        let mp = require_model_file(mid)?;
         (Some(dll), Some(mp), mid.to_string())
     } else {
         (None, None, params.method.clone())

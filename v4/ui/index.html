@@ -113,6 +113,39 @@
     </div>
   </div>
 
+  <!-- Explicit-Consent Component & AI Model Download Modal -->
+  <div class="dep-overlay" id="dep-overlay" hidden>
+    <div class="dep-modal" role="dialog" aria-modal="true" aria-labelledby="dep-title">
+      <div class="dep-head">
+        <span class="dep-icon-wrap" aria-hidden="true">
+          <span class="svg-icon sm" style="-webkit-mask-image:url('assets/icons/download.svg');mask-image:url('assets/icons/download.svg')"></span>
+        </span>
+        <div class="dep-head-text">
+          <h2 class="dep-title" id="dep-title"></h2>
+          <p class="dep-sub" id="dep-sub"></p>
+        </div>
+      </div>
+      <div class="dep-list" id="dep-list"></div>
+      <div class="dep-meta" id="dep-meta"></div>
+      <div class="dep-prog" id="dep-prog" hidden>
+        <div class="dep-prog-top">
+          <span class="dep-prog-label" id="dep-prog-label"></span>
+          <span class="dep-prog-pct mono" id="dep-prog-pct">0%</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" id="dep-prog-fill" style="width:0%"></div></div>
+        <div class="dep-prog-foot">
+          <span class="muted-text" id="dep-prog-stage"></span>
+          <span class="muted-text mono" id="dep-prog-bytes"></span>
+        </div>
+      </div>
+      <p class="dep-err" id="dep-err" hidden></p>
+      <div class="dep-foot">
+        <button type="button" class="btn-ghost" id="dep-cancel"></button>
+        <button type="button" class="btn-primary" id="dep-confirm"></button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <script type="module" src="js/app.js"></script>

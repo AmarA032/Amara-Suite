@@ -39,12 +39,21 @@ export async function invoke(cmd, args = {}) {
   return mockInvoke(cmd, args);
 }
 
+const mockListeners = new Map();
+
 export async function listen(eventName, handler) {
   const api = tauri();
   if (api?.event?.listen) {
     return api.event.listen(eventName, (ev) => handler(ev.payload));
   }
-  return () => {};
+  if (!mockListeners.has(eventName)) mockListeners.set(eventName, new Set());
+  mockListeners.get(eventName).add(handler);
+  return () => mockListeners.get(eventName)?.delete(handler);
+}
+
+function emitMock(eventName, payload) {
+  const set = mockListeners.get(eventName);
+  if (set) set.forEach((fn) => { try { fn(payload); } catch {} });
 }
 
 export function windowControls() {
@@ -386,6 +395,32 @@ async function mockInvoke(cmd, args) {
     const svgA = "data:image/svg+xml;utf8," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#191c24"/><text x="320" y="188" text-anchor="middle" fill="#8e94a4" font-family="sans-serif" font-size="22">Before</text></svg>`);
     const svgB = "data:image/svg+xml;utf8," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#21293a"/><text x="320" y="188" text-anchor="middle" fill="#f5f5f7" font-family="sans-serif" font-size="22">After (AI)</text></svg>`);
     return { before_url: svgA, after_url: svgB, width: 640, height: 360 };
+  }
+  if (cmd === "cmd_check_missing_deps") {
+    if (Array.isArray(window.__AMARA_MOCK_MISSING__)) {
+      return window.__AMARA_MOCK_MISSING__.map((x) => ({ ...x }));
+    }
+    return [];
+  }
+  if (cmd === "cmd_install_component") {
+    const id = args.componentId || "component";
+    const jobId = args.jobId || "mock_inst";
+    for (const p of [18, 52, 86, 100]) {
+      emitMock("install-progress", {
+        job_id: jobId,
+        id,
+        pct: p,
+        got_bytes: Math.round((p / 100) * 68_157_440),
+        total_bytes: 68_157_440,
+        speed: p < 100 ? "18.4 MB/s" : "",
+        stage: p < 90 ? `Downloading ${id}…` : p < 100 ? "Verifying…" : "Installed",
+      });
+      await new Promise((r) => setTimeout(r, 90));
+    }
+    if (Array.isArray(window.__AMARA_MOCK_MISSING__)) {
+      window.__AMARA_MOCK_MISSING__ = window.__AMARA_MOCK_MISSING__.filter((x) => x.id !== id);
+    }
+    return `C:\\Users\\Demo\\AppData\\Roaming\\AmaraSuite\\${id}`;
   }
   if (cmd === "cmd_hw_stats") {
     return {

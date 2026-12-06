@@ -20,6 +20,7 @@ import {
   bindJobFooter,
   bindPresetMenu,
   dropZoneHtml,
+  ensureDepsOrPrompt,
   esc,
   executeToolJob,
   fileChipHtml,
@@ -143,24 +144,14 @@ function bindModelActions(ws) {
   ws.querySelectorAll("[data-dl-model]").forEach((b) => {
     b.addEventListener("click", async () => {
       const mid = b.dataset.dlModel;
-      aiState().downloadingModel = mid;
-      hooks.renderPage();
-      try {
-        await invoke("cmd_download_model", { jobId: `mdl_${Date.now()}`, modelId: mid });
-        sounds.success();
-        showToast(`Verified & saved: ${mid}`);
-      } catch (e) {
-        sounds.error();
-        showToast(String(e));
-      } finally {
-        aiState().downloadingModel = null;
-        await refreshAiInventory(true);
-      }
+      const spec = mid === "lama" ? { tool: "erase" } : { explicit_ids: [mid] };
+      const ok = await ensureDepsOrPrompt(spec, { toastIfReady: true });
+      if (ok) await refreshAiInventory(true);
     });
   });
   ws.querySelectorAll("[data-del-model]").forEach((b) => {
     b.addEventListener("click", async () => {
-      if (!window.confirm(tOr("ai.remove_confirm", "Delete cached AI models? They will re-download automatically on next use."))) return;
+      if (!window.confirm(t("dep.remove_confirm"))) return;
       await invoke("cmd_delete_model", { modelId: b.dataset.delModel }).catch((e) => showToast(String(e)));
       sounds.click();
       showToast(tOr("ai.removed", "AI models deleted."));
@@ -169,7 +160,7 @@ function bindModelActions(ws) {
   });
   ws.querySelectorAll("[data-del-tool-models]").forEach((b) => {
     b.addEventListener("click", async () => {
-      if (!window.confirm(tOr("ai.remove_confirm", "Delete cached AI models? They will re-download automatically on next use."))) return;
+      if (!window.confirm(t("dep.remove_confirm"))) return;
       const freed = await invoke("cmd_delete_all_models", { tool: b.dataset.delToolModels }).catch((e) => { showToast(String(e)); return null; });
       if (freed != null) {
         sounds.click();
@@ -223,7 +214,7 @@ export function renderInterpolate(ws) {
           ${
             rifeOk
               ? (!slot.running ? `<button type="button" class="btn-ghost" data-remove-rife style="font-size:0.8519rem;color:var(--muted)">${iconSpan("x", "xs")}<span>${esc(tOr("rife.remove", "Remove RIFE"))}</span></button>` : "")
-              : `<button type="button" class="btn-ghost" id="ip-info" style="font-size:0.8889rem">${iconSpan("download", "xs")}<span>Download RIFE</span></button>`
+              : `<button type="button" class="btn-ghost" id="ip-info" style="font-size:0.8889rem">${iconSpan("download", "xs")}<span>${esc(t("dep.rife_btn"))}</span></button>`
           }
         </div>
       </div>
@@ -368,9 +359,13 @@ export function renderInterpolate(ws) {
   });
   document.getElementById("ip-stream")?.addEventListener("click", () => { ip.stream = ip.stream === false; ip.advOpen = true; sounds.toggle(ip.stream); hooks.renderPage(); });
   document.getElementById("ip-tta")?.addEventListener("click", () => { ip.tta = !ip.tta; ip.advOpen = true; sounds.toggle(ip.tta); hooks.renderPage(); });
-  document.getElementById("ip-info")?.addEventListener("click", () => showToast("Place rife-ncnn-vulkan in %APPDATA%\\AmaraSuite\\rife"));
-  document.getElementById("ip-go").addEventListener("click", () => {
+  document.getElementById("ip-info")?.addEventListener("click", async () => {
+    const ok = await ensureDepsOrPrompt({ tool: "rife" }, { toastIfReady: true });
+    if (ok) await refreshAiInventory(true);
+  });
+  document.getElementById("ip-go").addEventListener("click", async () => {
     if (!ip.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    if (!(await ensureDepsOrPrompt({ tool: "interpolate", engine: ip.engine }))) return;
     const srcFps = ip.file.fps > 1 ? ip.file.fps : 30;
     const tfps = ip.targetFps > 0 ? ip.targetFps : Math.min(240, Math.round(srcFps * ip.mult));
     executeToolJob("interpolate", ip.file.name, "start_interpolate", (jid) => ({
@@ -512,7 +507,7 @@ export function renderUpscale(ws) {
         <p class="muted-text" style="margin:14px 0 0;font-size:0.8889rem">${
           upInstalled
             ? esc(tOr("ai.model_ready", "AI model ready. Runs on your graphics card when possible, otherwise on the processor."))
-            : esc(tOr("ai.model_need", "The AI model downloads once on first use (9.3 MB). After that it works offline.").replace("{size}", "9.3 MB"))
+            : esc(t("dep.note_ask", { size: "9.3 MB" }))
         }</p>
       </div>
 
@@ -596,18 +591,27 @@ export function renderUpscale(ws) {
     }
     document.getElementById("up-pv-btn")?.addEventListener("click", async () => {
       if (u.pvBusy || !u.file) return;
+      const effModel = u.model === "auto" ? (curLook[2] || "up_general") : u.model;
+      const denoiseArg = u.denoiseCustom ? (u.denoise / 100) : null;
+      if (!(await ensureDepsOrPrompt({
+        tool: "upscale",
+        is_video: u.file.kind === "video",
+        is_image: u.file.kind !== "video",
+        model: effModel,
+        preset: u.look,
+        denoise: denoiseArg,
+      }))) return;
       u.pvBusy = true;
       cmp?.setBusy(true, tOr("cmp.rendering", "Rendering preview…"));
       const btn = document.getElementById("up-pv-btn");
       if (btn) btn.disabled = true;
       sounds.click();
       try {
-        const effModel = u.model === "auto" ? (curLook[2] || "up_general") : u.model;
         const res = await invoke("cmd_preview_onnx", {
           timeSec: u.pvTime || 0,
           req: {
             job_id: "pv", tool: "upscale", path: u.file.path, model: effModel, scale: u.scale, preset: u.look,
-            denoise: u.denoiseCustom ? (u.denoise / 100) : null,
+            denoise: denoiseArg,
             grain: u.grainCustom ? u.grain : null,
             out_fmt: "png", vcodec: "h264", speed: u.speed || "quality", device: u.device || "auto",
           },
@@ -658,9 +662,18 @@ export function renderUpscale(ws) {
     u.grain = Number(e.target.value); u.grainCustom = true;
     const el = document.getElementById("up-grv"); if (el) el.textContent = String(u.grain);
   });
-  document.getElementById("up-go").addEventListener("click", () => {
+  document.getElementById("up-go").addEventListener("click", async () => {
     if (!u.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
     const effModel = u.model === "auto" ? (curLook[2] || "up_general") : u.model;
+    const denoiseArg = u.denoiseCustom ? (u.denoise / 100) : null;
+    if (!(await ensureDepsOrPrompt({
+      tool: "upscale",
+      is_video: u.file.kind === "video",
+      is_image: u.file.kind !== "video",
+      model: effModel,
+      preset: u.look,
+      denoise: denoiseArg,
+    }))) return;
     executeToolJob("upscale", u.file.name, "start_onnx_task", (jid) => ({
       req: {
         job_id: jid, tool: "upscale", path: u.file.path, model: effModel, scale: u.scale, preset: u.look,
@@ -715,11 +728,11 @@ export function renderSubtitles(ws) {
               ? esc(tOr("sub.eng.cuda", "whisper.cpp ready · NVIDIA CUDA acceleration."))
               : inv?.whisper_cpu
                 ? esc(tOr("sub.eng.cpu", "whisper.cpp ready (CPU)."))
-                : esc(tOr("sub.eng.missing", "Not downloaded yet (~4 MB). Downloads automatically on first use."))
+                : esc(t("dep.note_ask", { size: "~4.2 MB" }))
           }</span>
           ${
             !inv?.whisper_cuda
-              ? `<span class="muted-text" style="font-size:0.86rem;opacity:0.8">${iconSpan("download", "xs")} Add NVIDIA GPU acceleration (~280 MB)</span>`
+              ? `<button type="button" class="btn-ghost" id="sub-dl-cuda" style="font-size:0.86rem">${iconSpan("download", "xs")}<span>${esc(t("dep.cuda_btn"))}</span></button>`
               : ""
           }
         </div>
@@ -770,7 +783,7 @@ export function renderSubtitles(ws) {
             </div>` : ""}
         </div>
 
-        <p class="muted-text" style="margin:16px 0 12px;font-size:0.8889rem">This model downloads on first use (${sizeLabels[s.model] || "181.3 MB"}).</p>
+        <p class="muted-text" style="margin:16px 0 12px;font-size:0.8889rem">${esc(t("dep.note_ask", { size: sizeLabels[s.model] || "181.3 MB" }))}</p>
 
         ${toggleRowHtml("sub-tr", tOr("sub.translate", "Translate to English"), s.translate)}
 
@@ -974,8 +987,14 @@ export function renderSubtitles(ws) {
   document.getElementById("sub-dev")?.addEventListener("change", (e) => { s.useGpu = e.target.value !== "cpu"; });
   document.getElementById("sub-pr")?.addEventListener("input", (e) => { s.prompt = e.target.value; });
 
-  document.getElementById("sub-go").addEventListener("click", () => {
+  document.getElementById("sub-dl-cuda")?.addEventListener("click", async () => {
+    const ok = await ensureDepsOrPrompt({ tool: "whisper_cuda" }, { toastIfReady: true });
+    if (ok) await refreshAiInventory(true);
+  });
+
+  document.getElementById("sub-go").addEventListener("click", async () => {
     if (!s.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    if (!(await ensureDepsOrPrompt({ tool: "subtitles", model: s.model }))) return;
     executeToolJob("subtitles", s.file.name, "start_subtitles", (jid) => ({
       req: {
         job_id: jid, path: s.file.path, model_id: s.model, language: s.lang, output_mode: s.outMode,
@@ -1045,7 +1064,7 @@ export function renderVocals(ws) {
         ${toggleRowHtml("vc-best", tOr("voc.best", "Best quality"), v.best)}
         ${f?.has_video ? `<div style="margin-top:8px">${toggleRowHtml("vc-kar", tOr("voc.karaoke", "Also export karaoke video (original video + instrumental)"), Boolean(v.karaoke))}</div>` : ""}
         <p class="muted-text" style="margin:8px 0 4px;font-size:0.8889rem">Cleaner split with less background hiss. A little slower on a graphics card, about twice as long on the CPU.</p>
-        <p class="muted-text" style="margin:0;font-size:0.8889rem">The AI model downloads once on first use (63.7 MB). After that it works offline.</p>
+        <p class="muted-text" style="margin:0;font-size:0.8889rem">${esc(t("dep.note_ask", { size: v.stems === "4" ? "120.3 MB" : "63.7 MB" }))}</p>
 
         ${advDetailsHtml(
           tOr("common.advanced", "Advanced"),
@@ -1084,8 +1103,9 @@ export function renderVocals(ws) {
   document.getElementById("vc-best").addEventListener("click", () => { v.best = !v.best; sounds.toggle(v.best); hooks.renderPage(); });
   document.getElementById("vc-kar")?.addEventListener("click", () => { v.karaoke = !v.karaoke; sounds.toggle(v.karaoke); hooks.renderPage(); });
   document.getElementById("vc-dev")?.addEventListener("change", (e) => { v.device = e.target.value; });
-  document.getElementById("vc-go").addEventListener("click", () => {
+  document.getElementById("vc-go").addEventListener("click", async () => {
     if (!v.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    if (!(await ensureDepsOrPrompt({ tool: "vocals", stems: v.stems, model: v.aiModel }))) return;
     executeToolJob("vocals", v.file.name, "start_onnx_task", (jid) => ({
       req: {
         job_id: jid,
@@ -1156,7 +1176,7 @@ export function renderEnhance(ws) {
         </div>
 
         ${toggleRowHtml("enh-norm", "Level loudness (podcast / YouTube standard)", e.normalize)}
-        <p class="muted-text" style="margin:10px 0 0;font-size:0.8889rem">The AI model downloads once on first use (25.7 MB). After that it works offline.</p>
+        <p class="muted-text" style="margin:10px 0 0;font-size:0.8889rem">${esc(t("dep.note_ask", { size: e.cleanMode === "both" ? "89.4 MB" : e.cleanMode === "dereverb" ? "63.7 MB" : "25.7 MB" }))}</p>
 
         ${advDetailsHtml(
           tOr("common.advanced", "Advanced"),
@@ -1193,8 +1213,9 @@ export function renderEnhance(ws) {
   document.getElementById("enh-norm").addEventListener("click", () => { e.normalize = !e.normalize; sounds.toggle(e.normalize); hooks.renderPage(); });
   ws.querySelector("details.adv-details")?.addEventListener("toggle", (ev) => { e.advOpen = ev.target.open; });
   document.getElementById("enh-dev")?.addEventListener("change", (ev) => { e.device = ev.target.value; });
-  document.getElementById("enh-go").addEventListener("click", () => {
+  document.getElementById("enh-go").addEventListener("click", async () => {
     if (!e.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    if (!(await ensureDepsOrPrompt({ tool: "enhance", clean_mode: e.cleanMode }))) return;
     executeToolJob("enhance", e.file.name, "start_enhance", (jid) => ({
       req: { job_id: jid, path: e.file.path, mode: e.cleanMode, strength: e.strength, format: e.format, normalize: e.normalize, device: e.device || "auto" },
     }));
@@ -1367,9 +1388,16 @@ export function renderBgRemove(ws) {
     const el = document.getElementById("bg-bldv"); if (el) el.textContent = `${b.blend}%`;
   });
 
-  const startBg = () => {
+  const startBg = async () => {
     if (!b.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
     const mdl = b.file.kind === "video" ? b.vmodel : b.model;
+    if (!(await ensureDepsOrPrompt({
+      tool: "bgremove",
+      is_video: b.file.kind === "video",
+      is_image: b.file.kind !== "video",
+      method: b.method,
+      model: mdl,
+    }))) return;
     executeToolJob("bgremove", b.file.name, "start_onnx_task", (jid) => ({
       req: {
         job_id: jid,
@@ -1399,6 +1427,12 @@ export function renderBgRemove(ws) {
     }
     document.getElementById("bg-try")?.addEventListener("click", async () => {
       if (b.pvBusy || !b.file) return;
+      const pvModel = b.file.kind === "video" ? (b.vmodel === "rvm" ? b.model : b.vmodel) : b.model;
+      const isChroma = ["green", "blue", "custom"].includes(b.method);
+      const pvIds = [];
+      if (b.file.kind === "video") pvIds.push("ffmpeg");
+      if (!isChroma) { pvIds.push("ort", pvModel); }
+      if (pvIds.length && !(await ensureDepsOrPrompt({ tool: "bgremove", explicit_ids: pvIds }))) return;
       b.pvBusy = true;
       bgCmp?.setBusy(true, tOr("cmp.rendering", "Rendering preview…"));
       const btn = document.getElementById("bg-try");
@@ -1406,7 +1440,6 @@ export function renderBgRemove(ws) {
       sounds.click();
       try {
         // Use image model for single-frame cutout preview (even for video, RVM is sequence-based so silueta/modnet/isnet gives instant clean preview)
-        const pvModel = b.file.kind === "video" ? (b.vmodel === "rvm" ? b.model : b.vmodel) : b.model;
         const res = await invoke("cmd_preview_onnx", {
           timeSec: b.file.duration > 1.5 ? 1.0 : 0.0,
           req: {
@@ -1562,7 +1595,7 @@ export function renderErase(ws) {
         <div class="row-inline" style="justify-content:space-between;align-items:flex-end;gap:16px">
           <div>
             <p class="muted-text" style="margin:0 0 8px;font-size:0.8741rem;max-width:340px">Left-drag to paint the area to remove, right-drag to trim the mask. Untouched pixels stay at full original resolution.</p>
-            <p class="muted-text" style="margin:0;font-size:0.8741rem">The AI model downloads once on first use (198.4 MB). After that it works offline.</p>
+            <p class="muted-text" style="margin:0;font-size:0.8741rem">${esc(t("dep.note_ask", { size: "198.4 MB" }))}</p>
           </div>
           ${
             lamaInstalled
@@ -1613,6 +1646,7 @@ export function renderErase(ws) {
     if (!er.strokes.length) { shakeError(ws.querySelector(".erase-inset")); showToast("Paint over the object to remove first."); return; }
     const maskUrl = buildMaskDataUrl();
     if (!maskUrl) return;
+    if (!(await ensureDepsOrPrompt({ tool: "erase" }))) return;
     er.pvBusy = true;
     const btn = document.getElementById("er-pv-btn");
     if (btn) btn.disabled = true;
@@ -1666,11 +1700,12 @@ export function renderErase(ws) {
     cv.addEventListener("pointerup", () => { cur = null; });
   }
 
-  document.getElementById("er-go").addEventListener("click", () => {
+  document.getElementById("er-go").addEventListener("click", async () => {
     if (!er.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
     if (!er.strokes.length) { shakeError(ws.querySelector(".erase-inset")); showToast("Paint over the object to remove first."); return; }
     const maskUrl = buildMaskDataUrl();
     if (!maskUrl) return;
+    if (!(await ensureDepsOrPrompt({ tool: "erase" }))) return;
     executeToolJob("erase", er.file.name, "start_onnx_task", (jid) => ({
       req: { job_id: jid, tool: "erase", path: er.file.path, model: "lama", out_fmt: er.outFmt, mask_data_url: maskUrl },
     }));

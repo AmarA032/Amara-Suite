@@ -8,11 +8,11 @@
 //!   - **Vocals Stem Splitter** (2-stem `Kim_Vocal_2` / `Inst_HQ_3` + 4-stem `vocals/drums/bass/other`)
 //!   - **Voice Enhance De-Reverb & Studio** (`Reverb_HQ_By_FoxJoy.onnx` → clean dry audio!)
 
-use crate::ai_engine::download_model;
+use crate::ai_engine::require_model_file;
 use crate::compress::{unique_output_path, JobProgressEvent};
 use crate::ffmpeg::{clean_win_path, find_ffmpeg, probe_media, quiet_cmd};
 use crate::media_jobs::{emit_log, emit_progress, MediaJobResult};
-use crate::onnx_rt::{ensure_ort_dll, with_file_session};
+use crate::onnx_rt::{require_ort_dll, with_file_session};
 use ort::session::Session;
 use ort::value::TensorRef;
 use rustfft::num_complex::Complex;
@@ -504,8 +504,8 @@ pub async fn run_dereverb_wav(
     use_gpu: bool,
     cancel: &Arc<AtomicBool>,
 ) -> Result<String, String> {
-    let dll = ensure_ort_dll(app, job_id, cancel).await?;
-    let rev_model = PathBuf::from(download_model(app.clone(), job_id.to_string(), "reverb".into(), cancel.clone()).await?);
+    let dll = require_ort_dll()?;
+    let rev_model = require_model_file("reverb")?;
     emit_log(app, job_id, "Running UVR De-Reverb HQ (pure Rust MDX-Net)…");
 
     let ff_c = ff.to_path_buf();
@@ -563,14 +563,14 @@ pub async fn run_vocals_native(
         return Err("This file has no audio.".into());
     }
 
-    let dll = ensure_ort_dll(&app, &params.job_id, &cancel).await?;
+    let dll = require_ort_dll()?;
     let (ext, enc_args) = audio_enc_args(&params.format);
 
     if params.stems == "4" {
         // 4-stem: vocals (Kim_Vocal_2) -> drums (kuielab_a_drums) -> bass (kuielab_a_bass) -> other = residual!
-        let m_voc = PathBuf::from(download_model(app.clone(), params.job_id.clone(), "vocals".into(), cancel.clone()).await?);
-        let m_drm = PathBuf::from(download_model(app.clone(), params.job_id.clone(), "drums".into(), cancel.clone()).await?);
-        let m_bas = PathBuf::from(download_model(app.clone(), params.job_id.clone(), "bass".into(), cancel.clone()).await?);
+        let m_voc = require_model_file("vocals")?;
+        let m_drm = require_model_file("drums")?;
+        let m_bas = require_model_file("bass")?;
 
         let stem_name = src.file_stem().and_then(|s| s.to_str()).unwrap_or("track");
         let base_dir = if !params.out_dir.trim().is_empty() {
@@ -663,7 +663,7 @@ pub async fn run_vocals_native(
     // 2-stem separation (`vocals` Kim_Vocal_2 or `instrumental` Inst_HQ_3)
     let mid = if params.model == "instrumental" { "instrumental" } else { "vocals" };
     let sp = mdx_spec(mid);
-    let m_path = PathBuf::from(download_model(app.clone(), params.job_id.clone(), mid.into(), cancel.clone()).await?);
+    let m_path = require_model_file(mid)?;
 
     let want_voc = !matches!(params.save_which.as_str(), "inst" | "music");
     let want_inst = params.save_which != "vocals" || (params.karaoke && info.has_video);

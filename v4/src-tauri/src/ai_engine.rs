@@ -211,6 +211,24 @@ fn find_model_file(spec: &ModelSpec) -> Option<PathBuf> {
     None
 }
 
+pub fn find_model_by_id(model_id: &str) -> Option<PathBuf> {
+    MODEL_SPECS.iter().find(|m| m.id == model_id).and_then(find_model_file)
+}
+
+/// Strictly require an already-downloaded model file; NEVER trigger a silent background download.
+pub fn require_model_file(model_id: &str) -> Result<PathBuf, String> {
+    let spec = MODEL_SPECS
+        .iter()
+        .find(|m| m.id == model_id)
+        .ok_or_else(|| format!("Unknown model id: {model_id}"))?;
+    find_model_file(spec).ok_or_else(|| {
+        format!(
+            "MISSING_COMPONENT:{}:{} is not installed yet. Confirm the download prompt to install it.",
+            spec.id, spec.label
+        )
+    })
+}
+
 pub fn find_rife() -> Option<(PathBuf, Vec<String>)> {
     let exe_name = if cfg!(target_os = "windows") { "rife-ncnn-vulkan.exe" } else { "rife-ncnn-vulkan" };
     for root in data_roots() {
@@ -532,8 +550,8 @@ pub async fn run_enhance(
     }
 
     if do_df {
-        let df_bin = match download_model(app.clone(), req.job_id.clone(), "deepfilter".into(), cancel.clone()).await {
-            Ok(p) => PathBuf::from(p),
+        let df_bin = match require_model_file("deepfilter") {
+            Ok(p) => p,
             Err(e) => { let _ = fs::remove_dir_all(&tmp_dir); return Err(e); }
         };
         let in_wav = tmp_dir.join("in_48k.wav");
@@ -691,14 +709,14 @@ pub async fn run_subtitles(
     let started = Instant::now();
     let ff = find_ffmpeg(&custom_ff).ok_or("FFmpeg not found.")?;
     let (dev_kind, w_cli) = find_whisper_cli(req.use_gpu)
-        .ok_or("whisper-cli.exe not found in %APPDATA%\\AmaraSuite\\whisper. Download once via v3 or place whisper-cli.exe there.")?;
+        .ok_or("MISSING_COMPONENT:whisper_cpu:whisper-cli.exe is not installed yet. Confirm the download prompt to install it.")?;
 
     let src = PathBuf::from(&req.path);
     let before = fs::metadata(&src).map_err(|e| e.to_string())?.len();
     let info = probe_media(&req.path, &custom_ff)?;
 
-    // Ensure GGML model (uses already-downloaded file or downloads + SHA-256 verifies!)
-    let model_path = download_model(app.clone(), req.job_id.clone(), req.model_id.clone(), cancel.clone()).await?;
+    // Require already-approved GGML model (never downloads silently!)
+    let model_path = clean_win_path(&require_model_file(&req.model_id)?);
 
     let tmp_dir = env::temp_dir().join(format!("amara_v4_wh_{}", req.job_id));
     let _ = fs::create_dir_all(&tmp_dir);

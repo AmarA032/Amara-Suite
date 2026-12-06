@@ -183,7 +183,7 @@ pub struct DownloadRequest {
     pub template: Option<String>,    // title | uploader_title | date_title | playlist_index
 }
 
-fn find_deno() -> Option<PathBuf> {
+pub fn find_deno() -> Option<PathBuf> {
     let exe_name = if cfg!(target_os = "windows") { "deno.exe" } else { "deno" };
     for root in crate::ai_engine::data_roots() {
         let p = root.join("deno").join(exe_name);

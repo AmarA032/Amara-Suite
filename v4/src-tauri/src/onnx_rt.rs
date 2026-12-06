@@ -6,39 +6,22 @@
 //!   1) `%APPDATA%\AmaraSuite\ort\` (and Store `data_roots()`)
 //!   2) Next to `amara-suite.exe`
 //!   3) Workspace `.venv\Lib\site-packages\onnxruntime\capi\` (dev convenience)
-//!   4) Otherwise downloads the official Microsoft NuGet `Microsoft.ML.OnnxRuntime.DirectML 1.24.4`
-//!      package (standard `.nupkg` ZIP) directly into `%APPDATA%\AmaraSuite\ort\` via `curl.exe`.
+//!   Never downloads silently — missing DLLs are installed only via `installer::install_component("ort")`
+//!   after explicit user approval in the in-app confirmation modal.
 //! - Enforces **at most ONE live `ort::session::Session`** globally, dropping the old session BEFORE
 //!   creating the next one, and serializing all `run()` calls behind a single `Mutex` — preventing
 //!   both the DirectML 1.24.4 two-session close access violation and `DXGI_ERROR_DEVICE_REMOVED`.
 
 use crate::ai_engine::data_roots;
-use crate::compress::JobProgressEvent;
-use crate::ffmpeg::clean_win_path;
-use crate::media_jobs::{emit_log, emit_progress};
-use crate::settings::data_dir;
 use ort::ep::{DirectML, CPU};
 use ort::logging::LogLevel;
 use ort::session::Session;
 use std::env;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
-use tauri::AppHandle;
-use tokio::process::Command;
+use std::sync::{Mutex, OnceLock};
 
-#[cfg(target_os = "windows")]
-use crate::ffmpeg::CREATE_NO_WINDOW;
-
+#[allow(dead_code)]
 pub const ORT_NUGET_VER: &str = "1.24.4";
-const ORT_NUGET_URL: &str =
-    "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/1.24.4/microsoft.ml.onnxruntime.directml.1.24.4.nupkg";
-const DML_NUGET_URL: &str =
-    "https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/1.15.4/microsoft.ai.directml.1.15.4.nupkg";
 
 struct CachedSession {
     key: String,
@@ -138,146 +121,12 @@ pub fn find_ort_dll() -> Option<PathBuf> {
     None
 }
 
-async fn download_nuget_zip(
-    app: &AppHandle,
-    job_id: &str,
-    url: &str,
-    dest_zip: &Path,
-    label: &str,
-    cancel: &Arc<AtomicBool>,
-) -> Result<(), String> {
-    emit_log(app, job_id, format!("Downloading {label}…"));
-    let curl = if cfg!(target_os = "windows") { "curl.exe" } else { "curl" };
-    let mut cmd = Command::new(curl);
-    cmd.args([
-        "-L", "--fail", "--retry", "3", "-C", "-",
-        "-A", "AmaraSuite/4.0",
-        "-o", &clean_win_path(dest_zip),
-        url,
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::piped());
-
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-
-    let mut child = cmd.spawn().map_err(|e| format!("Failed to start curl: {e}"))?;
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            let _ = child.kill().await;
-            return Err("CANCELLED".into());
-        }
-        if let Ok(Some(st)) = child.try_wait() {
-            if !st.success() {
-                return Err(format!("Failed to download {label} (curl exit {:?}).", st.code()));
-            }
-            return Ok(());
-        }
-        if let Ok(meta) = fs::metadata(dest_zip) {
-            emit_progress(
-                app,
-                JobProgressEvent {
-                    job_id: job_id.to_string(),
-                    pct: 8.0,
-                    speed: format!("{:.1} MB", meta.len() as f64 / 1_048_576.0),
-                    fps: String::new(),
-                    eta_sec: None,
-                    pass: 1,
-                },
-            );
-        }
-        tokio::time::sleep(Duration::from_millis(220)).await;
-    }
-}
-
-fn extract_win_x64_dlls(nupkg: &Path, out_dir: &Path, targets: &[&str]) -> Result<usize, String> {
-    let f = fs::File::open(nupkg).map_err(|e| e.to_string())?;
-    let mut archive = zip::ZipArchive::new(f).map_err(|e| format!("Invalid NuGet zip: {e}"))?;
-    let mut extracted = 0usize;
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
-        let name_lower = entry.name().replace('\\', "/").to_ascii_lowercase();
-        let is_x64 = name_lower.contains("win-x64") || name_lower.contains("x64-win");
-        if !is_x64 {
-            continue;
-        }
-        let base = name_lower.rsplit('/').next().unwrap_or("");
-        if let Some(&want) = targets.iter().find(|t| t.eq_ignore_ascii_case(base)) {
-            let dst = out_dir.join(want);
-            let mut out = fs::File::create(&dst).map_err(|e| e.to_string())?;
-            io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
-            extracted += 1;
-        }
-    }
-    Ok(extracted)
-}
-
-/// Ensure `onnxruntime.dll` (and sibling `DirectML.dll` on Windows) exists locally,
-/// downloading the official Microsoft NuGet package on demand if absent (zero Python!).
-pub async fn ensure_ort_dll(
-    app: &AppHandle,
-    job_id: &str,
-    cancel: &Arc<AtomicBool>,
-) -> Result<PathBuf, String> {
-    if let Some(p) = find_ort_dll() {
-        return Ok(p);
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (app, job_id, cancel);
-        return Err("onnxruntime shared library not found. Set ORT_DYLIB_PATH or place it in AmaraSuite/ort/.".into());
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        let ort_dir = data_dir().join("ort");
-        fs::create_dir_all(&ort_dir).map_err(|e| e.to_string())?;
-        let tmp_ort = ort_dir.join(format!("ort_{ORT_NUGET_VER}.nupkg.part"));
-        let tmp_dml = ort_dir.join("dml_1.15.4.nupkg.part");
-
-        download_nuget_zip(
-            app,
-            job_id,
-            ORT_NUGET_URL,
-            &tmp_ort,
-            &format!("ONNX Runtime DirectML {ORT_NUGET_VER} (one-time native runtime)"),
-            cancel,
-        )
-        .await?;
-
-        emit_log(app, job_id, "Extracting ONNX Runtime DLLs…");
-        let od_c = ort_dir.clone();
-        let to_c = tmp_ort.clone();
-        let n = tokio::task::spawn_blocking(move || {
-            extract_win_x64_dlls(&to_c, &od_c, &["onnxruntime.dll", "onnxruntime_providers_shared.dll"])
-        })
-        .await
-        .map_err(|e| e.to_string())??;
-        let _ = fs::remove_file(&tmp_ort);
-        if n == 0 || !ort_dir.join("onnxruntime.dll").is_file() {
-            return Err("Downloaded NuGet package did not contain win-x64 onnxruntime.dll.".into());
-        }
-
-        // Best-effort DirectML redist DLL (newer than inbox System32 DirectML.dll on older Win10/11)
-        if !ort_dir.join("DirectML.dll").is_file() {
-            if download_nuget_zip(app, job_id, DML_NUGET_URL, &tmp_dml, "DirectML 1.15.4 redist", cancel)
-                .await
-                .is_ok()
-            {
-                let od_c2 = ort_dir.clone();
-                let td_c = tmp_dml.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    extract_win_x64_dlls(&td_c, &od_c2, &["DirectML.dll"])
-                })
-                .await;
-            }
-            let _ = fs::remove_file(&tmp_dml);
-        }
-
-        Ok(ort_dir.join("onnxruntime.dll"))
-    }
+/// Return the local `onnxruntime.dll` path, or fail explicitly without downloading.
+/// Installation is performed solely via `installer::install_component("ort")` after user approval.
+pub fn require_ort_dll() -> Result<PathBuf, String> {
+    find_ort_dll().ok_or_else(|| {
+        "MISSING_COMPONENT:ort:ONNX Runtime 1.24 + DirectML is not installed yet. Confirm the download prompt to install it.".into()
+    })
 }
 
 /// Initialize the global `ort` dynamic environment exactly once per process.

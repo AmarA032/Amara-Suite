@@ -9,11 +9,11 @@
 //! - Runs whole-frame when memory permits, falling back cleanly to overlapped equal-split tiles
 //!   (`PRE = 10`, `OVERLAP = 16`) for both images and streaming FFmpeg videos!
 
-use crate::ai_engine::download_model;
+use crate::ai_engine::require_model_file;
 use crate::compress::{unique_output_path, JobProgressEvent};
 use crate::ffmpeg::{clean_win_path, ext_lower, find_ffmpeg, probe_media, quiet_cmd};
 use crate::media_jobs::{emit_log, emit_progress, MediaJobResult};
-use crate::onnx_rt::{ensure_ort_dll, with_memory_session};
+use crate::onnx_rt::{require_ort_dll, with_memory_session};
 use image::{ImageBuffer, ImageFormat, RgbImage};
 use ort::session::Session;
 use ort::value::TensorRef;
@@ -999,10 +999,10 @@ pub async fn run_upscale_native(
     let down: i64 = if target_scale <= 2 { 2 } else { 1 };
     let net_scale: usize = (4 / down) as usize;
 
-    let dll = ensure_ort_dll(&app, &params.job_id, &cancel).await?;
-    let pth_main = PathBuf::from(download_model(app.clone(), params.job_id.clone(), mid.into(), cancel.clone()).await?);
+    let dll = require_ort_dll()?;
+    let pth_main = require_model_file(mid)?;
     let pth_wdn = if mid == "up_general" && denoise < 0.999 {
-        Some(PathBuf::from(download_model(app.clone(), params.job_id.clone(), "up_general_wdn".into(), cancel.clone()).await?))
+        Some(require_model_file("up_general_wdn")?)
     } else {
         None
     };

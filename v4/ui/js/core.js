@@ -5,7 +5,7 @@
  * left-aligned liquid-glass Toggle rows, sleek chevron disclosures,
  * and bar-to-card ResultCard + CheckDraw SVG + Burst!).
  */
-import { copyTextSafe, fileToUrl, invoke, isTauri, thumbUrl } from "./ipc.js";
+import { copyTextSafe, fileToUrl, invoke, isTauri, listen, thumbUrl } from "./ipc.js";
 import { sounds, spawnBurst } from "./feel.js";
 import { playBarToCard } from "./morph.js";
 
@@ -150,6 +150,30 @@ const V4_I18N = {
     "page.lut.title": "Color & 3D LUT Studio",
     "page.lut.sub": "Live WebGL2 cinema grading with before/after split, .cube LUT import/export, 16-thread photo & NVENC video export.",
     "audio.analyzing": "Analyzing waveform · LUFS · BPM · Key…",
+    "dep.title.one": "Download required component?",
+    "dep.title.many": "Download required components?",
+    "dep.sub": "Nothing is downloaded automatically. Only the files needed by this tool are extracted.",
+    "dep.kind.tool": "Tool",
+    "dep.kind.runtime": "Runtime",
+    "dep.kind.model": "AI model",
+    "dep.optional": "Optional",
+    "dep.total": "Total download",
+    "dep.folder": "Save location",
+    "dep.source": "Source",
+    "dep.download_btn": "Download ({size})",
+    "dep.downloading": "Downloading…",
+    "dep.retry": "Retry",
+    "dep.skip_continue": "Skip & continue",
+    "dep.cancel": "Cancel",
+    "dep.cancelled": "Download cancelled.",
+    "dep.done_toast": "Installed and ready.",
+    "dep.already_ok": "Already installed on this PC.",
+    "dep.ff_btn": "Download FFmpeg (~65 MB)",
+    "dep.rife_btn": "Download RIFE (~22 MB)",
+    "dep.yt_btn": "Download yt-dlp (~17 MB)",
+    "dep.cuda_btn": "Add NVIDIA GPU (~280 MB)",
+    "dep.note_ask": "Not downloaded yet ({size}). You will be asked before anything downloads.",
+    "dep.remove_confirm": "Delete cached AI models? You'll be asked before downloading them again.",
   },
   tr: {
     "nav.dedupe": "Kopya Bulucu",
@@ -162,6 +186,30 @@ const V4_I18N = {
     "page.lut.title": "Renk & 3D LUT Stüdyosu",
     "page.lut.sub": "Canlı WebGL2 sinematik renk derecelendirme, öncesi/sonrası sürgüsü, .cube içe/dışa aktarma ve foto/video çıktı.",
     "audio.analyzing": "Dalga formu · LUFS · BPM · Ton analiz ediliyor…",
+    "dep.title.one": "Gerekli bileşen indirilsin mi?",
+    "dep.title.many": "Gerekli bileşenler indirilsin mi?",
+    "dep.sub": "Otomatik indirme kapalıdır — onayınız olmadan hiçbir şey indirilmez. Yalnızca gerekli dosyalar çıkarılır.",
+    "dep.kind.tool": "Araç",
+    "dep.kind.runtime": "Motor",
+    "dep.kind.model": "AI modeli",
+    "dep.optional": "İsteğe bağlı",
+    "dep.total": "Toplam indirme",
+    "dep.folder": "Kayıt klasörü",
+    "dep.source": "Kaynak",
+    "dep.download_btn": "İndir ({size})",
+    "dep.downloading": "İndiriliyor…",
+    "dep.retry": "Tekrar dene",
+    "dep.skip_continue": "Atla ve devam et",
+    "dep.cancel": "Vazgeç",
+    "dep.cancelled": "İndirme iptal edildi.",
+    "dep.done_toast": "Kurulum tamamlandı, devam ediliyor.",
+    "dep.already_ok": "Bu bilgisayarda zaten kurulu.",
+    "dep.ff_btn": "FFmpeg 8.0.1 İndir (~65 MB)",
+    "dep.rife_btn": "RIFE İndir (~22 MB)",
+    "dep.yt_btn": "yt-dlp İndir (~17 MB)",
+    "dep.cuda_btn": "NVIDIA GPU Ekle (~280 MB)",
+    "dep.note_ask": "Henüz indirilmedi ({size}). Kullanırken indirmeden önce onay istenir.",
+    "dep.remove_confirm": "İndirili AI modelleri silinsin mi? Tekrar kullanacağınızda indirmeden önce onay istenir.",
   },
   de: {
     "nav.dedupe": "Duplikat-Finder",
@@ -856,4 +904,320 @@ export function bindJobFooter(ws, toolId) {
       appendJobLog(toolId, t("job.cancelled"));
     }
   });
+}
+
+/* =========================================================================
+   Explicit-Consent Component & AI Model Downloader Modal
+   ========================================================================= */
+let activeDepPrompt = null;
+
+function fmtDepSize(bytes, approx) {
+  return `${approx ? "~" : ""}${fmtBytes(bytes || 0)}`;
+}
+
+function commonInstallRoot(items) {
+  const dirs = [...new Set(items.map((x) => x.install_dir).filter(Boolean))];
+  if (!dirs.length) return state.dataDir || "";
+  if (dirs.length === 1) return dirs[0];
+  return state.dataDir || dirs[0];
+}
+
+function localizeFilesNote(item) {
+  const isTr = (state.locale?.lang || "en") === "tr";
+  if (!isTr) return item.files_note || "";
+  return String(item.files_note || "")
+    .replace("skips ffplay & docs · max ~97 MB zip", "ffplay ve belgeler atlanır · maks. ~97 MB arşiv")
+    .replace("skips ~409 MB legacy models", "~409 MB eski modeller atlanır")
+    .replace("SHA-256 verified", "SHA-256 doğrulamalı")
+    .replace("+ required DLLs", "+ gerekli DLL'ler")
+    .replace("+ CUDA 11.8 runtime DLLs", "+ CUDA 11.8 DLL'leri");
+}
+
+function localizeCompDetail(item) {
+  const isTr = (state.locale?.lang || "en") === "tr";
+  if (!isTr) return item.name;
+  if (item.id === "rife") return "RIFE GPU Motoru (Vulkan)";
+  if (item.id === "deno") return "Deno 2.9.8 (YouTube JS motoru)";
+  if (item.id === "ort") return "ONNX Runtime 1.24 + DirectML";
+  return item.name;
+}
+
+/**
+ * Checks required binaries/runtimes/models via Rust `cmd_check_missing_deps`.
+ * If anything is missing, opens an explicit confirmation modal showing exact names,
+ * minimal extracted files, download sizes, source host, and destination folder.
+ * Never downloads anything unless the user clicks Download.
+ *
+ * Returns `true` when safe to proceed (all required items installed), `false` if cancelled/failed.
+ */
+export async function ensureDepsOrPrompt(spec, { toastIfReady = false, forceToast = false } = {}) {
+  if (activeDepPrompt) return activeDepPrompt;
+
+  const run = async () => {
+    let missing = [];
+    try {
+      missing = await invoke("cmd_check_missing_deps", { req: spec }) || [];
+    } catch (err) {
+      showToast(String(err));
+      return false;
+    }
+    if (!missing.length) {
+      if (toastIfReady) showToast(t("dep.already_ok"));
+      return true;
+    }
+
+    const overlay = document.getElementById("dep-overlay");
+    if (!overlay) return true;
+
+    const titleEl = document.getElementById("dep-title");
+    const subEl = document.getElementById("dep-sub");
+    const listEl = document.getElementById("dep-list");
+    const metaEl = document.getElementById("dep-meta");
+    const progEl = document.getElementById("dep-prog");
+    const progLbl = document.getElementById("dep-prog-label");
+    const progPct = document.getElementById("dep-prog-pct");
+    const progFill = document.getElementById("dep-prog-fill");
+    const progStage = document.getElementById("dep-prog-stage");
+    const progBytes = document.getElementById("dep-prog-bytes");
+    const errEl = document.getElementById("dep-err");
+    const btnCancel = document.getElementById("dep-cancel");
+    const btnConfirm = document.getElementById("dep-confirm");
+
+    const selected = new Map(missing.map((m) => [m.id, true]));
+    const doneIds = new Set();
+    let activeId = null;
+    let activeJobId = null;
+    let busy = false;
+    let cancelled = false;
+    let unlisten = null;
+
+    const kindLabel = (k) =>
+      k === "tool" ? t("dep.kind.tool") : k === "runtime" ? t("dep.kind.runtime") : t("dep.kind.model");
+    const kindIcon = (k) =>
+      k === "tool" ? "wrench" : k === "runtime" ? "gauge" : "sparkles";
+
+    const chosenPending = () => missing.filter((m) => selected.get(m.id) && !doneIds.has(m.id));
+    const calcTotals = () => {
+      const items = chosenPending();
+      const total = items.reduce((acc, m) => acc + Number(m.size_bytes || 0), 0);
+      const approx = items.some((m) => m.approx);
+      return { items, total, approx };
+    };
+
+    const paint = () => {
+      titleEl.textContent = missing.length === 1 ? t("dep.title.one") : t("dep.title.many");
+      subEl.textContent = t("dep.sub");
+
+      listEl.innerHTML = missing.map((m) => {
+        const isDone = doneIds.has(m.id);
+        const isAct = activeId === m.id;
+        const isChk = Boolean(selected.get(m.id));
+        const rowCls = ["dep-row", isAct ? "is-active" : "", isDone ? "is-done" : "", !isChk ? "is-skipped" : ""].filter(Boolean).join(" ");
+        const lead = isDone
+          ? iconSpan("check", "xs")
+          : m.optional
+            ? `<input type="checkbox" data-dep-opt="${esc(m.id)}" ${isChk ? "checked" : ""} ${busy ? "disabled" : ""} />`
+            : iconSpan(kindIcon(m.kind), "xs");
+        const sizeTxt = isDone ? "✓" : fmtDepSize(m.size_bytes, m.approx);
+        return `
+          <div class="${rowCls}" data-dep-row="${esc(m.id)}">
+            <div class="dep-row-lead">${lead}</div>
+            <div class="dep-row-body">
+              <div class="dep-row-top">
+                <span class="dep-row-name">${esc(localizeCompDetail(m))}</span>
+                <span class="dep-tag">${esc(kindLabel(m.kind))}</span>
+                ${m.optional ? `<span class="dep-tag">${esc(t("dep.optional"))}</span>` : ""}
+              </div>
+              <p class="dep-row-files">${esc(localizeFilesNote(m))}</p>
+              <p class="dep-row-src">${esc(t("dep.source"))}: ${esc(m.source_host)}</p>
+            </div>
+            <span class="dep-row-size">${esc(sizeTxt)}</span>
+          </div>`;
+      }).join("");
+
+      listEl.querySelectorAll("[data-dep-opt]").forEach((cb) => {
+        cb.addEventListener("change", () => {
+          selected.set(cb.dataset.depOpt, cb.checked);
+          paintSummary();
+          cb.closest(".dep-row")?.classList.toggle("is-skipped", !cb.checked);
+        });
+      });
+
+      paintSummary();
+    };
+
+    const paintSummary = () => {
+      const { items, total, approx } = calcTotals();
+      const folder = commonInstallRoot(items.length ? items : missing);
+      metaEl.innerHTML = `
+        <div class="dep-meta-row">
+          <span>${esc(t("dep.total"))}</span>
+          <strong class="mono" style="color:var(--text)">${esc(items.length ? fmtDepSize(total, approx) : "0 MB")}</strong>
+        </div>
+        <div class="dep-meta-row">
+          <span>${esc(t("dep.folder"))}</span>
+          <span class="dep-meta-path" title="${esc(folder)}">${esc(folder)}</span>
+        </div>`;
+
+      btnCancel.textContent = t("dep.cancel");
+      if (busy) {
+        btnConfirm.disabled = true;
+        btnConfirm.textContent = t("dep.downloading");
+      } else if (!items.length) {
+        btnConfirm.disabled = false;
+        btnConfirm.textContent = t("dep.skip_continue");
+      } else {
+        btnConfirm.disabled = false;
+        const sizeLbl = fmtDepSize(total, approx);
+        btnConfirm.textContent = errEl.hidden ? t("dep.download_btn", { size: sizeLbl }) : `${t("dep.retry")} (${sizeLbl})`;
+      }
+    };
+
+    return new Promise((resolve) => {
+      const finish = (ok) => {
+        overlay.hidden = true;
+        document.removeEventListener("keydown", onKey, true);
+        overlay.removeEventListener("click", onBackdrop);
+        btnCancel.onclick = null;
+        btnConfirm.onclick = null;
+        if (unlisten) { try { unlisten(); } catch {} unlisten = null; }
+        invoke("set_taskbar_progress", { pct: null, mode: "none" }).catch(() => {});
+        resolve(ok);
+      };
+
+      const doCancel = async () => {
+        if (busy) {
+          cancelled = true;
+          btnCancel.disabled = true;
+          if (activeJobId) {
+            await invoke("cancel_job", { jobId: activeJobId }).catch(() => {});
+          }
+          return;
+        }
+        sounds.click();
+        finish(false);
+      };
+
+      const onKey = (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          doCancel();
+        }
+      };
+      const onBackdrop = (e) => {
+        if (e.target === overlay && !busy) doCancel();
+      };
+
+      btnCancel.disabled = false;
+      errEl.hidden = true;
+      errEl.textContent = "";
+      progEl.hidden = true;
+      progFill.style.width = "0%";
+      progPct.textContent = "0%";
+      progStage.textContent = "";
+      progBytes.textContent = "";
+
+      paint();
+      overlay.hidden = false;
+      document.addEventListener("keydown", onKey, true);
+      overlay.addEventListener("click", onBackdrop);
+      btnCancel.onclick = doCancel;
+
+      btnConfirm.onclick = async () => {
+        if (busy) return;
+        const queue = chosenPending();
+        if (!queue.length) {
+          sounds.click();
+          finish(true);
+          return;
+        }
+        sounds.click();
+        busy = true;
+        cancelled = false;
+        errEl.hidden = true;
+        errEl.textContent = "";
+        progEl.hidden = false;
+        btnCancel.disabled = false;
+        paint();
+
+        const installedIds = [];
+        try {
+          if (!unlisten) {
+            unlisten = await listen("install-progress", (p) => {
+              if (!p || p.job_id !== activeJobId) return;
+              const pct = Math.max(0, Math.min(100, Number(p.pct || 0)));
+              progFill.style.width = `${pct.toFixed(1)}%`;
+              progPct.textContent = `${Math.round(pct)}%`;
+              if (p.stage) progStage.textContent = p.stage;
+              const parts = [];
+              if (p.total_bytes > 0) parts.push(`${fmtBytes(p.got_bytes || 0)} / ${fmtBytes(p.total_bytes)}`);
+              else if (p.got_bytes > 0) parts.push(fmtBytes(p.got_bytes));
+              if (p.speed) parts.push(p.speed);
+              progBytes.textContent = parts.join(" · ");
+              invoke("set_taskbar_progress", { pct: Math.round(pct), mode: "normal" }).catch(() => {});
+            });
+          }
+
+          for (let i = 0; i < queue.length; i++) {
+            if (cancelled) throw new Error("CANCELLED");
+            const item = queue[i];
+            activeId = item.id;
+            activeJobId = `inst_${item.id}_${Date.now()}`;
+            progLbl.textContent = `${i + 1}/${queue.length} · ${localizeCompDetail(item)}`;
+            progFill.style.width = "0%";
+            progPct.textContent = "0%";
+            progStage.textContent = t("dep.downloading");
+            progBytes.textContent = fmtDepSize(item.size_bytes, item.approx);
+            paint();
+
+            await invoke("cmd_install_component", { jobId: activeJobId, componentId: item.id });
+            doneIds.add(item.id);
+            installedIds.push(item.id);
+            activeId = null;
+            activeJobId = null;
+            paint();
+          }
+
+          // Refresh cached statuses for anything just installed
+          if (installedIds.includes("ffmpeg")) {
+            state.ffmpeg = await invoke("get_ffmpeg_status", { refresh: true }).catch(() => state.ffmpeg);
+          }
+          if (installedIds.includes("ytdlp") || installedIds.includes("deno")) {
+            state.ytdlp = await invoke("get_ytdlp_status").catch(() => state.ytdlp);
+          }
+          if (installedIds.some((id) => !["ffmpeg", "ytdlp", "deno"].includes(id))) {
+            const inv = await invoke("get_ai_inventory").catch(() => null);
+            if (inv && state.ai) state.ai.inv = inv;
+          }
+          hooks.renderPage();
+          sounds.success();
+          if (forceToast || installedIds.length > 0) showToast(t("dep.done_toast"));
+          finish(true);
+        } catch (err) {
+          const msg = String(err || "");
+          activeId = null;
+          activeJobId = null;
+          busy = false;
+          btnCancel.disabled = false;
+          if (cancelled || msg.includes("CANCELLED")) {
+            showToast(t("dep.cancelled"));
+            finish(false);
+            return;
+          }
+          sounds.error();
+          errEl.textContent = msg;
+          errEl.hidden = false;
+          paint();
+        }
+      };
+    });
+  };
+
+  activeDepPrompt = run().finally(() => { activeDepPrompt = null; });
+  return activeDepPrompt;
+}
+
+if (typeof window !== "undefined") {
+  window.__amaraEnsureDeps = ensureDepsOrPrompt;
 }

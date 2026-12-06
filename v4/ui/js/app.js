@@ -39,6 +39,7 @@ import {
   PAGES,
   VIDEO_EXTS,
   appendJobLog,
+  ensureDepsOrPrompt,
   esc,
   fileChipHtml,
   fmtBytes,
@@ -971,10 +972,11 @@ function renderSettings(ws) {
                  ${ff.nvenc_driver_warning ? `<p class="status-warn" style="font-size:0.8889rem;margin:0 0 10px">${esc(t("set.ff_nvenc_old", { need: "610+" }))}</p>` : ""}`
               : `<p class="status-err" style="margin:0 0 10px;font-size:0.9481rem">${esc(t("set.ff_missing"))}</p>`
         }
-        <div class="row-inline" style="margin-top:8px">
+        <div class="row-inline" style="margin-top:8px;flex-wrap:wrap">
+          ${!ff?.found ? `<button type="button" class="btn-primary" id="btn-ff-dl" style="padding:8px 16px">${iconSpan("download", "xs")}<span>${esc(t("dep.ff_btn"))}</span></button>` : ""}
           <button type="button" class="btn-outline" id="btn-pick-ff">${esc(t("set.ff_pick"))}</button>
           <button type="button" class="btn-ghost" id="btn-recheck-ff">Re-check</button>
-          <button type="button" class="btn-ghost" id="btn-ff-url">FFmpeg 8.0.1 (GTX 10-series safe)</button>
+          ${ff?.found ? `<button type="button" class="btn-ghost" id="btn-ff-url" style="font-size:0.86rem">FFmpeg 8.0.1 (GitHub)</button>` : ""}
         </div>
       </div>
 
@@ -1063,6 +1065,10 @@ function renderSettings(ws) {
     if (f) { await patchSettings({ ffmpeg_path: f }); state.ffmpeg = null; await loadFfmpegStatus(true); }
   });
   document.getElementById("btn-recheck-ff")?.addEventListener("click", async () => { state.ffmpeg = null; renderPage(false); await loadFfmpegStatus(true); });
+  document.getElementById("btn-ff-dl")?.addEventListener("click", async () => {
+    const ok = await ensureDepsOrPrompt({ tool: "ffmpeg" }, { toastIfReady: true });
+    if (ok) await loadFfmpegStatus(true);
+  });
   document.getElementById("btn-ff-url")?.addEventListener("click", () => {
     openExternal(state.ffmpeg?.pinned_url || "https://github.com/GyanD/codexffmpeg/releases/download/8.0.1/ffmpeg-8.0.1-essentials_build.zip");
   });

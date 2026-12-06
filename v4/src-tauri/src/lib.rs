@@ -11,6 +11,7 @@ mod history;
 mod hwmon;
 mod i18n;
 mod imaging;
+mod installer;
 mod media_jobs;
 mod onnx_audio;
 mod onnx_rt;
@@ -41,6 +42,7 @@ use imaging::{
     build_qr_preview, render_fast_thumbnail, run_batch_images, save_qr_file, BatchImageRequest,
     BatchImageResult, QrPreview, QrRequest,
 };
+use installer::{check_missing_deps, install_component, DepCheckRequest, MissingComponent};
 use media_jobs::{
     run_convert, run_cut, run_gif, run_normalize, run_speed, run_vertical,
     ConvertRequest, CutRequest, GifRequest, MediaJobResult, NormalizeRequest, SpeedRequest, VerticalRequest,
@@ -425,6 +427,35 @@ fn clicker_stop(app: AppHandle, state: State<'_, AppState>) { state.clicker.stop
 #[tauri::command]
 async fn get_ai_inventory() -> Result<AiInventory, String> {
     tokio::task::spawn_blocking(inspect_ai_inventory).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_check_missing_deps(
+    req: DepCheckRequest,
+    state: State<'_, AppState>,
+) -> Result<Vec<MissingComponent>, String> {
+    let custom_ff = state.settings.lock().unwrap().get_str("ffmpeg_path");
+    tokio::task::spawn_blocking(move || check_missing_deps(&req, &custom_ff))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_install_component(
+    job_id: String,
+    component_id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let custom_ff = state.settings.lock().unwrap().get_str("ffmpeg_path");
+    let cancel = state.register_job(&job_id);
+    let is_ff = component_id == "ffmpeg";
+    let res = install_component(app, job_id.clone(), component_id, custom_ff, cancel).await;
+    state.finish_job(&job_id);
+    if is_ff && res.is_ok() {
+        *state.ffmpeg_cache.lock().unwrap() = None;
+    }
+    res
 }
 
 #[tauri::command]
@@ -871,7 +902,7 @@ pub fn run() {
             get_ytdlp_status, cmd_fetch_video_meta, start_download,
             start_batch_images, cmd_qr_preview, cmd_qr_save,
             clicker_status, clicker_update, clicker_start, clicker_stop,
-            get_ai_inventory, cmd_download_model, cmd_delete_model,
+            get_ai_inventory, cmd_check_missing_deps, cmd_install_component, cmd_download_model, cmd_delete_model,
             start_enhance, start_subtitles, start_interpolate, start_onnx_task,
             cancel_job, get_history, clear_history, cmd_reveal_file, validate_url,
             cmd_hw_stats, cmd_set_audio_tap, cmd_preview_thumb,

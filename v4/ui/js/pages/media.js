@@ -21,6 +21,7 @@ import {
   bindJobFooter,
   bindPresetMenu,
   dropZoneHtml,
+  ensureDepsOrPrompt,
   esc,
   executeToolJob,
   fileChipHtml,
@@ -246,7 +247,7 @@ export function renderDownload(ws) {
               yt
                 ? yt.found
                   ? `<span class="muted-text mono" style="font-size:0.8296rem">yt-dlp ${esc(yt.version)}</span>`
-                  : `<button type="button" class="btn-ghost" id="dl-get-yt" style="color:var(--warning);font-size:0.8889rem">yt-dlp missing — download</button>`
+                  : `<button type="button" class="btn-ghost" id="dl-get-yt" style="color:var(--warning);font-size:0.8889rem">${iconSpan("download", "xs")}<span>${esc(t("dep.yt_btn"))}</span></button>`
                 : `<span class="muted-text" style="font-size:0.8296rem">Checking yt-dlp…</span>`
             }
           </div>`,
@@ -279,6 +280,8 @@ export function renderDownload(ws) {
     }
   });
 
+  const isYoutubeUrl = (u) => /(?:^|\/\/|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)(?:\/|$|\?)/i.test(String(u || ""));
+
   const doCheck = async () => {
     const raw = d.url.trim();
     if (!raw || !(await invoke("validate_url", { raw }))) {
@@ -286,6 +289,7 @@ export function renderDownload(ws) {
       showToast(t("dl.bad_url"));
       return;
     }
+    if (!(await ensureDepsOrPrompt({ tool: "download_meta", is_youtube: isYoutubeUrl(raw) }))) return;
     d.fetching = true;
     hooks.renderPage();
     try {
@@ -349,8 +353,8 @@ export function renderDownload(ws) {
     sounds.click();
     hooks.renderPage();
   });
-  document.getElementById("dl-get-yt")?.addEventListener("click", () => {
-    openExternal(state.ytdlp?.download_url || "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe");
+  document.getElementById("dl-get-yt")?.addEventListener("click", async () => {
+    await ensureDepsOrPrompt({ tool: "ytdlp" }, { toastIfReady: true });
   });
 
   document.getElementById("dl-go").addEventListener("click", async () => {
@@ -360,6 +364,7 @@ export function renderDownload(ws) {
       showToast(t("dl.bad_url"));
       return;
     }
+    if (!(await ensureDepsOrPrompt({ tool: "download", is_youtube: isYoutubeUrl(raw) }))) return;
     executeToolJob("download", d.meta?.title || raw, "start_download", (jid) => ({
       req: {
         job_id: jid,
@@ -534,8 +539,9 @@ export function renderConvert(ws) {
     });
   }
 
-  document.getElementById("conv-go").addEventListener("click", () => {
+  document.getElementById("conv-go").addEventListener("click", async () => {
     if (!c.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    if (!(await ensureDepsOrPrompt({ tool: "convert" }))) return;
     if (c.uiMode === "advanced") {
       const opts = ensureAdvState(c, "web_1080");
       executeToolJob("convert", c.file.name, "start_advanced_encode", (jid) => ({
@@ -716,8 +722,9 @@ export function renderCompress(ws) {
     document.getElementById("comp-enc")?.addEventListener("change", (e) => { c.encMode = e.target.value; });
   }
 
-  document.getElementById("comp-go").addEventListener("click", () => {
+  document.getElementById("comp-go").addEventListener("click", async () => {
     if (!c.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    if (!isImg && !(await ensureDepsOrPrompt({ tool: "compress", is_video: true, is_image: false }))) return;
     if (c.uiMode === "advanced" && !isImg) {
       const opts = ensureAdvState(c, "discord");
       executeToolJob("compress", c.file.name, "start_advanced_encode", (jid) => ({
@@ -1241,10 +1248,11 @@ export function renderCut(ws) {
     requestAnimationFrame(drawTimeline);
   }
 
-  document.getElementById("cut-go").addEventListener("click", () => {
+  document.getElementById("cut-go").addEventListener("click", async () => {
     if (!c.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
     const kept = c.segments.filter((s) => s.kept);
     if (!kept.length) { showToast("Keep at least one segment."); return; }
+    if (!(await ensureDepsOrPrompt({ tool: "cut" }))) return;
     executeToolJob("cut", c.file.name, "start_cut", (jid) => ({
       req: { job_id: jid, path: c.file.path, segments: kept.map((s) => ({ start: s.start, end: s.end })), lossless: c.lossless, mute: c.mute, fade: c.fade },
     }));
@@ -1320,8 +1328,9 @@ export function renderSpeed(ws) {
   document.getElementById("spd-pitch").addEventListener("click", () => { s.keepPitch = !s.keepPitch; sounds.toggle(s.keepPitch); hooks.renderPage(); });
   document.getElementById("spd-mute").addEventListener("click", () => { s.mute = !s.mute; sounds.toggle(s.mute); hooks.renderPage(); });
 
-  document.getElementById("spd-go").addEventListener("click", () => {
+  document.getElementById("spd-go").addEventListener("click", async () => {
     if (!s.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    if (!(await ensureDepsOrPrompt({ tool: "speed" }))) return;
     executeToolJob("speed", s.file.name, "start_speed", (jid) => ({
       req: { job_id: jid, path: s.file.path, speed: s.speed, direction: s.direction, loops: s.loops, keep_pitch: s.keepPitch, mute: s.mute },
     }));
@@ -1481,8 +1490,9 @@ export function renderVertical(ws) {
     drawVerticalPreview();
   });
 
-  document.getElementById("vt-go").addEventListener("click", () => {
+  document.getElementById("vt-go").addEventListener("click", async () => {
     if (!v.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    if (!(await ensureDepsOrPrompt({ tool: "vertical" }))) return;
     executeToolJob("vertical", v.file.name, "start_vertical", (jid) => ({
       req: { job_id: jid, path: v.file.path, mode: v.mode, pan: v.pan, height: v.height },
     }));
@@ -1801,8 +1811,9 @@ export function renderGif(ws) {
     updateGifEst();
   });
 
-  document.getElementById("gif-go").addEventListener("click", () => {
+  document.getElementById("gif-go").addEventListener("click", async () => {
     if (!g.file && !isPhotos) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    if (!(await ensureDepsOrPrompt({ tool: "gif" }))) return;
     const title = isPhotos ? `${photos.length} photos` : g.file.name;
     executeToolJob("gif", title, "start_gif", (jid) => ({
       req: {
@@ -1874,8 +1885,9 @@ export function renderNormalize(ws) {
   document.getElementById("nm-clr")?.addEventListener("click", () => { n.file = null; hooks.renderPage(); });
   ws.querySelectorAll("[data-np]").forEach((b) => b.addEventListener("click", () => { n.preset = b.dataset.np; sounds.click(); hooks.renderPage(); }));
 
-  document.getElementById("nm-go").addEventListener("click", () => {
+  document.getElementById("nm-go").addEventListener("click", async () => {
     if (!n.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    if (!(await ensureDepsOrPrompt({ tool: "normalize" }))) return;
     executeToolJob("normalize", n.file.name, "start_normalize", (jid) => ({
       req: { job_id: jid, path: n.file.path, preset: n.preset },
     }));

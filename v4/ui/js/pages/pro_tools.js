@@ -12,6 +12,7 @@ import {
   VIDEO_EXTS,
   bindJobFooter,
   dropZoneHtml,
+  ensureDepsOrPrompt,
   esc,
   executeToolJob,
   fileChipHtml,
@@ -703,8 +704,9 @@ export function renderLut(ws) {
     hooks.renderPage();
   });
 
-  document.getElementById("lut-go").addEventListener("click", () => {
+  document.getElementById("lut-go").addEventListener("click", async () => {
     if (!lt.file) { shakeError(document.getElementById("lut-drop")); showToast(t("drop.choose")); return; }
+    if (lt.file.kind === "video" && !(await ensureDepsOrPrompt({ tool: "lut", is_video: true }))) return;
     executeToolJob("lut", lt.file.name, "start_lut_export", (jid) => ({
       req: { job_id: jid, path: lt.file.path, format: lt.format, grade: g },
     }));
