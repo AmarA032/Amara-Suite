@@ -7,7 +7,9 @@ mod history;
 mod i18n;
 mod imaging;
 mod media_jobs;
+mod reframe;
 mod settings;
+mod system;
 
 use ai_engine::{
     delete_model, download_model, inspect_ai_inventory, run_enhance, run_interpolate,
@@ -36,7 +38,7 @@ use std::time::Instant;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::window::{ProgressBarState, ProgressBarStatus};
-use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 
 pub struct AppState {
     boot: Instant,
@@ -44,6 +46,7 @@ pub struct AppState {
     history: Mutex<HistoryStore>,
     ffmpeg_cache: Mutex<Option<(String, FfmpegStatus)>>,
     active_jobs: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    initial_files: Mutex<Vec<String>>,
     clicker: ClickerController,
 }
 
@@ -111,14 +114,19 @@ pub struct BootstrapPayload {
     pub ufuk_theme: ThemeDef,
     pub locale: LocaleBundle,
     pub history: Vec<HistoryEntry>,
+    pub initial_files: Vec<String>,
+    pub autostart_active: bool,
 }
 
 #[tauri::command]
 fn get_bootstrap(state: State<'_, AppState>) -> BootstrapPayload {
-    let settings_map = state.settings.lock().unwrap().data.clone();
+    let mut settings_map = state.settings.lock().unwrap().data.clone();
+    let autostart_active = system::get_autostart();
+    settings_map.insert("autostart".into(), Value::Bool(autostart_active));
     let req_lang = settings_map.get("language").and_then(Value::as_str).unwrap_or("");
     let locale = load_bundle(req_lang);
     let history = state.history.lock().unwrap().items.clone();
+    let initial_files = std::mem::take(&mut *state.initial_files.lock().unwrap());
     BootstrapPayload {
         version: env!("CARGO_PKG_VERSION"),
         boot_ms: state.boot.elapsed().as_millis() as u64,
@@ -130,7 +138,32 @@ fn get_bootstrap(state: State<'_, AppState>) -> BootstrapPayload {
         ufuk_theme: ufuk_theme(),
         locale,
         history,
+        initial_files,
+        autostart_active,
     }
+}
+
+#[tauri::command]
+fn cmd_set_autostart(enabled: bool, state: State<'_, AppState>) -> Result<bool, String> {
+    let actual = system::set_autostart(enabled, true)?;
+    let mut patch = HashMap::new();
+    patch.insert("autostart".into(), Value::Bool(actual));
+    let _ = state.settings.lock().unwrap().patch(patch);
+    Ok(actual)
+}
+
+#[tauri::command]
+fn cmd_power_action(action: String, app: AppHandle) -> Result<(), String> {
+    if action == "quit" {
+        app.exit(0);
+        return Ok(());
+    }
+    system::execute_power_action(&action)
+}
+
+#[tauri::command]
+fn cmd_notify(title: String, body: String) {
+    system::send_system_notification(&title, &body);
 }
 
 #[tauri::command]
@@ -432,7 +465,13 @@ fn validate_url(raw: String) -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let raw_args: Vec<String> = std::env::args().collect();
+    let start_hidden = raw_args.iter().any(|a| a == "--tray");
+    let init_files = system::extract_cli_files(&raw_args);
+
     let store = SettingsStore::load();
+    let want_auto = store.data.get("autostart").and_then(Value::as_bool).unwrap_or(false);
+    let _ = system::sync_autostart_if_enabled(want_auto, true);
     let hk = store.get_str("clicker_hotkey");
     let app_state = AppState {
         boot: Instant::now(),
@@ -440,14 +479,33 @@ pub fn run() {
         history: Mutex::new(HistoryStore::load()),
         ffmpeg_cache: Mutex::new(None),
         active_jobs: Mutex::new(HashMap::new()),
+        initial_files: Mutex::new(init_files),
         clicker: ClickerController::new(hk),
     };
 
     tauri::Builder::default()
         .manage(app_state)
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.show();
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+            let files = system::extract_cli_files(&argv);
+            if !files.is_empty() {
+                let _ = app.emit("open-files", files);
+            } else {
+                let _ = app.emit("already-open", true);
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .setup(|app| {
+        .setup(move |app| {
+            if start_hidden {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
             let st = app.state::<AppState>();
             st.clicker.ensure_hotkey_watcher(app.handle().clone());
 
@@ -501,6 +559,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_bootstrap, get_locale, save_settings, set_taskbar_progress,
+            cmd_set_autostart, cmd_power_action, cmd_notify,
             get_ffmpeg_status, cmd_probe_media,
             start_compress, start_convert, cmd_waveform, start_cut, start_speed,
             start_vertical, start_gif, start_normalize,

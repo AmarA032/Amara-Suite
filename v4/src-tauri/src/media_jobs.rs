@@ -741,9 +741,10 @@ pub async fn run_vertical(
     let mut args = vec![
         "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
         "-progress".into(), "pipe:1".into(), "-nostats".into(),
-        "-i".into(), src_str,
+        "-i".into(), src_str.clone(),
     ];
 
+    let mut tmp_cmd: Option<PathBuf> = None;
     let summary: String;
     if req.mode == "fit" {
         summary = format!("9:16 blur fit ({out_w}×{out_h})");
@@ -753,6 +754,93 @@ pub async fn run_vertical(
              [bg][fg]overlay=(W-w)/2:(H-h)/2[v]"
         );
         args.extend(["-filter_complex".into(), fc, "-map".into(), "[v]".into(), "-map".into(), "0:a?".into()]);
+    } else if req.mode == "auto" && info.width > 0 && info.height > 0 && (info.width * out_h > info.height * out_w + 4) {
+        // Smart motion + edge saliency auto-follow (exact port of `amara/reframe.py`)
+        let sample_w: u32 = 160;
+        let sample_h: u32 = (((info.height as f64 / info.width as f64) * sample_w as f64).round() as u32).clamp(16, 240) & !1;
+        let sample_fps = 4.0f64;
+        emit_log(&app, &req.job_id, format!("1/2 · Analyzing motion & scene cuts ({sample_w}×{sample_h} @ {sample_fps} fps)…"));
+        emit_progress(&app, JobProgressEvent { job_id: req.job_id.clone(), pct: 8.0, speed: "Analyzing".into(), fps: String::new(), eta_sec: None, pass: 1 });
+
+        let ff_c = ff.clone();
+        let src_c = src_str.clone();
+        let cancel_c = cancel.clone();
+        let scaled_w = (((info.width as f64 * out_h as f64) / info.height as f64).round() as u32).max(out_w) & !1;
+        let crop_win = (((out_w as f64 / scaled_w as f64) * sample_w as f64).round() as usize).clamp(4, sample_w as usize);
+
+        let track_res = tokio::task::spawn_blocking(move || -> Result<(u32, String, usize), String> {
+            use std::io::Read;
+            let mut probe_cmd = quiet_cmd(&ff_c);
+            probe_cmd
+                .args([
+                    "-hide_banner", "-loglevel", "error",
+                    "-i", &src_c,
+                    "-an", "-sn",
+                    "-vf", &format!("fps={sample_fps},scale={sample_w}:{sample_h},format=gray"),
+                    "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1",
+                ])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+            let mut child = probe_cmd.spawn().map_err(|e| format!("Auto-follow FFmpeg failed: {e}"))?;
+            let mut stdout = child.stdout.take().ok_or("Missing stdout pipe")?;
+            let frame_bytes = (sample_w * sample_h) as usize;
+            let mut buf = vec![0u8; frame_bytes];
+            let mut prev: Option<Vec<u8>> = None;
+            let mut prev_center: Option<f64> = None;
+            let mut times = Vec::new();
+            let mut centers = Vec::new();
+            let mut cuts = Vec::new();
+            let mut idx = 0usize;
+
+            loop {
+                if cancel_c.load(Ordering::Relaxed) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("CANCELLED".into());
+                }
+                let mut got = 0usize;
+                while got < frame_bytes {
+                    let n = stdout.read(&mut buf[got..]).map_err(|e| e.to_string())?;
+                    if n == 0 { break; }
+                    got += n;
+                }
+                if got < frame_bytes { break; }
+                let (prof, cut, _person) = crate::reframe::compute_profile(
+                    &buf,
+                    prev.as_deref(),
+                    None,
+                    sample_w as usize,
+                    sample_h as usize,
+                );
+                if cut { prev_center = None; }
+                let c = crate::reframe::best_window(&prof, crop_win, prev_center);
+                times.push(idx as f64 / sample_fps);
+                centers.push(c);
+                cuts.push(cut);
+                prev_center = Some(c);
+                prev = Some(buf.clone());
+                idx += 1;
+            }
+            let _ = child.wait();
+            let segs = crate::reframe::smooth_segments(&times, &centers, &cuts, crate::reframe::TAU);
+            let cut_cnt = cuts.iter().filter(|&&x| x).count();
+            let dur = if info.duration > 0.1 { info.duration } else { (idx as f64 / sample_fps).max(1.0) };
+            let (ix, script) = crate::reframe::build_sendcmd(&segs, dur, info.fps, scaled_w, out_w);
+            Ok((ix, script, cut_cnt))
+        }).await.map_err(|e| e.to_string())??;
+
+        let (init_x, script, cut_cnt) = track_res;
+        let cmd_path = std::env::temp_dir().join(format!("amara_v4_reframe_{}.cmd", req.job_id));
+        fs::write(&cmd_path, script).map_err(|e| e.to_string())?;
+        let esc_p = crate::reframe::escape_filter_path(&clean_win_path(&cmd_path));
+        tmp_cmd = Some(cmd_path);
+
+        summary = format!("9:16 auto-follow ({out_w}×{out_h}, {cut_cnt} cuts)");
+        emit_log(&app, &req.job_id, format!("2/2 · Rendering dynamic crop ({cut_cnt} scene cut(s) detected)…"));
+        let vf = format!(
+            "scale={scaled_w}:{out_h},sendcmd=f='{esc_p}',crop={out_w}:{out_h}:{init_x}:0"
+        );
+        args.extend(["-vf".into(), vf]);
     } else {
         let frac = if req.mode == "manual" { (pan + 1.0) * 0.5 } else { 0.5 };
         summary = format!("9:16 {} crop ({out_w}×{out_h})", req.mode);
@@ -771,7 +859,11 @@ pub async fn run_vertical(
     ]);
 
     emit_log(&app, &req.job_id, format!("Reframing -> {summary}"));
-    if let Err(e) = run_ffmpeg_progress(&app, &req.job_id, &ff, args, info.duration, 1, 1, cancel).await {
+    let run_res = run_ffmpeg_progress(&app, &req.job_id, &ff, args, info.duration, 1, 1, cancel).await;
+    if let Some(p) = tmp_cmd {
+        let _ = fs::remove_file(p);
+    }
+    if let Err(e) = run_res {
         let _ = fs::remove_file(&out);
         return Err(e);
     }

@@ -203,6 +203,8 @@ async function mockInvoke(cmd, args) {
   }
   if (cmd === "get_locale") return fetchMockLocale(args.lang || "en");
   if (cmd === "save_settings") { Object.assign(mockSettings, args.patch || {}); return { ...mockSettings }; }
+  if (cmd === "cmd_set_autostart") { mockSettings.autostart = Boolean(args.enabled); return mockSettings.autostart; }
+  if (cmd === "cmd_power_action" || cmd === "cmd_notify") return null;
   if (cmd === "get_ffmpeg_status") {
     return { found: true, path: "C:\\AmaraSuite\\ffmpeg.exe", version: "ffmpeg version 8.0.1", hw_encoder: "h264_nvenc", hw_label: "NVIDIA NVENC", nvenc_driver_warning: false, pinned_url: "" };
   }

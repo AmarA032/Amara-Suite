@@ -76,7 +76,28 @@
         </div>
       </div>
       <div class="task-drawer-body" id="task-drawer-body"></div>
+      <div class="task-drawer-foot" id="task-drawer-foot">
+        <label class="field-label" for="wd-select" id="wd-label" style="margin-bottom:4px">When done</label>
+        <select id="wd-select" class="line-select" style="width:100%">
+          <option value="nothing">Nothing</option>
+          <option value="quit">Close the app</option>
+          <option value="sleep">Sleep</option>
+          <option value="shutdown">Shut down</option>
+        </select>
+      </div>
     </aside>
+  </div>
+
+  <!-- WhenDone 15-second cancellable countdown bar -->
+  <div class="wd-banner" id="wd-banner" role="alertdialog" aria-live="assertive" hidden>
+    <div class="wd-banner-text">
+      <strong id="wd-banner-title">All jobs are done</strong>
+      <span id="wd-banner-sub" class="muted-text"></span>
+    </div>
+    <div class="row-inline" style="gap:8px">
+      <button type="button" class="btn-outline" id="wd-now-btn" style="padding:6px 12px;font-size:12px">Now</button>
+      <button type="button" class="btn-danger" id="wd-cancel-btn" style="padding:6px 12px;font-size:12px">Cancel</button>
+    </div>
   </div>
 
   <!-- Ctrl+K Command Palette -->

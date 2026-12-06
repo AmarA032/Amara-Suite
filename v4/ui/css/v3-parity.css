@@ -1750,6 +1750,40 @@ body.theme-light .leaf-toggle[aria-pressed="true"] {
   animation: brandIntroGlow 1.5s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.task-drawer-foot {
+  padding: 12px 16px 14px;
+  border-top: 1px solid var(--side-line);
+  margin-top: auto;
+}
+
+.wd-banner {
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 130;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-width: 340px;
+  max-width: 560px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--line-hi);
+  background: var(--popup-bg, rgba(16, 17, 20, 0.94));
+  backdrop-filter: blur(22px) saturate(130%);
+  -webkit-backdrop-filter: blur(22px) saturate(130%);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.56);
+}
+
+.wd-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.6px;
+}
+
 /* Reduced motion / animations-off guard */
 body.no-anim .shell.is-launching,
 body.no-anim .shell.is-revealing {

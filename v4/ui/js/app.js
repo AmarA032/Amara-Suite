@@ -275,6 +275,7 @@ function applyLocale() {
   document.getElementById("side-settings-label").textContent = t("nav.settings");
   document.getElementById("task-drawer-title").textContent = t("tasks.title");
   document.getElementById("task-clear-btn").textContent = t("tasks.clear");
+  syncWhenDoneLocale();
   document.getElementById("palette-input").placeholder = t("pal.ph");
   document.getElementById("palette-foot").innerHTML = `
     <span><span class="keycap">↑↓</span> ${esc(t("pal.k_move"))}</span>
@@ -383,12 +384,90 @@ function syncSidebarState(animateBar = true) {
 }
 
 /* --------------------------------------------------------------------------
+   WhenDone (post-job action: always resets to "nothing" on app startup!)
+   -------------------------------------------------------------------------- */
+let whenDoneAction = "nothing";
+let wdCountdownTimer = 0;
+let wdSecondsLeft = 0;
+
+function syncWhenDoneLocale() {
+  const lbl = document.getElementById("wd-label");
+  if (lbl) lbl.textContent = tOr("wd.label", "When done");
+  const foot = document.getElementById("task-drawer-foot");
+  if (foot) foot.title = tOr("wd.tip", "What should happen when all jobs finish?");
+  const sel = document.getElementById("wd-select");
+  if (sel) {
+    const names = {
+      nothing: tOr("wd.nothing", "Nothing"),
+      quit: tOr("wd.quit", "Close the app"),
+      sleep: tOr("wd.sleep", "Sleep"),
+      shutdown: tOr("wd.shutdown", "Shut down"),
+    };
+    Array.from(sel.options).forEach((o) => { if (names[o.value]) o.textContent = names[o.value]; });
+    sel.value = whenDoneAction;
+    sel.dispatchEvent(new Event("change"));
+  }
+  const bt = document.getElementById("wd-banner-title");
+  if (bt) bt.textContent = tOr("wd.title", "All jobs are done");
+  const bn = document.getElementById("wd-now-btn");
+  if (bn) bn.textContent = tOr("wd.now", "Now");
+  const bc = document.getElementById("wd-cancel-btn");
+  if (bc) bc.textContent = tOr("wd.cancel", "Cancel");
+}
+
+function cancelWhenDoneCountdown() {
+  if (wdCountdownTimer) { clearInterval(wdCountdownTimer); wdCountdownTimer = 0; }
+  document.getElementById("wd-banner").hidden = true;
+  invoke("cmd_power_action", { action: "abort_shutdown" }).catch(() => {});
+}
+
+function runWhenDoneNow() {
+  const act = whenDoneAction;
+  whenDoneAction = "nothing";
+  const sel = document.getElementById("wd-select");
+  if (sel) { sel.value = "nothing"; sel.dispatchEvent(new Event("change")); }
+  if (wdCountdownTimer) { clearInterval(wdCountdownTimer); wdCountdownTimer = 0; }
+  document.getElementById("wd-banner").hidden = true;
+  if (act && act !== "nothing") {
+    invoke("cmd_power_action", { action: act }).catch((e) => showToast(String(e)));
+  }
+}
+
+function triggerWhenDone(hadSuccess) {
+  if (!hadSuccess || whenDoneAction === "nothing") return;
+  if (wdCountdownTimer) clearInterval(wdCountdownTimer);
+  wdSecondsLeft = 15;
+  const banner = document.getElementById("wd-banner");
+  const sub = document.getElementById("wd-banner-sub");
+  const key = whenDoneAction === "quit" ? "wd.in_quit" : whenDoneAction === "sleep" ? "wd.in_sleep" : "wd.in_shutdown";
+  const paint = () => {
+    if (sub) sub.textContent = tOr(key, `Action in ${wdSecondsLeft} s.`, { s: wdSecondsLeft });
+  };
+  paint();
+  banner.hidden = false;
+  wdCountdownTimer = setInterval(() => {
+    wdSecondsLeft -= 1;
+    if (wdSecondsLeft <= 0) {
+      runWhenDoneNow();
+    } else {
+      paint();
+    }
+  }, 1000);
+}
+
+hooks.onAllJobsIdle = triggerWhenDone;
+
+/* --------------------------------------------------------------------------
    Task Drawer (Ctrl+J)
    -------------------------------------------------------------------------- */
 function setDrawerOpen(open) {
   state.drawerOpen = Boolean(open);
-  document.getElementById("task-drawer").hidden = !state.drawerOpen;
-  if (state.drawerOpen) renderTaskDrawer();
+  const el = document.getElementById("task-drawer");
+  el.hidden = !state.drawerOpen;
+  if (state.drawerOpen) {
+    renderTaskDrawer();
+    upgradeSelects(document.getElementById("task-drawer-foot"));
+  }
 }
 
 function renderTaskDrawer() {
@@ -445,6 +524,10 @@ function navigate(pageId) {
   closeAllSelectMenus(false);
   state.activePage = pageId;
   if (def.cat && def.cat !== "top") state.openCat = def.cat;
+  if (changed && pageId !== "settings") {
+    state.settings.last_page = pageId;
+    invoke("save_settings", { patch: { last_page: pageId } }).catch(() => {});
+  }
   syncSidebarState(changed);
   ws.scrollTop = 0;
   wsScrollbar?.resetTop?.();
@@ -622,13 +705,13 @@ function renderSettings(ws) {
   const ff = state.ffmpeg;
   const curOut = s.output_dir || state.desktopDir;
   const pStyles = [
-    ["off", "Off"],
-    ["stars", "Stars"],
-    ["sakura", "Sakura petals"],
-    ["autumn", "Autumn leaves"],
-    ["snow", "Snow"],
-    ["hearts", "Hearts"],
-    ["network", "Network"],
+    ["off", tOr("set.ps.none", "Off")],
+    ["stars", tOr("set.ps.stars", "Stars")],
+    ["sakura", tOr("set.ps.sakura", "Sakura petals")],
+    ["autumn", tOr("set.ps.autumn", "Autumn leaves")],
+    ["snow", tOr("set.ps.snow", "Snow")],
+    ["hearts", tOr("set.ps.hearts", "Hearts")],
+    ["network", tOr("set.ps.network", "Network")],
   ];
   const curP = s.particles ? (s.particle_style || "stars") : "off";
   const fontSz = Number(s.font_size) || 10;
@@ -670,7 +753,7 @@ function renderSettings(ws) {
             </select>
           </div>
           <div>
-            <label class="field-label" for="set-font">Font</label>
+            <label class="field-label" for="set-font">${esc(tOr("set.font", "Font"))}</label>
             <select id="set-font" class="line-select" style="width:100%">
               <option value="auto" ${(s.font_family || "auto") === "auto" ? "selected" : ""}>Automatic (Montserrat)</option>
               <option value="segoe" ${s.font_family === "segoe" ? "selected" : ""}>Segoe UI</option>
@@ -678,10 +761,10 @@ function renderSettings(ws) {
             </select>
           </div>
           <div>
-            <span class="field-label">Text size</span>
+            <span class="field-label">${esc(tOr("set.font_size", "Text size"))}</span>
             <div class="segmented" data-seg-key="set-fsz" style="margin-bottom:0">
-              ${[[9, "Small"], [10, "Normal"], [11, "Large"], [12, "Extra large"]].map(([pt, lbl]) => `
-                <button type="button" class="seg-btn" data-fsz="${pt}" aria-pressed="${fontSz === pt}">${lbl}</button>`).join("")}
+              ${[[9, tOr("set.size.s", "Small")], [10, tOr("set.size.m", "Normal")], [11, tOr("set.size.l", "Large")], [12, tOr("set.size.xl", "Extra large")]].map(([pt, lbl]) => `
+                <button type="button" class="seg-btn" data-fsz="${pt}" aria-pressed="${fontSz === pt}">${esc(lbl)}</button>`).join("")}
             </div>
           </div>
           <div>
@@ -691,18 +774,18 @@ function renderSettings(ws) {
             </select>
           </div>
           <div>
-            <label class="field-label" for="set-start">On startup</label>
+            <label class="field-label" for="set-start">${esc(tOr("set.start_page", "On startup"))}</label>
             <select id="set-start" class="line-select" style="width:100%">
-              <option value="home" ${(s.start_page || "home") === "home" ? "selected" : ""}>Home</option>
-              <option value="last" ${s.start_page === "last" ? "selected" : ""}>Reopen last tool</option>
+              <option value="home" ${(s.start_page || "home") === "home" ? "selected" : ""}>${esc(tOr("set.sp.home", "Home"))}</option>
+              <option value="last" ${s.start_page === "last" ? "selected" : ""}>${esc(tOr("set.sp.last", "Last tool I used"))}</option>
             </select>
           </div>
           <div>
-            <label class="field-label" for="set-smooth">Smoothness</label>
+            <label class="field-label" for="set-smooth">${esc(tOr("set.smooth", "Smoothness"))}</label>
             <select id="set-smooth" class="line-select" style="width:100%">
-              <option value="quality" ${(s.smoothness || "quality") === "quality" ? "selected" : ""}>Quality (60 fps)</option>
-              <option value="native" ${s.smoothness === "native" ? "selected" : ""}>Native display rate</option>
-              <option value="eco" ${s.smoothness === "eco" ? "selected" : ""}>Battery saver</option>
+              <option value="quality" ${(s.smoothness || "quality") === "quality" ? "selected" : ""}>${esc(tOr("set.sm.quality", "Quality (60 fps)"))}</option>
+              <option value="native" ${s.smoothness === "native" ? "selected" : ""}>${esc(tOr("set.sm.natural", "Natural (native rate)"))}</option>
+              <option value="eco" ${s.smoothness === "eco" ? "selected" : ""}>${esc(tOr("set.sm.eco", "Ultra performance"))}</option>
             </select>
           </div>
           <div></div>
@@ -739,21 +822,22 @@ function renderSettings(ws) {
           ${toggleRowHtml("sw-calm", t("set.calm"), Boolean(s.calm))}
           ${toggleRowHtml("sw-anim", t("set.animations"), s.animations !== false)}
           <div class="row-inline" style="gap:16px;flex-wrap:wrap">
-            ${toggleRowHtml("sw-morph", "Magic Move page morph transitions", s.morph !== false)}
-            <div class="morph-speed-ctrl ${morphOn ? "" : "is-dim"}" id="morph-speed-wrap" title="Morph transition speed (300–1500 ms)">
-              <span class="muted-text" style="font-size:12px">Speed</span>
+            ${toggleRowHtml("sw-morph", tOr("set.morph", "Morph between pages"), s.morph !== false)}
+            <div class="morph-speed-ctrl ${morphOn ? "" : "is-dim"}" id="morph-speed-wrap" title="${esc(tOr("set.morph_speed", "Morph duration"))} (300–1500 ms)">
+              <span class="muted-text" style="font-size:12px">${esc(tOr("set.morph_speed", "Speed"))}</span>
               <input type="range" id="set-morphms" class="range-slider" min="300" max="1500" step="20" value="${morphMs}" ${morphOn ? "" : "disabled"} style="width:118px" />
               <span class="muted-text mono" id="set-morphv" style="font-size:11.8px;min-width:52px">${morphMs} ms</span>
             </div>
           </div>
           <div class="row-inline" style="gap:14px">
-            ${toggleRowHtml("sw-snd", "UI sounds", s.ui_sounds !== false)}
+            ${toggleRowHtml("sw-snd", tOr("set.ui_sounds", "Interface sounds"), s.ui_sounds !== false)}
             <select id="set-sstyle" class="line-select" style="min-width:96px">
-              <option value="new" ${(s.sound_style || "new") === "new" ? "selected" : ""}>Cinematic</option>
-              <option value="classic" ${s.sound_style === "classic" ? "selected" : ""}>Classic</option>
+              <option value="new" ${(s.sound_style || "new") === "new" ? "selected" : ""}>${esc(tOr("set.snd.new", "Cinematic"))}</option>
+              <option value="classic" ${s.sound_style === "classic" ? "selected" : ""}>${esc(tOr("set.snd.classic", "Classic"))}</option>
             </select>
             <input type="range" id="set-svol" class="range-slider" min="0" max="40" value="${s.ui_volume ?? 8}" style="width:92px" />
           </div>
+          ${toggleRowHtml("sw-notify", tOr("set.system_notify", "Show a desktop notification when a job finishes in the background"), s.system_notify !== false)}
         </div>
       </div>
 
@@ -770,8 +854,9 @@ function renderSettings(ws) {
           </div>
         </div>
         <div class="v3-toggle-stack">
-          ${toggleRowHtml("sw-openafter", "Open folder after export", Boolean(s.open_folder_after))}
-          ${toggleRowHtml("sw-tray", "Close to system tray (keep running in notification area)", Boolean(s.close_to_tray))}
+          ${toggleRowHtml("sw-openafter", tOr("set.open_after", "Show the file in its folder when a task finishes"), Boolean(s.open_folder_after))}
+          ${toggleRowHtml("sw-tray", tOr("set.tray", "Keep running in the tray when the window is closed"), Boolean(s.close_to_tray))}
+          ${toggleRowHtml("sw-autostart", tOr("set.autostart", "Start with the computer, quietly in the tray"), Boolean(s.autostart))}
         </div>
       </div>
 
@@ -845,8 +930,20 @@ function renderSettings(ws) {
   document.getElementById("set-sstyle")?.addEventListener("change", (e) => { patchSettings({ sound_style: e.target.value }); sounds.click(); });
   document.getElementById("set-svol")?.addEventListener("change", (e) => { patchSettings({ ui_volume: Number(e.target.value) }); sounds.click(); });
   document.getElementById("sw-uwu")?.addEventListener("click", () => { sounds.toggle(!s.uwu); patchSettings({ uwu: !s.uwu }); });
+  document.getElementById("sw-notify")?.addEventListener("click", () => { const next = s.system_notify === false; sounds.toggle(next); patchSettings({ system_notify: next }); });
   document.getElementById("sw-openafter")?.addEventListener("click", () => { sounds.toggle(!s.open_folder_after); patchSettings({ open_folder_after: !s.open_folder_after }); });
   document.getElementById("sw-tray")?.addEventListener("click", () => { sounds.toggle(!s.close_to_tray); patchSettings({ close_to_tray: !s.close_to_tray }); });
+  document.getElementById("sw-autostart")?.addEventListener("click", async () => {
+    const next = !s.autostart;
+    sounds.toggle(next);
+    try {
+      const actual = await invoke("cmd_set_autostart", { enabled: next });
+      state.settings.autostart = Boolean(actual);
+      renderPage(false);
+    } catch (err) {
+      showToast(String(err));
+    }
+  });
 
   document.getElementById("btn-pick-out")?.addEventListener("click", async () => {
     const dir = await pickFolder({ title: t("set.output") });
@@ -985,6 +1082,11 @@ function bindChrome() {
     state.tasks = state.tasks.filter((x) => x.status === "running");
     renderTaskDrawer();
   });
+  document.getElementById("wd-select")?.addEventListener("change", (e) => {
+    whenDoneAction = e.target.value || "nothing";
+  });
+  document.getElementById("wd-now-btn")?.addEventListener("click", () => { sounds.click(); runWhenDoneNow(); });
+  document.getElementById("wd-cancel-btn")?.addEventListener("click", () => { sounds.click(); cancelWhenDoneCountdown(); });
   document.getElementById("btn-calm").addEventListener("click", () => {
     const next = !state.settings.particles;
     sounds.toggle(next);
@@ -1212,11 +1314,29 @@ async function boot() {
   state.download.h264 = state.settings.dl_h264 !== false;
   state.clicker.hotkey = state.settings.clicker_hotkey || "f6";
 
+  if (state.settings.start_page === "last" && state.settings.last_page) {
+    const def = PAGES.find((p) => p.id === state.settings.last_page);
+    if (def && def.id !== "settings") {
+      state.activePage = def.id;
+      if (def.cat && def.cat !== "top") state.openCat = def.cat;
+    }
+  }
+
   applyLocale();
   applyTheme();
   syncSidebarState(false);
   renderPage(false);
   runLaunchSequence();
+
+  if (Array.isArray(b.initial_files) && b.initial_files.length) {
+    handleDroppedPaths(b.initial_files);
+  }
+  await listen("open-files", (paths) => {
+    if (Array.isArray(paths) && paths.length) handleDroppedPaths(paths);
+  });
+  await listen("already-open", () => {
+    showToast(tOr("app.already_open", "Amara Suite is already running."));
+  });
 
   // Route live Rust job-progress & job-log events to owning slot + Task Drawer + Windows taskbar
   let lastTaskbarTs = 0;

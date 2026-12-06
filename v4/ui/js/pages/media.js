@@ -222,12 +222,11 @@ export function renderDownload(ws) {
       showToast(t("dl.bad_url"));
       return;
     }
-    const qBackend = d.quality === "4k" || d.quality === "1440" ? "best" : d.quality;
     executeToolJob("download", d.meta?.title || raw, "start_download", (jid) => ({
       req: {
         job_id: jid,
         url: raw,
-        quality: qBackend,
+        quality: d.quality,
         h264: d.h264,
         playlist: d.playlist,
         cookies: d.cookies === "none" ? "" : d.cookies,
@@ -1029,9 +1028,8 @@ export function renderVertical(ws) {
 
   document.getElementById("vt-go").addEventListener("click", () => {
     if (!v.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
-    const backendMode = v.mode === "auto" ? "center" : v.mode;
     executeToolJob("vertical", v.file.name, "start_vertical", (jid) => ({
-      req: { job_id: jid, path: v.file.path, mode: backendMode, pan: v.pan, height: v.height },
+      req: { job_id: jid, path: v.file.path, mode: v.mode, pan: v.pan, height: v.height },
     }));
   });
 

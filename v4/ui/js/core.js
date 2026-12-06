@@ -472,16 +472,28 @@ export async function executeToolJob(toolId, title, command, buildPayload) {
     state.history = (await invoke("get_history")) || state.history;
     sounds.success();
     hooks.ufuk?.triggerFlare();
+    hooks.ufuk?.triggerWave(window.innerWidth * 0.62, window.innerHeight * 0.56);
 
+    let toastMsg = "";
     if (res?.output_name && res?.after_bytes != null) {
-      showToast(t("job.saved", { name: res.output_name, size: fmtBytes(res.after_bytes) }));
+      toastMsg = t("job.saved", { name: res.output_name, size: fmtBytes(res.after_bytes) });
+      showToast(toastMsg);
     } else if (res?.ok_count != null) {
-      showToast(t("img.done", { ok: res.ok_count, fail: res.fail_count || 0 }));
+      toastMsg = t("img.done", { ok: res.ok_count, fail: res.fail_count || 0 });
+      showToast(toastMsg);
+    }
+    if (state.settings.system_notify !== false && (!document.hasFocus() || document.hidden)) {
+      invoke("cmd_notify", {
+        title: t("job.done_title", { name: t(`nav.${toolId}`) }),
+        body: toastMsg || taskRec.summary || title,
+      }).catch(() => {});
     }
     const openPath = res?.output_path || res?.last_output;
     if (state.settings.open_folder_after && openPath) {
       invoke("cmd_reveal_file", { path: openPath }).catch(() => {});
     }
+    const stillRunning = Object.values(state.jobs).some((j) => j.running);
+    if (!stillRunning) hooks.onAllJobsIdle?.(true);
   } catch (err) {
     slot.running = false;
     const msg = String(err);

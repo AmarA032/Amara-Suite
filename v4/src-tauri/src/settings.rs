@@ -122,6 +122,8 @@ pub fn default_settings() -> Map<String, Value> {
     m.insert("output_dir".into(), Value::String(String::new()));
     m.insert("open_folder_after".into(), Value::Bool(false));
     m.insert("close_to_tray".into(), Value::Bool(false));
+    m.insert("autostart".into(), Value::Bool(false));
+    m.insert("system_notify".into(), Value::Bool(true));
     m.insert("ffmpeg_path".into(), Value::String(String::new()));
     m.insert("start_page".into(), Value::String("home".into()));
     m.insert("last_page".into(), Value::String("home".into()));

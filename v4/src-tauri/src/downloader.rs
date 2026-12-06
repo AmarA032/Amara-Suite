@@ -148,6 +148,17 @@ pub struct DownloadRequest {
     pub cookies: Option<String>, // "" | "firefox" | "chrome" | "edge" | "brave"
 }
 
+fn find_deno() -> Option<PathBuf> {
+    let exe_name = if cfg!(target_os = "windows") { "deno.exe" } else { "deno" };
+    for root in crate::ai_engine::data_roots() {
+        let p = root.join("deno").join(exe_name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
 pub async fn run_download(
     app: AppHandle,
     req: DownloadRequest,
@@ -184,6 +195,9 @@ pub async fn run_download(
             args.extend(["--ffmpeg-location".into(), clean_win_path(dir)]);
         }
     }
+    if let Some(deno) = find_deno() {
+        args.extend(["--js-runtimes".into(), format!("deno:{}", clean_win_path(&deno))]);
+    }
 
     if !req.playlist {
         args.push("--no-playlist".into());
@@ -200,9 +214,10 @@ pub async fn run_download(
             summary = format!("Audio ({})", req.quality.to_uppercase());
             args.extend(["-x".into(), "--audio-format".into(), req.quality.clone(), "--audio-quality".into(), "0".into()]);
         }
-        "1080" | "720" | "480" => {
-            let h = &req.quality;
-            summary = format!("Video {h}p{}", if req.h264 { " H.264" } else { "" });
+        "4k" | "2160" | "1440" | "1080" | "720" | "480" => {
+            let h = if req.quality == "4k" { "2160" } else { req.quality.as_str() };
+            let tag = if h == "2160" { "4K".to_string() } else { format!("{h}p") };
+            summary = format!("Video {tag}{}", if req.h264 { " H.264" } else { "" });
             let fmt = if req.h264 {
                 format!("bv*[height<={h}][vcodec^=avc1]+ba[ext=m4a]/b[height<={h}][ext=mp4]/bv*[height<={h}]+ba/b[height<={h}]")
             } else {
