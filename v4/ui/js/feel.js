@@ -853,16 +853,6 @@ export function bindCardRimLight(root) {
     t += dt * (calm ? 0.45 : 1.0);
     speed *= Math.exp(-dt * 8.0);
 
-    // Subtle window-edge rim angle
-    const shell = document.getElementById("shell");
-    if (shell) {
-      const wAng = inside
-        ? ((Math.atan2(my - window.innerHeight * 0.5, mx - window.innerWidth * 0.5) * 180) / Math.PI + 90 + 360) % 360
-        : (180 + Math.sin(t * 0.35) * 28 + 360) % 360;
-      shell.style.setProperty("--win-rim-ang", `${wAng.toFixed(1)}deg`);
-      shell.style.setProperty("--win-rim-op", inside ? (calm ? "0.26" : "0.42") : "0.18");
-    }
-
     // Oscillating Ufuk FocusRing angle (`focusring.py:115`)
     const fRing = document.querySelector(".focus-ring.is-on");
     if (fRing) {
@@ -871,7 +861,7 @@ export function bindCardRimLight(root) {
     }
 
     const vh = window.innerHeight || 900;
-    const els = root.querySelectorAll(".card, .drop-zone, .glass-stage, .suggest-card, .result-card");
+    const els = root.querySelectorAll(".page-wrap:not(.home-wrap) .card, .page-wrap:not(.home-wrap) .drop-zone, .page-wrap:not(.home-wrap) .suggest-card, .page-wrap:not(.home-wrap) .result-card");
     const kAng = noAnim ? 1 : 1 - Math.exp(-dt / 0.22);
     const kFade = noAnim ? 1 : Math.min(1, dt / 0.16);
     const sway = (noAnim ? 0 : (calm ? 2.5 : 6.0)) * Math.sin(t * 0.9);
@@ -880,7 +870,7 @@ export function bindCardRimLight(root) {
       const r = el.getBoundingClientRect();
       if (r.width < 20 || r.height < 16 || r.bottom < -90 || r.top > vh + 90) continue;
       let st = mem.get(el);
-      const isStage = el.classList.contains("drop-zone") || el.classList.contains("glass-stage");
+      const isStage = el.classList.contains("drop-zone");
       if (!st) {
         st = { ang: isStage ? 180 : 20, alpha: isStage ? 0.65 : 0.16, heat: 0.42 };
         mem.set(el, st);

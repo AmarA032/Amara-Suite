@@ -2250,39 +2250,11 @@ body.theme-light .log-box {
   background: color-mix(in srgb, var(--danger, #f87171) 7%, transparent);
 }
 
-/* Exact v3 `ufuk.py` `paint_rim()` prismatic edge glow on cards, drop zones, home stage, focus ring & window */
-body.ufuk-on .shell::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  padding: 1.5px;
-  pointer-events: none;
-  z-index: 45;
-  opacity: var(--win-rim-op, 0.22);
-  background: conic-gradient(
-    from calc(var(--win-rim-ang, 180deg) - 46deg) at 50% 50%,
-    transparent 0deg,
-    rgba(26, 71, 255, 0.28) 12deg,
-    rgba(77, 140, 255, 0.72) 28deg,
-    rgba(255, 247, 235, 0.92) 46deg,
-    rgba(255, 133, 41, 0.78) 64deg,
-    rgba(255, 66, 13, 0.28) 80deg,
-    transparent 96deg,
-    rgba(184, 189, 204, 0.08) 210deg,
-    transparent 360deg
-  );
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask-composite: exclude;
-  transition: opacity 0.25s ease;
-}
-
-body.ufuk-on .card::after,
-body.ufuk-on .drop-zone::after,
-body.ufuk-on .glass-stage::after,
-body.ufuk-on .suggest-card::after,
-body.ufuk-on .result-card::after {
+/* Exact v3 `ufuk.py` `paint_rim()` prismatic edge glow on non-Home cards & drop zones (no outer window rim, no rim on Home glass stage) */
+body.ufuk-on .page-wrap:not(.home-wrap) .card::after,
+body.ufuk-on .page-wrap:not(.home-wrap) .drop-zone::after,
+body.ufuk-on .page-wrap:not(.home-wrap) .suggest-card::after,
+body.ufuk-on .page-wrap:not(.home-wrap) .result-card::after {
   content: "";
   position: absolute;
   inset: -1px;
@@ -2309,8 +2281,7 @@ body.ufuk-on .result-card::after {
   mask-composite: exclude;
 }
 
-body.ufuk-on .drop-zone::after,
-body.ufuk-on .glass-stage::after {
+body.ufuk-on .page-wrap:not(.home-wrap) .drop-zone::after {
   padding: 2px;
   box-shadow: inset 0 0 0 0.5px rgba(255, 247, 235, 0.04);
 }

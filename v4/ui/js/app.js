@@ -1137,10 +1137,10 @@ function renderPage(isNavigation = false) {
     ws.scrollTop = savedScroll;
   }
 
-  // Bind real WebGL2 8-wavelength optical glass bevel (glide ONLY when switching pages; snap 1:1 on in-page updates!)
-  const glassTarget = ws.querySelector("[data-glass-box='1']");
-  ufuk.setGlassTarget(glassTarget || null, { lens: 1.0, boost: 0.0, glide: isNavigation });
-  if (!isNavigation) ufuk.snapGlass();
+  // Optical glass refraction (`u_box`) lives ONLY on Home's `#home-stage`; other pages use pure Ufuk edge rim glow
+  const glassTarget = state.activePage === "home" ? ws.querySelector("#home-stage[data-glass-box='1']") : null;
+  ufuk.setGlassTarget(glassTarget || null, { lens: 1.0, boost: 0.0, glide: false });
+  if (glassTarget) ufuk.snapGlass();
 
   requestAnimationFrame(() => {
     if (!isNavigation && savedScroll > 0) {
@@ -1559,15 +1559,15 @@ async function boot() {
     const py = payload.position?.y;
     if (payload.type === "enter" || payload.type === "over") {
       target?.classList.add("is-drag");
-      if (target?.dataset.glassBox === "1") ufuk.setGlassTarget(target, { lens: 1.0, boost: 1.0 });
+      if (state.activePage === "home" && target?.id === "home-stage") ufuk.setGlassTarget(target, { lens: 1.0, boost: 1.0 });
       dragFx.track(px, py);
     } else if (payload.type === "leave") {
       target?.classList.remove("is-drag");
-      if (target?.dataset.glassBox === "1") ufuk.setGlassTarget(target, { lens: 1.0, boost: 0.0 });
+      if (state.activePage === "home" && target?.id === "home-stage") ufuk.setGlassTarget(target, { lens: 1.0, boost: 0.0 });
       dragFx.leave();
     } else if (payload.type === "drop") {
       target?.classList.remove("is-drag");
-      if (target?.dataset.glassBox === "1") ufuk.setGlassTarget(target, { lens: 1.0, boost: 0.0 });
+      if (state.activePage === "home" && target?.id === "home-stage") ufuk.setGlassTarget(target, { lens: 1.0, boost: 0.0 });
       dragFx.drop();
       if (payload.paths?.length) handleDroppedPaths(payload.paths, px, py);
     }
