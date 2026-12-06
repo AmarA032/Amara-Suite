@@ -9,7 +9,8 @@
  *  - GIF Studio (`08_gif.png`)
  *  - Audio Normalize (`12_normalize.png`)
  */
-import { fileToUrl, invoke, isTauri, openExternal, pickFile } from "../ipc.js";
+import { asBytes, fileToUrl, invoke, isTauri, openExternal, pickFile } from "../ipc.js";
+import { audioCardSlotHtml, mountAudioCard } from "../waveform.js";
 import { shakeError, sounds } from "../feel.js";
 import {
   AUDIO_EXTS,
@@ -554,7 +555,20 @@ export async function loadFileIntoCut(info) {
   else hooks.renderPage();
 
   const pathAtStart = info.path;
-  invoke("cmd_waveform", { path: info.path, buckets: 240 })
+  const wfReq = isTauri()
+    ? invoke("cmd_waveform_bin", { path: info.path, buckets: 240 }).then((raw) => {
+        const u8 = asBytes(raw);
+        if (u8.byteLength >= 4) {
+          const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+          const n = Math.floor(u8.byteLength / 4);
+          const arr = new Array(n);
+          for (let i = 0; i < n; i++) arr[i] = dv.getFloat32(i * 4, true);
+          return arr;
+        }
+        return invoke("cmd_waveform", { path: info.path, buckets: 240 });
+      })
+    : invoke("cmd_waveform", { path: info.path, buckets: 240 });
+  wfReq
     .then((peaks) => {
       if (state.cut.file?.path !== pathAtStart) return;
       c.peaks = peaks || [];
@@ -905,6 +919,7 @@ export function renderSpeed(ws) {
 
       ${dropZoneHtml({ id: "spd-drop", demo: "speed", exts: "MP4, MKV, MOV, WEBM, AVI +14", slim: Boolean(f) })}
       ${f ? fileChipHtml(f, "spd-clr", slot.running) : ""}
+      ${audioCardSlotHtml("spd-wf", Boolean(f))}
 
       <div class="card">
         <span class="field-label">${esc(tOr("speed.rate", "Speed"))}</span>
@@ -956,6 +971,7 @@ export function renderSpeed(ws) {
     }));
   });
 
+  if (f) mountAudioCard("spd-wf", f, { playbackRate: s.speed });
   bindPresetMenu(ws, "speed", () => ({ speed: s.speed, direction: s.direction, loops: s.loops, keepPitch: s.keepPitch, mute: s.mute }), (x) => Object.assign(s, x));
   bindJobFooter(ws, "speed");
 }
@@ -1145,6 +1161,7 @@ export function renderNormalize(ws) {
 
       ${dropZoneHtml({ id: "nm-drop", demo: "normalize", exts: "MP4, MKV, MOV, WEBM, AVI +14", slim: Boolean(f) })}
       ${f ? fileChipHtml(f, "nm-clr", slot.running) : ""}
+      ${audioCardSlotHtml("nm-wf", Boolean(f))}
 
       <div class="card">
         <span class="field-label">${esc(tOr("norm.target", "Target loudness"))}</span>
@@ -1177,5 +1194,6 @@ export function renderNormalize(ws) {
     }));
   });
 
+  if (f) mountAudioCard("nm-wf", f);
   bindJobFooter(ws, "normalize");
 }

@@ -9,6 +9,7 @@
  *  - Magic Eraser (`17_erase.png` + `09_magic_eraser.webp`) — LaMa + interactive Canvas brush mask
  */
 import { fileToUrl, invoke, isTauri, pickFile, thumbUrl } from "../ipc.js";
+import { audioCardSlotHtml, mountAudioCard } from "../waveform.js";
 import { shakeError, sounds } from "../feel.js";
 import {
   AUDIO_EXTS,
@@ -510,6 +511,7 @@ export function renderVocals(ws) {
 
       ${dropZoneHtml({ id: "vc-drop", demo: "vocals", exts: "MP4, MKV, MOV, WEBM, AVI +14", slim: Boolean(f) })}
       ${f ? fileChipHtml(f, "vc-clr", slot.running) : ""}
+      ${audioCardSlotHtml("vc-wf", Boolean(f))}
 
       <div class="card">
         <div class="form-grid-2" style="margin-bottom:18px">
@@ -588,6 +590,7 @@ export function renderVocals(ws) {
     }));
   });
 
+  if (f) mountAudioCard("vc-wf", f);
   bindPresetMenu(ws, "vocals", () => ({ stems: v.stems, aiModel: v.aiModel, saveWhich: v.saveWhich, format: v.format, best: v.best }), (x) => Object.assign(v, x));
   bindModelActions(ws);
   bindJobFooter(ws, "vocals");
@@ -614,6 +617,7 @@ export function renderEnhance(ws) {
 
       ${dropZoneHtml({ id: "enh-drop", exts: "MP4, MKV, MOV, WEBM, AVI +14", slim: Boolean(f) })}
       ${f ? fileChipHtml(f, "enh-clr", slot.running) : ""}
+      ${audioCardSlotHtml("enh-wf", Boolean(f))}
 
       <div class="card">
         <span class="field-label">Cleanup mode</span>
@@ -671,6 +675,7 @@ export function renderEnhance(ws) {
     }));
   });
 
+  if (f) mountAudioCard("enh-wf", f);
   bindModelActions(ws);
   bindJobFooter(ws, "enhance");
 }

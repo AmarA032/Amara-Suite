@@ -1880,6 +1880,92 @@ body.theme-light .hw-bar {
   background: rgba(0, 0, 0, 0.1);
 }
 
+/* Pure-Rust Audio Intelligence + Interactive Waveform Strip */
+.audio-intel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.audio-intel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.intel-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.intel-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--muted);
+  font: 500 10.6px/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+.intel-pill strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.intel-pill.is-warn {
+  border-color: rgba(255, 91, 91, 0.45);
+  background: rgba(255, 91, 91, 0.1);
+  color: #ff9c9c;
+}
+.intel-pill.is-warn strong {
+  color: #ffd0d0;
+}
+.wf-wrap {
+  position: relative;
+  height: 58px;
+  width: 100%;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.wf-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  touch-action: none;
+}
+.wf-hover-tip {
+  position: absolute;
+  top: 4px;
+  transform: translateX(-50%);
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(10, 11, 14, 0.88);
+  border: 1px solid var(--line-hi);
+  color: #fff;
+  font: 500 10px/1.15 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  pointer-events: none;
+}
+.wf-skeleton {
+  height: 58px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, rgba(255,255,255,0.025) 25%, rgba(255,255,255,0.07) 50%, rgba(255,255,255,0.025) 75%);
+  background-size: 200% 100%;
+  animation: wfShimmer 1.3s infinite linear;
+}
+@keyframes wfShimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+body.theme-light .intel-pill,
+body.theme-light .wf-wrap {
+  background: rgba(0, 0, 0, 0.035);
+}
+
 /* Reduced motion / animations-off guard */
 body.no-anim .shell.is-launching,
 body.no-anim .shell.is-revealing {

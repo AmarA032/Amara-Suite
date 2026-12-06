@@ -268,6 +268,37 @@ async function mockInvoke(cmd, args) {
   if (cmd === "clicker_status") return { running: false, count: 0, countdown: 0, hotkey: mockSettings.clicker_hotkey };
   if (cmd === "validate_url") return /^https?:\/\/\S+\.\S+/.test((args.raw || "").trim());
   if (cmd === "get_history") return [];
+  if (cmd === "cmd_analyze_audio") {
+    const n = args.buckets || 200;
+    const peaks = Array.from({ length: n }, (_, i) => {
+      const env = Math.sin((i / n) * Math.PI);
+      return Number((0.15 + 0.8 * env * (0.45 + 0.55 * Math.abs(Math.sin(i * 0.42)))).toFixed(3));
+    });
+    return {
+      engine: "Rust Symphonia",
+      sample_rate: 48000,
+      channels: 2,
+      duration_sec: 142.4,
+      elapsed_ms: 28,
+      lufs_integrated: -13.6,
+      lufs_short_max: -9.8,
+      lra: 6.2,
+      true_peak_dbtp: -0.7,
+      sample_peak_dbfs: -0.9,
+      youtube_gain_db: -0.4,
+      spotify_gain_db: -2.4,
+      bpm: 124,
+      bpm_confidence: 0.78,
+      key: "A minor",
+      camelot: "8A",
+      key_confidence: 0.81,
+      peaks,
+    };
+  }
+  if (cmd === "cmd_waveform") {
+    const n = args.buckets || 240;
+    return Array.from({ length: n }, (_, i) => Number((0.18 + 0.75 * Math.abs(Math.sin(i * 0.27))).toFixed(3)));
+  }
   if (cmd === "cmd_hw_stats") {
     return {
       cpu_pct: 8.4,

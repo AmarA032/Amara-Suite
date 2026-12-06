@@ -1,4 +1,5 @@
 mod ai_engine;
+mod audio_dsp;
 mod clicker;
 mod compress;
 mod downloader;
@@ -21,6 +22,7 @@ use ai_engine::{
     run_onnx_task, run_subtitles, AiInventory, EnhanceRequest, InterpolateRequest,
     OnnxTaskRequest, SubtitlesRequest,
 };
+use audio_dsp::{analyze_audio_file, fast_waveform, peaks_to_le_bytes, AudioAnalysis};
 use clicker::{ClickerConfig, ClickerController, ClickerStateEvent};
 use compress::{run_compress_job, CompressRequest, CompressResult};
 use downloader::{fetch_video_meta, inspect_ytdlp, run_download, DownloadRequest, VideoMeta, YtdlpStatus};
@@ -33,7 +35,7 @@ use imaging::{
     BatchImageResult, QrPreview, QrRequest,
 };
 use media_jobs::{
-    extract_waveform, run_convert, run_cut, run_gif, run_normalize, run_speed, run_vertical,
+    run_convert, run_cut, run_gif, run_normalize, run_speed, run_vertical,
     ConvertRequest, CutRequest, GifRequest, MediaJobResult, NormalizeRequest, SpeedRequest, VerticalRequest,
 };
 use serde::Serialize;
@@ -267,7 +269,27 @@ async fn start_convert(req: ConvertRequest, app: AppHandle, state: State<'_, App
 #[tauri::command]
 async fn cmd_waveform(path: String, buckets: Option<usize>, state: State<'_, AppState>) -> Result<Vec<f32>, String> {
     let custom = state.settings.lock().unwrap().get_str("ffmpeg_path");
-    tokio::task::spawn_blocking(move || extract_waveform(&path, buckets.unwrap_or(280), &custom))
+    tokio::task::spawn_blocking(move || fast_waveform(Path::new(&path), buckets.unwrap_or(280), &custom))
+        .await.map_err(|e| e.to_string())?
+}
+
+/// Zero-copy binary waveform command (`Float32Array` little-endian over Tauri 2 IPC).
+#[tauri::command]
+async fn cmd_waveform_bin(path: String, buckets: Option<usize>, state: State<'_, AppState>) -> Result<tauri::ipc::Response, String> {
+    let custom = state.settings.lock().unwrap().get_str("ffmpeg_path");
+    let bytes = tokio::task::spawn_blocking(move || {
+        fast_waveform(Path::new(&path), buckets.unwrap_or(280), &custom).map(|p| peaks_to_le_bytes(&p))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Pure-Rust single-pass streaming audio intelligence (`symphonia` SIMD + `ebur128` + `rustfft`).
+#[tauri::command]
+async fn cmd_analyze_audio(path: String, buckets: Option<usize>, state: State<'_, AppState>) -> Result<AudioAnalysis, String> {
+    let custom = state.settings.lock().unwrap().get_str("ffmpeg_path");
+    tokio::task::spawn_blocking(move || analyze_audio_file(Path::new(&path), buckets.unwrap_or(200), &custom))
         .await.map_err(|e| e.to_string())?
 }
 
@@ -645,7 +667,7 @@ pub fn run() {
             get_bootstrap, get_locale, save_settings, set_taskbar_progress,
             cmd_set_autostart, cmd_power_action, cmd_notify,
             get_ffmpeg_status, cmd_probe_media,
-            start_compress, start_convert, cmd_waveform, start_cut, start_speed,
+            start_compress, start_convert, cmd_waveform, cmd_waveform_bin, cmd_analyze_audio, start_cut, start_speed,
             start_vertical, start_gif, start_normalize,
             get_ytdlp_status, cmd_fetch_video_meta, start_download,
             start_batch_images, cmd_qr_preview, cmd_qr_save,

@@ -379,6 +379,7 @@ pub async fn run_convert(
 
 // ========================================================================= 2. WAVEFORM & CUT
 /// Extracts normalized `0.0..=1.0` audio amplitude peaks using FFmpeg low-rate mono PCM (super fast!).
+#[allow(dead_code)]
 pub fn extract_waveform(path_str: &str, buckets: usize, custom_ff: &str) -> Result<Vec<f32>, String> {
     let ff = require_ffmpeg(custom_ff)?;
     let count = buckets.clamp(60, 600);
