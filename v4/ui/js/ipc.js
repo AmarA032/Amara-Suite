@@ -268,6 +268,56 @@ async function mockInvoke(cmd, args) {
   if (cmd === "clicker_status") return { running: false, count: 0, countdown: 0, hotkey: mockSettings.clicker_hotkey };
   if (cmd === "validate_url") return /^https?:\/\/\S+\.\S+/.test((args.raw || "").trim());
   if (cmd === "get_history") return [];
+  if (cmd === "cmd_dedupe_scan") {
+    return {
+      scanned_files: 1248,
+      hashed_files: 6,
+      images_fingerprinted: 412,
+      elapsed_ms: 84,
+      threads: 16,
+      total_wasted_bytes: 18420000,
+      exact_groups: [
+        {
+          kind: "exact",
+          signature: "a4f9c012e8b10477",
+          similarity_pct: 100,
+          wasted_bytes: 14200000,
+          files: [
+            { path: "C:\\Demo\\clip_final.mp4", name: "clip_final.mp4", rel_dir: "", size: 14200000, modified: 1700000000, is_image: false, width: 0, height: 0 },
+            { path: "C:\\Demo\\backup\\clip_final_copy.mp4", name: "clip_final_copy.mp4", rel_dir: "backup", size: 14200000, modified: 1700001000, is_image: false, width: 0, height: 0 },
+          ],
+        },
+      ],
+      similar_groups: [
+        {
+          kind: "similar",
+          signature: "8f3c1e9a4b207d11",
+          similarity_pct: 94,
+          wasted_bytes: 4220000,
+          files: [
+            { path: "C:\\Demo\\sunset_4k.png", name: "sunset_4k.png", rel_dir: "", size: 8450000, modified: 1700000000, is_image: true, width: 3840, height: 2160 },
+            { path: "C:\\Demo\\whatsapp\\sunset_wa.jpg", name: "sunset_wa.jpg", rel_dir: "whatsapp", size: 4220000, modified: 1700002000, is_image: true, width: 1600, height: 900 },
+          ],
+        },
+      ],
+    };
+  }
+  if (cmd === "cmd_trash_files") return { moved: (args.paths || []).length, failed: 0, freed_bytes: 14200000 };
+  if (cmd === "cmd_inspect_exif") {
+    return {
+      path: args.path, name: String(args.path || "").split(/[\\/]/).pop(), format: "JPEG", size_bytes: 4280000,
+      has_exif: true, has_gps: true, has_xmp: true, has_icc: true, removable_bytes: 38420,
+      chunks: ["EXIF APP1 (32040 B)", "XMP (6380 B)"],
+      tags: [
+        { key: "GPS Location", value: "41.00820, 28.97840 (N/E)", sensitive: true },
+        { key: "Camera Model", value: "Demo Camera Pro", sensitive: true },
+        { key: "Date Taken", value: "2026:12:06 14:22:10", sensitive: true },
+      ],
+    };
+  }
+  if (cmd === "cmd_strip_exif") return { ok_count: (args.req?.paths || []).length, fail_count: 0, saved_bytes: 38420, last_output: "C:\\Demo\\photo_clean.jpg", elapsed_ms: 9, items: [] };
+  if (cmd === "cmd_parse_cube_lut") return { title: "Demo LUT", size: 2, path: args.path, data: [0,0,0,1,0,0,0,1,0,1,1,0,0,0,1,1,0,1,0,1,1,1,1,1] };
+  if (cmd === "cmd_export_cube_lut") return args.outPath || "grade.cube";
   if (cmd === "cmd_analyze_audio") {
     const n = args.buckets || 200;
     const peaks = Array.from({ length: n }, (_, i) => {

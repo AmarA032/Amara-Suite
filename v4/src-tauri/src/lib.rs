@@ -14,6 +14,7 @@ mod onnx_rt;
 mod onnx_upscale;
 mod onnx_vision;
 mod reframe;
+mod rust_tools;
 mod settings;
 mod system;
 
@@ -37,6 +38,12 @@ use imaging::{
 use media_jobs::{
     run_convert, run_cut, run_gif, run_normalize, run_speed, run_vertical,
     ConvertRequest, CutRequest, GifRequest, MediaJobResult, NormalizeRequest, SpeedRequest, VerticalRequest,
+};
+use rust_tools::{
+    generate_cube_text, inspect_metadata, parse_cube_file, run_lut_export, scan_duplicates,
+    strip_metadata_batch, trash_files, DedupeScanRequest, DedupeScanResult, ExifStripRequest,
+    ExifStripResult, GradeParams, LutExportRequest, MetaInspectResult, ParsedCubePreview,
+    TrashResult,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -504,6 +511,81 @@ async fn cmd_preview_thumb(path: String, max_side: Option<u32>) -> Result<tauri:
 }
 
 #[tauri::command]
+async fn cmd_dedupe_scan(req: DedupeScanRequest) -> Result<DedupeScanResult, String> {
+    tokio::task::spawn_blocking(move || scan_duplicates(&req))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_trash_files(paths: Vec<String>) -> Result<TrashResult, String> {
+    tokio::task::spawn_blocking(move || trash_files(&paths))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_inspect_exif(path: String) -> Result<MetaInspectResult, String> {
+    tokio::task::spawn_blocking(move || inspect_metadata(Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_strip_exif(req: ExifStripRequest, state: State<'_, AppState>) -> Result<ExifStripResult, String> {
+    let out_dir = state.settings.lock().unwrap().get_str("output_dir");
+    tokio::task::spawn_blocking(move || strip_metadata_batch(&req, &out_dir))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_parse_cube_lut(path: String) -> Result<ParsedCubePreview, String> {
+    tokio::task::spawn_blocking(move || {
+        let lut = parse_cube_file(Path::new(&path))?;
+        Ok(ParsedCubePreview {
+            title: lut.title,
+            size: lut.size,
+            path,
+            data: lut.data,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_export_cube_lut(out_path: String, title: String, grade: GradeParams) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let base_cube = match grade.cube_path.as_deref() {
+            Some(cp) if !cp.trim().is_empty() => Some(parse_cube_file(Path::new(cp.trim()))?),
+            _ => None,
+        };
+        let txt = generate_cube_text(&grade, base_cube.as_ref(), 33, &title);
+        std::fs::write(&out_path, txt).map_err(|e| e.to_string())?;
+        Ok(out_path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn start_lut_export(req: LutExportRequest, app: AppHandle, state: State<'_, AppState>) -> Result<MediaJobResult, String> {
+    let (out_dir, custom_ff) = {
+        let s = state.settings.lock().unwrap();
+        (s.get_str("output_dir"), s.get_str("ffmpeg_path"))
+    };
+    let hw_enc = state.resolve_hw_encoder(&custom_ff).await;
+    let jid = req.job_id.clone();
+    let iname = file_basename(&req.path);
+    let cancel = state.register_job(&jid);
+    let res = run_lut_export(app, req, out_dir, custom_ff, hw_enc, cancel).await;
+    state.finish_job(&jid);
+    if let Ok(ref ok) = res { state.record_media_result("lut", iname, ok); }
+    res
+}
+
+#[tauri::command]
 fn validate_url(raw: String) -> bool {
     let s = raw.trim();
     if s.is_empty() || s.len() >= 2000 || s.chars().any(char::is_whitespace) { return false; }
@@ -675,7 +757,9 @@ pub fn run() {
             get_ai_inventory, cmd_download_model, cmd_delete_model,
             start_enhance, start_subtitles, start_interpolate, start_onnx_task,
             cancel_job, get_history, clear_history, cmd_reveal_file, validate_url,
-            cmd_hw_stats, cmd_preview_thumb
+            cmd_hw_stats, cmd_preview_thumb,
+            cmd_dedupe_scan, cmd_trash_files, cmd_inspect_exif, cmd_strip_exif,
+            cmd_parse_cube_lut, cmd_export_cube_lut, start_lut_export
         ])
         .run(tauri::generate_context!())
         .expect("error while running Amara Suite v4");

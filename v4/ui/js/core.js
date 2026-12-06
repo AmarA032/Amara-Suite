@@ -40,9 +40,12 @@ export const PAGES = [
   { id: "vocals", cat: "audio", icon: "mic-vocal", phase: 3, live: true },
   { id: "enhance", cat: "audio", icon: "sparkles", phase: 3, live: true },
   { id: "images", cat: "image", icon: "image", phase: 2, live: true },
+  { id: "lut", cat: "image", icon: "palette", phase: 5, live: true },
+  { id: "exif", cat: "image", icon: "scan-eye", phase: 5, live: true },
   { id: "bgremove", cat: "image", icon: "eraser", phase: 3, live: true },
   { id: "erase", cat: "image", icon: "wand-sparkles", phase: 3, live: true },
   { id: "qr", cat: "image", icon: "qr-code", phase: 2, live: true },
+  { id: "dedupe", cat: "tools", icon: "copy", phase: 5, live: true },
   { id: "clicker", cat: "tools", icon: "mouse-pointer-click", phase: 2, live: true },
   { id: "pomodoro", cat: "tools", icon: "timer", phase: 2, live: true },
   { id: "calculator", cat: "tools", icon: "calculator", phase: 2, live: true },
@@ -107,6 +110,7 @@ export const state = {
     vocals: makeJobSlot(),
     bgremove: makeJobSlot(),
     erase: makeJobSlot(),
+    lut: makeJobSlot(),
   },
   compress: { file: null, uiMode: "classic", mode: "balanced", targetMb: 10, encMode: "auto", crf: 26, preset: "medium", audioK: 128 },
   download: { url: "", meta: null, fetching: false, quality: "1080p", h264: true, playlist: false, cookies: "none", advOpen: false },
@@ -134,8 +138,128 @@ export const hooks = {
   patchSettings: async () => {},
 };
 
+const V4_I18N = {
+  en: {
+    "nav.dedupe": "Duplicate Finder",
+    "page.dedupe.title": "Duplicate & Similar Finder",
+    "page.dedupe.sub": "Find exact copies with BLAKE3 and visually similar photos via 64-bit dHash — safely moves selected copies to the Recycle Bin.",
+    "nav.exif": "EXIF & Privacy",
+    "page.exif.title": "EXIF & Privacy Cleaner",
+    "page.exif.sub": "Inspect and remove GPS location, camera model, dates and metadata losslessly with zero re-encoding.",
+    "nav.lut": "Color & 3D LUT",
+    "page.lut.title": "Color & 3D LUT Studio",
+    "page.lut.sub": "Live WebGL2 cinema grading with before/after split, .cube LUT import/export, 16-thread photo & NVENC video export.",
+    "audio.analyzing": "Analyzing waveform · LUFS · BPM · Key…",
+  },
+  tr: {
+    "nav.dedupe": "Kopya Bulucu",
+    "page.dedupe.title": "Kopya & Benzer Bulucu",
+    "page.dedupe.sub": "BLAKE3 ile birebir kopyaları, 64-bit dHash ile görsel benzer fotoğrafları bulur; seçilenleri güvenle Geri Dönüşüm Kutusu'na taşır.",
+    "nav.exif": "EXIF & Gizlilik",
+    "page.exif.title": "EXIF & Gizlilik Temizleyici",
+    "page.exif.sub": "Fotoğrafları yeniden sıkıştırmadan GPS konumu, kamera modeli, tarih ve gizli üstverileri kayıpsız temizler.",
+    "nav.lut": "Renk & 3D LUT",
+    "page.lut.title": "Renk & 3D LUT Stüdyosu",
+    "page.lut.sub": "Canlı WebGL2 sinematik renk derecelendirme, öncesi/sonrası sürgüsü, .cube içe/dışa aktarma ve foto/video çıktı.",
+    "audio.analyzing": "Dalga formu · LUFS · BPM · Ton analiz ediliyor…",
+  },
+  de: {
+    "nav.dedupe": "Duplikat-Finder",
+    "page.dedupe.title": "Duplikat- & Ähnlichkeitssuche",
+    "page.dedupe.sub": "Exakte Kopien per BLAKE3 und ähnliche Fotos per 64-Bit-dHash finden — sicher in den Papierkorb verschieben.",
+    "nav.exif": "EXIF & Datenschutz",
+    "page.exif.title": "EXIF- & Datenschutz-Reiniger",
+    "page.exif.sub": "GPS, Kamera und Metadaten verlustfrei ohne Neukodierung anzeigen und entfernen.",
+    "nav.lut": "Farbe & 3D LUT",
+    "page.lut.title": "Farb- & 3D-LUT-Studio",
+    "page.lut.sub": "Live-WebGL2-Farbkorrektur mit Vorher/Nachher-Regler sowie .cube-Import und -Export.",
+  },
+  es: {
+    "nav.dedupe": "Buscar duplicados",
+    "page.dedupe.title": "Duplicados y fotos similares",
+    "page.dedupe.sub": "Detecta copias exactas con BLAKE3 y fotos parecidas con dHash — envía a la Papelera con seguridad.",
+    "nav.exif": "EXIF y privacidad",
+    "page.exif.title": "Limpiador EXIF sin pérdida",
+    "page.exif.sub": "Inspecciona y elimina GPS, cámara y metadatos sin recomprimir la imagen.",
+    "nav.lut": "Color y 3D LUT",
+    "page.lut.title": "Estudio de Color y 3D LUT",
+    "page.lut.sub": "Etalonaje WebGL2 en vivo con comparador antes/después e importación/exportación .cube.",
+  },
+  fr: {
+    "nav.dedupe": "Doublons",
+    "page.dedupe.title": "Doublons et photos similaires",
+    "page.dedupe.sub": "Trouve les copies exactes (BLAKE3) et photos proches (dHash) — envoi sûr vers la Corbeille.",
+    "nav.exif": "EXIF & vie privée",
+    "page.exif.title": "Nettoyeur EXIF sans perte",
+    "page.exif.sub": "Inspecte et supprime GPS, appareil photo et métadonnées sans ré-encoder.",
+    "nav.lut": "Couleur & 3D LUT",
+    "page.lut.title": "Studio Couleur & 3D LUT",
+    "page.lut.sub": "Étalonnage WebGL2 en direct avec comparateur avant/après et import/export .cube.",
+  },
+  ru: {
+    "nav.dedupe": "Дубликаты",
+    "page.dedupe.title": "Поиск дубликатов и похожих фото",
+    "page.dedupe.sub": "Точные копии через BLAKE3 и похожие фото через dHash — безопасное удаление в Корзину.",
+    "nav.exif": "EXIF и приватность",
+    "page.exif.title": "Очистка EXIF без потерь",
+    "page.exif.sub": "Просмотр и удаление GPS, камеры и метаданных без перекодирования.",
+    "nav.lut": "Цвет и 3D LUT",
+    "page.lut.title": "Студия цвета и 3D LUT",
+    "page.lut.sub": "Живая цветокоррекция WebGL2 до/после, импорт и экспорт .cube.",
+  },
+  pt: {
+    "nav.dedupe": "Duplicados",
+    "page.dedupe.title": "Duplicados e fotos parecidas",
+    "page.dedupe.sub": "Encontra cópias exatas com BLAKE3 e fotos similares com dHash — envia com segurança à Lixeira.",
+    "nav.exif": "EXIF e privacidade",
+    "page.exif.title": "Limpador EXIF sem perdas",
+    "page.exif.sub": "Inspeciona e remove GPS, câmera e metadados sem recodificar.",
+    "nav.lut": "Cor e 3D LUT",
+    "page.lut.title": "Estúdio de Cor e 3D LUT",
+    "page.lut.sub": "Color grading WebGL2 ao vivo com antes/depois e importação/exportação .cube.",
+  },
+  ar: {
+    "nav.dedupe": "الملفات المكررة",
+    "page.dedupe.title": "كاشف المكرر والصور المتشابهة",
+    "page.dedupe.sub": "اكتشف النسخ المطابقة عبر BLAKE3 والصور المتشابهة عبر dHash ونقلها بأمان إلى سلة المحذوفات.",
+    "nav.exif": "EXIF والخصوصية",
+    "page.exif.title": "منظف بيانات EXIF بدون فقدان",
+    "page.exif.sub": "اعرض واحذف موقع GPS ومعلومات الكاميرا والبيانات الوصفية دون إعادة ضغط الصورة.",
+    "nav.lut": "الألوان و 3D LUT",
+    "page.lut.title": "استوديو الألوان و 3D LUT",
+    "page.lut.sub": "تلوين سينمائي فوري بـ WebGL2 مع مقارنة قبل/بعد واستيراد وتصدير ملفات .cube.",
+  },
+  ja: {
+    "nav.dedupe": "重複検索",
+    "page.dedupe.title": "重複・類似メディア検索",
+    "page.dedupe.sub": "BLAKE3で完全一致、64bit dHashで類似画像を高速検出し安全にごみ箱へ移動します。",
+    "nav.exif": "EXIF・プライバシー",
+    "page.exif.title": "無劣化EXIFクリーナー",
+    "page.exif.sub": "再圧縮なしでGPS位置情報・カメラ情報・メタデータを確認して削除します。",
+    "nav.lut": "カラー & 3D LUT",
+    "page.lut.title": "カラー & 3D LUT スタジオ",
+    "page.lut.sub": "WebGL2リアルタイムグレーディング、前後比較スライダー、.cube入出力に対応。",
+  },
+  zh: {
+    "nav.dedupe": "重复文件查找",
+    "page.dedupe.title": "重复与相似媒体查找",
+    "page.dedupe.sub": "使用 BLAKE3 查找完全重复文件，64 位 dHash 识别相似照片，安全移入回收站。",
+    "nav.exif": "EXIF 与隐私",
+    "page.exif.title": "无损 EXIF 隐私清理",
+    "page.exif.sub": "无需重新编码即可查看并清除 GPS 定位、相机型号与隐藏元数据。",
+    "nav.lut": "调色与 3D LUT",
+    "page.lut.title": "调色与 3D LUT 工作室",
+    "page.lut.sub": "实时 WebGL2 电影级调色、前后对比滑块以及 .cube 导入导出。",
+  },
+};
+
+function lookupV4(key) {
+  const lang = state.locale?.lang || "en";
+  return V4_I18N[lang]?.[key] ?? V4_I18N.en[key];
+}
+
 export function t(key, vars = {}) {
-  let s = state.locale.strings[key] ?? key;
+  let s = state.locale.strings[key] ?? lookupV4(key) ?? key;
   for (const [k, v] of Object.entries(vars)) {
     s = s.replaceAll(`{${k}}`, String(v));
   }
@@ -143,7 +267,7 @@ export function t(key, vars = {}) {
 }
 
 export function tOr(key, fallback, vars = {}) {
-  if (key in state.locale.strings) return t(key, vars);
+  if (key in state.locale.strings || lookupV4(key) !== undefined) return t(key, vars);
   let s = fallback;
   for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v));
   return s;

@@ -64,6 +64,7 @@ import {
   renderVertical,
 } from "./pages/media.js";
 import { addImagesToBatch, renderImages, renderQr } from "./pages/image_tools.js";
+import { addFilesToExif, renderDedupe, renderExif, renderLut } from "./pages/pro_tools.js";
 import { handleCalcKey, renderCalculator, renderClicker, renderDrive, renderPomodoro } from "./pages/tools.js";
 import {
   handleSnakeKey,
@@ -559,6 +560,10 @@ async function handleDroppedPaths(paths, clientX, clientY) {
     addImagesToBatch(paths);
     return;
   }
+  if (state.activePage === "exif") {
+    addFilesToExif(paths);
+    return;
+  }
 
   try {
     const info = await invoke("cmd_probe_media", { path: paths[0] });
@@ -570,6 +575,7 @@ async function handleDroppedPaths(paths, clientX, clientY) {
     if (p === "vertical" && info.kind === "video") { state.vertical.file = info; renderPage(false); return; }
     if (p === "gif" && info.kind === "video") { state.gif.file = info; state.gif.start = 0; state.gif.end = Math.min(10, Number((info.duration || 0).toFixed(1))); renderPage(false); return; }
     if (p === "normalize" && (info.kind === "video" || info.kind === "audio")) { state.normalize.file = info; renderPage(false); return; }
+    if (p === "lut" && (info.kind === "video" || info.kind === "image")) { if (state.lut) state.lut.file = info; renderPage(false); return; }
     if (loadFileIntoAi(p, info)) { renderPage(false); return; }
 
     state.homeFile = info;
@@ -882,7 +888,7 @@ function renderSettings(ws) {
         <h2 class="section-title">${esc(t("set.about"))}</h2>
         <p class="muted-text" style="margin:0">
           Amara Suite <span class="mono">v${esc(state.version)}</span> · Pure Rust + Tauri 2 ·
-          29 / 29 pages live · Core boot <span class="mono">${state.bootMs} ms</span> · GNU GPL v3.0
+          ${PAGES.length} / ${PAGES.length} pages live · Core boot <span class="mono">${state.bootMs} ms</span> · GNU GPL v3.0
         </p>
         <p class="muted-text mono" style="margin:6px 0 0;font-size:11.5px">${esc(state.dataDir)} (settings_v4.json)</p>
       </div>
@@ -974,7 +980,10 @@ function renderPage() {
     case "gif": renderGif(ws); break;
     case "normalize": renderNormalize(ws); break;
     case "images": renderImages(ws); break;
+    case "lut": renderLut(ws); break;
+    case "exif": renderExif(ws); break;
     case "qr": renderQr(ws); break;
+    case "dedupe": renderDedupe(ws); break;
     case "enhance": renderEnhance(ws); break;
     case "subtitles": renderSubtitles(ws); break;
     case "interpolate": renderInterpolate(ws); break;

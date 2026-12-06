@@ -1,0 +1,715 @@
+/**
+ * Amara Suite v4.0 — Phase E Pure-Rust Everyday Pro Tools:
+ *  - Duplicate & Similar Media Finder (`dedupe`): `jwalk` + `blake3` + 64-bit `dHash` + safe Recycle Bin
+ *  - Lossless EXIF / Privacy Scrubber (`exif`): zero-reencode `img-parts` JPEG/PNG/WebP inspector & batch cleaner
+ *  - Color & 3D LUT Studio (`lut`): live WebGL2 `TEXTURE_3D` preview + Before/After split + `.cube` import/export
+ */
+import { fileToUrl, invoke, isTauri, pickFile, pickFiles, pickFolder, saveFileDialog, thumbUrl } from "../ipc.js";
+import { createLutPreview } from "../lut-gl.js";
+import { shakeError, sounds, syncAllRanges } from "../feel.js";
+import {
+  IMG_EDIT_EXTS,
+  VIDEO_EXTS,
+  bindJobFooter,
+  dropZoneHtml,
+  esc,
+  executeToolJob,
+  fileChipHtml,
+  fmtBytes,
+  hooks,
+  iconSpan,
+  pageHeaderHtml,
+  pageWrapClass,
+  primaryLabel,
+  renderJobFooterHtml,
+  showToast,
+  state,
+  t,
+  tOr,
+  toggleRowHtml,
+} from "../core.js";
+
+const isTr = () => state.locale?.lang === "tr";
+const L = (en, tr) => (isTr() ? tr : en);
+
+function ensureProState() {
+  if (!state.dedupe) {
+    state.dedupe = {
+      folder: "",
+      scope: "media",
+      minKb: 1,
+      includeSimilar: true,
+      maxHamming: 8,
+      scanning: false,
+      result: null,
+      selected: new Set(),
+      lastTrash: null,
+    };
+  }
+  if (!state.exif) {
+    state.exif = {
+      files: [],
+      inspected: {},
+      activePath: "",
+      keepIcc: true,
+      inPlace: false,
+      cleaning: false,
+      result: null,
+    };
+  }
+  if (!state.lut) {
+    state.lut = {
+      file: null,
+      format: "same",
+      split: 0.45,
+      cubeTitle: "",
+      cubeSize: 0,
+      cubeData: null,
+      grade: {
+        preset: "kodak_2383",
+        intensity: 0.85,
+        exposure: 0,
+        contrast: 0.08,
+        saturation: 0.05,
+        temperature: 0,
+        tint: 0,
+        shadows: 0,
+        highlights: 0,
+        vignette: 0.18,
+        grain: 0.08,
+        cube_path: null,
+      },
+    };
+  }
+  return state;
+}
+
+/* =========================================================================
+   1. DUPLICATE & SIMILAR MEDIA FINDER (`dedupe`)
+   ========================================================================= */
+export function renderDedupe(ws) {
+  const d = ensureProState().dedupe;
+  const r = d.result;
+  const simPctMin = Math.round(((64 - d.maxHamming) * 100) / 64);
+  const allGroups = r ? [...(r.exact_groups || []), ...(r.similar_groups || [])] : [];
+  const selCount = d.selected.size;
+  let selBytes = 0;
+  if (selCount && r) {
+    for (const g of allGroups) {
+      for (const f of g.files) {
+        if (d.selected.has(f.path)) selBytes += f.size || 0;
+      }
+    }
+  }
+
+  ws.innerHTML = `
+    <div class="${pageWrapClass()}">
+      ${pageHeaderHtml("dedupe")}
+
+      <div class="card">
+        <div class="row-inline" style="justify-content:space-between;gap:12px;margin-bottom:16px">
+          <div style="min-width:0;flex:1">
+            <span class="field-label" style="margin-bottom:4px">${esc(L("Folder to scan", "Taranacak klasör"))}</span>
+            <div class="mono" style="font-size:12.6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:${d.folder ? "var(--text)" : "var(--muted)"}">
+              ${esc(d.folder || L("No folder picked yet", "Henüz klasör seçilmedi"))}
+            </div>
+          </div>
+          <button type="button" class="btn-tool" id="dd-pick">${iconSpan("folder-open", "sm")}<span>${esc(L("Pick folder", "Klasör seç"))}</span></button>
+        </div>
+
+        <div class="form-grid-2" style="margin-bottom:14px">
+          <div>
+            <label class="field-label" for="dd-scope">${esc(L("File scope", "Dosya türü"))}</label>
+            <select id="dd-scope" class="line-select" style="width:100%">
+              <option value="media" ${d.scope === "media" ? "selected" : ""}>${esc(L("Photos, videos & audio", "Fotoğraf, video ve ses"))}</option>
+              <option value="images" ${d.scope === "images" ? "selected" : ""}>${esc(L("Photos only", "Sadece fotoğraflar"))}</option>
+              <option value="videos" ${d.scope === "videos" ? "selected" : ""}>${esc(L("Videos only", "Sadece videolar"))}</option>
+              <option value="audio" ${d.scope === "audio" ? "selected" : ""}>${esc(L("Audio only", "Sadece ses dosyaları"))}</option>
+              <option value="all" ${d.scope === "all" ? "selected" : ""}>${esc(L("All files (exact BLAKE3)", "Tüm dosyalar (birebir BLAKE3)"))}</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="dd-min">${esc(L("Minimum file size", "En küçük dosya boyutu"))}</label>
+            <select id="dd-min" class="line-select" style="width:100%">
+              <option value="0" ${d.minKb === 0 ? "selected" : ""}>${esc(L("Any size", "Fark etmez"))}</option>
+              <option value="1" ${d.minKb === 1 ? "selected" : ""}>≥ 1 KB</option>
+              <option value="50" ${d.minKb === 50 ? "selected" : ""}>≥ 50 KB</option>
+              <option value="1024" ${d.minKb === 1024 ? "selected" : ""}>≥ 1 MB</option>
+              <option value="10240" ${d.minKb === 10240 ? "selected" : ""}>≥ 10 MB</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="v3-toggle-stack">
+          ${toggleRowHtml("dd-sim", L("Also find visually similar photos (resized / recompressed via 64-bit dHash)", "Görsel olarak benzer fotoğrafları da bul (küçültülmüş / yeniden sıkıştırılmış · 64-bit dHash)"), d.includeSimilar)}
+        </div>
+        ${d.includeSimilar ? `
+          <div class="row-inline" style="gap:12px;margin-top:12px">
+            <span class="muted-text" style="font-size:12px">${esc(L("Similarity threshold", "Benzerlik eşiği"))}</span>
+            <input type="range" id="dd-ham" class="range-slider" min="2" max="14" step="1" value="${d.maxHamming}" style="max-width:200px" />
+            <span class="mono muted-text" id="dd-ham-v" style="font-size:11.6px">≥ ${simPctMin}%</span>
+          </div>` : ""}
+      </div>
+
+      <div class="page-primary-row" data-morph="primary">
+        <button type="button" class="btn-primary" id="dd-scan" ${d.scanning ? "disabled" : ""}>
+          ${esc(primaryLabel(d.scanning ? L("Scanning…", "Taranıyor…") : L("Scan with BLAKE3", "BLAKE3 ile Tara")))}
+        </button>
+        ${allGroups.length ? `<button type="button" class="btn-tool" id="dd-auto">${esc(L("Auto-select copies", "Kopyaları seç"))}</button>` : ""}
+        ${selCount ? `<button type="button" class="btn-danger" id="dd-trash">${iconSpan("trash-2", "sm")}<span>${esc(L(`Recycle ${selCount} (${fmtBytes(selBytes)})`, `${selCount} dosyayı Çöp'e at (${fmtBytes(selBytes)})`))}</span></button>` : ""}
+      </div>
+
+      ${d.lastTrash ? `
+        <div class="card" style="padding:12px 18px;border-color:rgba(120,230,160,0.35)">
+          <span style="font-size:12.6px">${esc(L(
+            `Moved ${d.lastTrash.moved} file(s) safely to the Windows Recycle Bin (${fmtBytes(d.lastTrash.freed_bytes)} freed).`,
+            `${d.lastTrash.moved} dosya güvenle Windows Geri Dönüşüm Kutusu'na taşındı (${fmtBytes(d.lastTrash.freed_bytes)} açıldı).`
+          ))}</span>
+        </div>` : ""}
+
+      ${r ? `
+        <div class="card" style="padding:14px 18px">
+          <div class="intel-pills" style="justify-content:flex-start">
+            <span class="intel-pill"><strong>${r.scanned_files.toLocaleString()}</strong> ${esc(L("files", "dosya"))}</span>
+            <span class="intel-pill"><strong>${r.exact_groups.length}</strong> ${esc(L("exact groups", "birebir grup"))}</span>
+            <span class="intel-pill"><strong>${r.similar_groups.length}</strong> ${esc(L("similar groups", "benzer grup"))}</span>
+            <span class="intel-pill"><strong>${fmtBytes(r.total_wasted_bytes)}</strong> ${esc(L("reclaimable", "kazanılabilir"))}</span>
+            <span class="intel-pill"><strong>${r.elapsed_ms} ms</strong> · ${r.threads}T</span>
+          </div>
+          ${!allGroups.length ? `<p class="muted-text" style="margin:12px 0 0;font-size:12.8px">${esc(L("No duplicates or similar photos found — folder is spotless!", "Kopya veya benzer fotoğraf bulunamadı — klasör tertemiz!"))}</p>` : ""}
+        </div>
+
+        ${allGroups.slice(0, 60).map((g, gi) => `
+          <div class="card dedupe-group" style="padding:14px 18px">
+            <div class="row-inline" style="justify-content:space-between;margin-bottom:10px">
+              <div class="row-inline" style="gap:8px">
+                <span class="intel-pill ${g.kind === "exact" ? "is-ok" : ""}">${esc(g.kind === "exact" ? L("EXACT 100%", "BİREBİR %100") : `${L("SIMILAR", "BENZER")} ~${g.similarity_pct}%`)}</span>
+                <span class="muted-text" style="font-size:12px">${g.files.length} ${esc(L("files", "dosya"))} · ${fmtBytes(g.wasted_bytes)} ${esc(L("extra", "fazla"))}</span>
+              </div>
+              <span class="mono muted-text" style="font-size:10.5px">#${esc(g.signature)}</span>
+            </div>
+            <div class="dedupe-list">
+              ${g.files.map((f, fi) => {
+                const checked = d.selected.has(f.path);
+                const tUrl = f.is_image ? thumbUrl(f.path, 160) : "";
+                const dim = f.width && f.height ? ` · ${f.width}×${f.height}` : "";
+                return `
+                  <div class="dedupe-row ${checked ? "is-sel" : ""}" data-dd-gi="${gi}" data-dd-fi="${fi}">
+                    <input type="checkbox" class="dd-chk" data-dd-path="${esc(f.path)}" ${checked ? "checked" : ""} />
+                    ${tUrl ? `<img class="dedupe-thumb" src="${esc(tUrl)}" loading="lazy" alt="" />` : `<div class="dedupe-thumb is-empty">${iconSpan(f.is_image ? "image" : "film", "sm")}</div>`}
+                    <div class="dedupe-meta">
+                      <div class="row-inline" style="gap:6px">
+                        <strong style="font-size:12.5px">${esc(f.name)}</strong>
+                        ${fi === 0 ? `<span class="dedupe-keep">${esc(L("Keep", "Sakla"))}</span>` : ""}
+                      </div>
+                      <span class="mono muted-text" style="font-size:10.8px">${esc(f.rel_dir || ".")} · ${fmtBytes(f.size)}${esc(dim)}</span>
+                    </div>
+                    <button type="button" class="icon-btn xs" data-dd-rev="${esc(f.path)}" title="${esc(L("Show in folder", "Klasörde göster"))}">${iconSpan("folder", "xs")}</button>
+                  </div>`;
+              }).join("")}
+            </div>
+          </div>`).join("")}
+      ` : ""}
+    </div>
+  `;
+
+  document.getElementById("dd-pick").addEventListener("click", async () => {
+    const dir = await pickFolder({ title: L("Pick a folder to scan", "Taranacak klasörü seç") });
+    if (dir) { d.folder = dir; d.result = null; d.selected.clear(); d.lastTrash = null; sounds.drop(); hooks.renderPage(); }
+  });
+  document.getElementById("dd-scope").addEventListener("change", (e) => { d.scope = e.target.value; });
+  document.getElementById("dd-min").addEventListener("change", (e) => { d.minKb = Number(e.target.value) || 0; });
+  document.getElementById("dd-sim").addEventListener("click", () => { d.includeSimilar = !d.includeSimilar; sounds.toggle(d.includeSimilar); hooks.renderPage(); });
+  document.getElementById("dd-ham")?.addEventListener("input", (e) => {
+    d.maxHamming = Number(e.target.value);
+    const v = document.getElementById("dd-ham-v");
+    if (v) v.textContent = `≥ ${Math.round(((64 - d.maxHamming) * 100) / 64)}%`;
+  });
+
+  const runScan = async () => {
+    if (!d.folder && isTauri()) {
+      shakeError(document.getElementById("dd-pick"));
+      showToast(L("Pick a folder first.", "Önce bir klasör seç."));
+      return;
+    }
+    d.scanning = true; d.lastTrash = null; d.selected.clear();
+    hooks.renderPage();
+    try {
+      const res = await invoke("cmd_dedupe_scan", {
+        req: {
+          folder: d.folder || "C:\\Demo",
+          scope: d.scope,
+          min_bytes: d.minKb * 1024,
+          include_similar: d.includeSimilar,
+          max_hamming: d.maxHamming,
+        },
+      });
+      d.result = res;
+      sounds.done?.();
+    } catch (err) {
+      showToast(String(err));
+    } finally {
+      d.scanning = false;
+      if (state.activePage === "dedupe") hooks.renderPage();
+    }
+  };
+  document.getElementById("dd-scan").addEventListener("click", runScan);
+
+  document.getElementById("dd-auto")?.addEventListener("click", () => {
+    d.selected.clear();
+    for (const g of allGroups) {
+      for (let i = 1; i < g.files.length; i++) d.selected.add(g.files[i].path);
+    }
+    sounds.click();
+    hooks.renderPage();
+  });
+
+  document.getElementById("dd-trash")?.addEventListener("click", async () => {
+    const list = Array.from(d.selected);
+    if (!list.length) return;
+    try {
+      const tr = await invoke("cmd_trash_files", { paths: list });
+      d.lastTrash = tr;
+      const gone = new Set(list);
+      if (d.result) {
+        const prune = (arr) => arr
+          .map((g) => ({ ...g, files: g.files.filter((f) => !gone.has(f.path)) }))
+          .filter((g) => g.files.length >= 2);
+        d.result.exact_groups = prune(d.result.exact_groups);
+        d.result.similar_groups = prune(d.result.similar_groups);
+        d.result.total_wasted_bytes = [...d.result.exact_groups, ...d.result.similar_groups]
+          .reduce((a, g) => a + g.files.slice(1).reduce((s, f) => s + f.size, 0), 0);
+      }
+      d.selected.clear();
+      sounds.done?.();
+      hooks.renderPage();
+    } catch (err) {
+      showToast(String(err));
+    }
+  });
+
+  ws.querySelectorAll(".dd-chk").forEach((chk) => {
+    chk.addEventListener("change", () => {
+      const p = chk.dataset.ddPath;
+      if (chk.checked) d.selected.add(p); else d.selected.delete(p);
+      hooks.renderPage();
+    });
+  });
+  ws.querySelectorAll("[data-dd-rev]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      invoke("cmd_reveal_file", { path: btn.dataset.ddRev });
+    });
+  });
+  syncAllRanges(ws);
+}
+
+/* =========================================================================
+   2. LOSSLESS EXIF / PRIVACY SCRUBBER (`exif`)
+   ========================================================================= */
+export function addFilesToExif(paths) {
+  const ex = ensureProState().exif;
+  const allow = new Set(["jpg", "jpeg", "png", "webp"]);
+  const set = new Set(ex.files);
+  for (const p of paths || []) {
+    const ext = String(p).split(".").pop()?.toLowerCase() || "";
+    if (allow.has(ext)) set.add(p);
+  }
+  ex.files = Array.from(set);
+  if (ex.files.length && !ex.activePath) ex.activePath = ex.files[0];
+  if (state.activePage === "exif") hooks.renderPage();
+}
+
+export function renderExif(ws) {
+  const ex = ensureProState().exif;
+  const active = ex.activePath && ex.files.includes(ex.activePath) ? ex.activePath : (ex.files[0] || "");
+  ex.activePath = active;
+  const info = active ? ex.inspected[active] : null;
+
+  ws.innerHTML = `
+    <div class="${pageWrapClass()}">
+      ${pageHeaderHtml("exif")}
+
+      ${dropZoneHtml({
+        id: "ex-drop",
+        multiple: true,
+        exts: "JPG, JPEG, PNG, WEBP",
+        slim: ex.files.length > 0,
+      })}
+
+      ${ex.files.length ? `
+        <div class="card" style="padding:14px 18px">
+          <div class="row-inline" style="justify-content:space-between;margin-bottom:8px">
+            <span style="font-size:13px;font-weight:500">${ex.files.length} ${esc(L("file(s) queued — zero re-encode", "dosya sırada — yeniden sıkıştırmasız"))}</span>
+            <div class="row-inline" style="gap:8px">
+              <button type="button" class="btn-ghost" id="ex-add" style="font-size:12px">+ ${esc(L("Add", "Ekle"))}</button>
+              <button type="button" class="btn-ghost" id="ex-clr" style="font-size:12px">${esc(t("common.clear"))}</button>
+            </div>
+          </div>
+          <div style="max-height:148px;overflow-y:auto;display:flex;flex-direction:column;gap:4px">
+            ${ex.files.map((p, i) => {
+              const ins = ex.inspected[p];
+              const badge = ins
+                ? (ins.has_gps ? `<span class="intel-pill is-warn">GPS!</span>` : ins.removable_bytes > 0 ? `<span class="intel-pill">${fmtBytes(ins.removable_bytes)}</span>` : `<span class="intel-pill is-ok">${esc(L("Clean", "Temiz"))}</span>`)
+                : "";
+              return `
+                <div class="batch-row ${p === active ? "is-active" : ""}" data-ex-sel="${esc(p)}" style="cursor:pointer">
+                  <span class="mono" style="font-size:11.8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${esc(p.split(/[\\/]/).pop())}</span>
+                  ${badge}
+                  <button type="button" class="icon-btn xs" data-ex-rm="${i}" aria-label="Remove">${iconSpan("x", "xs")}</button>
+                </div>`;
+            }).join("")}
+          </div>
+        </div>` : ""}
+
+      ${info ? `
+        <div class="card" style="padding:16px 20px">
+          <div class="row-inline" style="justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px">
+            <strong style="font-size:13.2px">${esc(info.name)} <span class="muted-text" style="font-weight:400">(${esc(info.format)} · ${fmtBytes(info.size_bytes)})</span></strong>
+            <div class="intel-pills">
+              ${info.has_gps ? `<span class="intel-pill is-warn">${esc(L("GPS coordinates found", "GPS konumu var!"))}</span>` : ""}
+              ${info.has_exif ? `<span class="intel-pill">EXIF</span>` : ""}
+              ${info.has_xmp ? `<span class="intel-pill">XMP</span>` : ""}
+              ${info.has_icc ? `<span class="intel-pill">ICC</span>` : ""}
+              <span class="intel-pill">${fmtBytes(info.removable_bytes)} ${esc(L("removable", "silinebilir"))}</span>
+            </div>
+          </div>
+          ${info.tags?.length ? `
+            <div class="exif-grid">
+              ${info.tags.map((tg) => `
+                <div class="exif-tag-row ${tg.sensitive ? "is-sens" : ""}">
+                  <span class="exif-k">${esc(tg.key)}</span>
+                  <span class="mono exif-v">${esc(tg.value)}</span>
+                </div>`).join("")}
+            </div>` : `<p class="muted-text" style="margin:0;font-size:12.4px">${esc(info.removable_bytes > 0 ? L("Binary metadata segments found (will be stripped cleanly).", "İkili üstveri blokları bulundu (temizce silinecek).") : L("No hidden EXIF, GPS, or comment metadata found.", "Gizli EXIF, GPS veya yorum üstverisi bulunamadı."))}</p>`}
+        </div>` : ""}
+
+      <div class="card">
+        <div class="v3-toggle-stack">
+          ${toggleRowHtml("ex-icc", L("Keep ICC color profile (prevents color shift on Display-P3 photos)", "ICC renk profilini koru (Display-P3 fotoğraflarda renk kaymasını önler)"), ex.keepIcc)}
+          ${toggleRowHtml("ex-inplace", L("Overwrite original files in place (otherwise saves _clean copy in output folder)", "Orijinal dosyaların üzerine yaz (kapalıysa çıktı klasörüne _clean kopya kaydeder)"), ex.inPlace)}
+        </div>
+      </div>
+
+      <div class="page-primary-row" data-morph="primary">
+        <button type="button" class="btn-primary" id="ex-go" ${ex.cleaning ? "disabled" : ""}>
+          ${esc(primaryLabel(ex.cleaning ? L("Cleaning…", "Temizleniyor…") : L("Strip metadata losslessly", "Üstveriyi kayıpsız temizle")))}
+        </button>
+      </div>
+
+      ${ex.result ? `
+        <div class="card" style="padding:14px 18px;border-color:rgba(120,230,160,0.35)">
+          <div class="row-inline" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+            <span style="font-size:12.8px">${esc(L(
+              `Cleaned ${ex.result.ok_count} file(s) in ${ex.result.elapsed_ms} ms · ${fmtBytes(ex.result.saved_bytes)} metadata removed (0% quality loss).`,
+              `${ex.result.ok_count} dosya ${ex.result.elapsed_ms} ms içinde temizlendi · ${fmtBytes(ex.result.saved_bytes)} üstveri silindi (%0 kalite kaybı).`
+            ))}</span>
+            ${ex.result.last_output ? `<button type="button" class="btn-tool" id="ex-open">${iconSpan("folder-open", "sm")}<span>${esc(L("Show file", "Dosyayı göster"))}</span></button>` : ""}
+          </div>
+        </div>` : ""}
+    </div>
+  `;
+
+  const inspectOne = (p) => {
+    if (!p || ex.inspected[p]) return;
+    invoke("cmd_inspect_exif", { path: p })
+      .then((res) => {
+        if (res) {
+          ex.inspected[p] = res;
+          if (state.activePage === "exif") hooks.renderPage();
+        }
+      })
+      .catch(() => {});
+  };
+  if (active && !ex.inspected[active]) inspectOne(active);
+  ex.files.slice(0, 12).forEach(inspectOne);
+
+  const pick = async () => {
+    const picked = await pickFiles({ title: L("Choose images", "Görselleri seç"), filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp"] }] });
+    if (picked.length) { sounds.drop(); addFilesToExif(picked); }
+  };
+  document.getElementById("ex-drop").addEventListener("click", pick);
+  document.getElementById("ex-add")?.addEventListener("click", pick);
+  document.getElementById("ex-clr")?.addEventListener("click", () => { ex.files = []; ex.activePath = ""; ex.result = null; hooks.renderPage(); });
+  document.getElementById("ex-icc").addEventListener("click", () => { ex.keepIcc = !ex.keepIcc; sounds.toggle(ex.keepIcc); hooks.renderPage(); });
+  document.getElementById("ex-inplace").addEventListener("click", () => { ex.inPlace = !ex.inPlace; sounds.toggle(ex.inPlace); hooks.renderPage(); });
+
+  ws.querySelectorAll("[data-ex-sel]").forEach((row) => {
+    row.addEventListener("click", () => { ex.activePath = row.dataset.exSel; hooks.renderPage(); });
+  });
+  ws.querySelectorAll("[data-ex-rm]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const idx = Number(btn.dataset.exRm);
+      ex.files.splice(idx, 1);
+      hooks.renderPage();
+    });
+  });
+
+  document.getElementById("ex-go").addEventListener("click", async () => {
+    if (!ex.files.length) { shakeError(document.getElementById("ex-drop")); showToast(t("drop.choose")); return; }
+    ex.cleaning = true; ex.result = null; hooks.renderPage();
+    try {
+      const res = await invoke("cmd_strip_exif", { req: { paths: ex.files, keep_icc: ex.keepIcc, in_place: ex.inPlace } });
+      ex.result = res;
+      if (ex.inPlace) {
+        for (const p of ex.files) delete ex.inspected[p];
+      }
+      sounds.done?.();
+    } catch (err) {
+      showToast(String(err));
+    } finally {
+      ex.cleaning = false;
+      if (state.activePage === "exif") hooks.renderPage();
+    }
+  });
+  document.getElementById("ex-open")?.addEventListener("click", () => {
+    if (ex.result?.last_output) invoke("cmd_reveal_file", { path: ex.result.last_output });
+  });
+}
+
+/* =========================================================================
+   3. COLOR & 3D LUT STUDIO (`lut`)
+   ========================================================================= */
+const LUT_PRESETS = [
+  ["none", "Original", "Orijinal"],
+  ["kodak_2383", "Kodak 2383", "Kodak 2383"],
+  ["teal_orange", "Teal & Orange", "Teal & Orange"],
+  ["fuji_eterna", "Fuji Eterna", "Fuji Eterna"],
+  ["warm_vintage", "Warm Vintage", "Sıcak Vintage"],
+  ["noir_silver", "Noir Silver", "Noir Gümüş"],
+  ["cyber_neon", "Cyber Neon", "Siber Neon"],
+];
+
+const LUT_SLIDERS = [
+  ["intensity", "Look intensity", "LUT gücü", 0, 1, 0.01, (v) => `${Math.round(v * 100)}%`],
+  ["exposure", "Exposure", "Pozlama", -2, 2, 0.05, (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)} EV`],
+  ["contrast", "Contrast", "Kontrast", -1, 1, 0.02, (v) => `${v >= 0 ? "+" : ""}${Math.round(v * 100)}`],
+  ["saturation", "Saturation", "Doygunluk", -1, 1, 0.02, (v) => `${v >= 0 ? "+" : ""}${Math.round(v * 100)}`],
+  ["temperature", "Temperature", "Sıcaklık", -1, 1, 0.02, (v) => `${v >= 0 ? "+" : ""}${Math.round(v * 100)}`],
+  ["tint", "Tint", "Ton (Yeşil/Mor)", -1, 1, 0.02, (v) => `${v >= 0 ? "+" : ""}${Math.round(v * 100)}`],
+  ["shadows", "Shadows", "Gölgeler", -1, 1, 0.02, (v) => `${v >= 0 ? "+" : ""}${Math.round(v * 100)}`],
+  ["highlights", "Highlights", "Parlaklar", -1, 1, 0.02, (v) => `${v >= 0 ? "+" : ""}${Math.round(v * 100)}`],
+  ["vignette", "Vignette", "Vinyet", 0, 1, 0.02, (v) => `${Math.round(v * 100)}%`],
+  ["grain", "Film grain", "Film greni", 0, 1, 0.02, (v) => `${Math.round(v * 100)}%`],
+];
+
+export function renderLut(ws) {
+  const lt = ensureProState().lut;
+  const g = lt.grade;
+  const f = lt.file;
+  const slot = state.jobs.lut;
+
+  ws.innerHTML = `
+    <div class="${pageWrapClass()}">
+      ${pageHeaderHtml("lut")}
+
+      ${dropZoneHtml({ id: "lut-drop", exts: "PNG, JPG, WEBP, MP4, MKV, MOV", slim: true })}
+      ${f ? fileChipHtml(f, "lut-clr", slot.running) : ""}
+
+      <div class="card" style="padding:14px">
+        <div class="lut-stage" id="lut-stage">
+          <canvas id="lut-cv" width="960" height="540"></canvas>
+          <div class="lut-split-line" id="lut-line" style="left:${(lt.split * 100).toFixed(1)}%">
+            <span class="lut-split-knob"></span>
+          </div>
+          <span class="lut-tag is-l">${esc(L("Before", "Önce"))}</span>
+          <span class="lut-tag is-r">${esc(lt.cubeTitle || g.preset.replace(/_/g, " "))}</span>
+        </div>
+        <div class="row-inline" style="justify-content:space-between;margin-top:10px;flex-wrap:wrap;gap:8px">
+          <div class="row-inline" style="gap:6px;flex-wrap:wrap">
+            ${LUT_PRESETS.map(([k, en, tr]) => `<button type="button" class="btn-tool lut-chip ${g.preset === k ? "is-on" : ""}" data-lp="${k}">${esc(L(en, tr))}</button>`).join("")}
+          </div>
+          <div class="row-inline" style="gap:6px">
+            <button type="button" class="btn-ghost" id="lut-load-cube" style="font-size:11.6px">${iconSpan("upload", "xs")}<span>${esc(lt.cubeTitle ? `${lt.cubeTitle} (${lt.cubeSize}³)` : L("Load .cube", ".cube yükle"))}</span></button>
+            ${lt.cubeData ? `<button type="button" class="icon-btn xs" id="lut-clr-cube" title="Clear .cube">${iconSpan("x", "xs")}</button>` : ""}
+            <button type="button" class="btn-ghost" id="lut-save-cube" style="font-size:11.6px">${iconSpan("save", "xs")}<span>${esc(L("Export .cube", ".cube indir"))}</span></button>
+            <button type="button" class="btn-ghost" id="lut-reset" style="font-size:11.6px">${iconSpan("rotate-ccw", "xs")}<span>${esc(L("Reset", "Sıfırla"))}</span></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="lut-sliders">
+          ${LUT_SLIDERS.map(([key, en, tr, min, max, step, fmt]) => `
+            <div class="lut-sl-row">
+              <div class="row-inline" style="justify-content:space-between;margin-bottom:4px">
+                <span class="muted-text" style="font-size:11.8px">${esc(L(en, tr))}</span>
+                <span class="mono" id="lv-${key}" style="font-size:11.2px">${esc(fmt(g[key] ?? 0))}</span>
+              </div>
+              <input type="range" class="range-slider" data-lk="${key}" min="${min}" max="${max}" step="${step}" value="${g[key] ?? 0}" style="width:100%" />
+            </div>`).join("")}
+        </div>
+        ${f && f.kind === "image" ? `
+          <div style="margin-top:14px;max-width:220px">
+            <label class="field-label" for="lut-fmt">${esc(L("Output format", "Çıktı formatı"))}</label>
+            <select id="lut-fmt" class="line-select" style="width:100%">
+              <option value="same" ${lt.format === "same" ? "selected" : ""}>${esc(L("Same as input", "Girdiyle aynı"))}</option>
+              <option value="png" ${lt.format === "png" ? "selected" : ""}>PNG (lossless)</option>
+              <option value="jpg" ${lt.format === "jpg" ? "selected" : ""}>JPG (92%)</option>
+              <option value="webp" ${lt.format === "webp" ? "selected" : ""}>WebP</option>
+            </select>
+          </div>` : ""}
+      </div>
+
+      <div class="page-primary-row" data-morph="primary">
+        <button type="button" class="btn-primary" id="lut-go" ${slot.running ? "disabled" : ""}>
+          ${esc(primaryLabel(f?.kind === "video" ? L("Apply 3D LUT to Video", "Videoya 3D LUT Uygula") : L("Export Graded Photo", "Renkli Fotoğrafı Kaydet")))}
+        </button>
+        ${slot.running ? `<button type="button" class="btn-danger" id="cancel-lut">${esc(t("job.cancel"))}</button>` : ""}
+      </div>
+
+      ${renderJobFooterHtml("lut")}
+    </div>
+  `;
+
+  const cv = document.getElementById("lut-cv");
+  const glEng = cv ? createLutPreview(cv) : null;
+  const redraw = () => glEng?.render(g, lt.split);
+
+  if (glEng) {
+    if (lt.cubeData && lt.cubeSize) glEng.setCube(lt.cubeSize, lt.cubeData);
+    if (f && isTauri() && f.kind === "image") {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+        cv.width = Math.min(1280, Math.max(480, Math.round(540 * aspect)));
+        cv.height = Math.round(cv.width / aspect);
+        const stEl = document.getElementById("lut-stage");
+        if (stEl) {
+          stEl.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
+          stEl.style.width = `min(100%, ${Math.round(Math.min(760, 400 * aspect))}px)`;
+        }
+        glEng.setSource(img);
+        redraw();
+      };
+      img.onerror = () => {
+        if (!img.dataset.fb) { img.dataset.fb = "1"; img.src = fileToUrl(f.path); }
+        else { glEng.setDemoGradient(); redraw(); }
+      };
+      img.src = thumbUrl(f.path, 1280) || fileToUrl(f.path);
+    } else if (f && isTauri() && f.kind === "video") {
+      const vid = document.createElement("video");
+      vid.crossOrigin = "anonymous";
+      vid.muted = true;
+      vid.preload = "auto";
+      vid.src = fileToUrl(f.path);
+      vid.addEventListener("loadeddata", () => {
+        vid.currentTime = Math.min(1.0, (vid.duration || 0) * 0.15);
+      });
+      vid.addEventListener("seeked", () => {
+        const aspect = (vid.videoWidth || 16) / Math.max(1, vid.videoHeight || 9);
+        cv.width = Math.min(1080, Math.round(480 * aspect));
+        cv.height = Math.round(cv.width / aspect);
+        glEng.setSource(vid);
+        redraw();
+      });
+      glEng.setDemoGradient();
+      redraw();
+    } else {
+      glEng.setDemoGradient();
+      redraw();
+    }
+  }
+
+  // Interactive Before/After split drag
+  const stage = document.getElementById("lut-stage");
+  const line = document.getElementById("lut-line");
+  let dragging = false;
+  const moveSplit = (cx) => {
+    const r = stage.getBoundingClientRect();
+    lt.split = Math.max(0, Math.min(1, (cx - r.left) / Math.max(1, r.width)));
+    if (line) line.style.left = `${(lt.split * 100).toFixed(1)}%`;
+    redraw();
+  };
+  stage?.addEventListener("pointerdown", (ev) => { dragging = true; stage.setPointerCapture?.(ev.pointerId); moveSplit(ev.clientX); });
+  stage?.addEventListener("pointermove", (ev) => { if (dragging) moveSplit(ev.clientX); });
+  stage?.addEventListener("pointerup", () => { dragging = false; });
+
+  document.getElementById("lut-drop").addEventListener("click", async () => {
+    const p = await pickFile({ title: L("Choose photo or video", "Fotoğraf veya video seç"), filters: [{ name: "Media", extensions: [...IMG_EDIT_EXTS, ...VIDEO_EXTS] }] });
+    if (!p) return;
+    try {
+      const info = await invoke("cmd_probe_media", { path: p });
+      lt.file = info;
+    } catch {
+      const ext = p.split(".").pop()?.toLowerCase() || "";
+      lt.file = { path: p, name: p.split(/[\\/]/).pop(), kind: VIDEO_EXTS.includes(ext) ? "video" : "image", size: 0, duration: 0 };
+    }
+    sounds.drop();
+    hooks.renderPage();
+  });
+  document.getElementById("lut-clr")?.addEventListener("click", () => { lt.file = null; hooks.renderPage(); });
+  document.getElementById("lut-fmt")?.addEventListener("change", (e) => { lt.format = e.target.value; });
+
+  ws.querySelectorAll("[data-lp]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      g.preset = btn.dataset.lp;
+      sounds.click();
+      ws.querySelectorAll("[data-lp]").forEach((x) => x.classList.toggle("is-on", x === btn));
+      const tagR = ws.querySelector(".lut-tag.is-r");
+      if (tagR && !lt.cubeTitle) tagR.textContent = g.preset.replace(/_/g, " ");
+      redraw();
+    });
+  });
+
+  ws.querySelectorAll("[data-lk]").forEach((sl) => {
+    const key = sl.dataset.lk;
+    const def = LUT_SLIDERS.find((x) => x[0] === key);
+    sl.addEventListener("input", () => {
+      g[key] = Number(sl.value);
+      const lbl = document.getElementById(`lv-${key}`);
+      if (lbl && def) lbl.textContent = def[6](g[key]);
+      redraw();
+    });
+  });
+
+  document.getElementById("lut-load-cube").addEventListener("click", async () => {
+    const p = await pickFile({ title: L("Load Adobe .cube 3D LUT", "Adobe .cube 3D LUT yükle"), filters: [{ name: "3D LUT", extensions: ["cube"] }] });
+    if (!p) return;
+    try {
+      const parsed = await invoke("cmd_parse_cube_lut", { path: p });
+      lt.cubeTitle = parsed.title || p.split(/[\\/]/).pop();
+      lt.cubeSize = parsed.size;
+      lt.cubeData = parsed.data;
+      g.cube_path = p;
+      sounds.drop();
+      hooks.renderPage();
+    } catch (err) {
+      showToast(String(err));
+    }
+  });
+  document.getElementById("lut-clr-cube")?.addEventListener("click", () => {
+    lt.cubeTitle = ""; lt.cubeSize = 0; lt.cubeData = null; g.cube_path = null;
+    hooks.renderPage();
+  });
+  document.getElementById("lut-save-cube").addEventListener("click", async () => {
+    const defName = `${g.preset || "amara_grade"}.cube`;
+    const out = await saveFileDialog({ title: L("Export 33³ Adobe .cube LUT", "33³ Adobe .cube LUT kaydet"), defaultPath: defName, filters: [{ name: "Adobe .cube LUT", extensions: ["cube"] }] });
+    if (!out) return;
+    try {
+      await invoke("cmd_export_cube_lut", { outPath: out, title: g.preset || "Amara Grade", grade: g });
+      sounds.done?.();
+      showToast(L("Saved 33×33×33 .cube LUT!", "33×33×33 .cube LUT kaydedildi!"));
+    } catch (err) {
+      showToast(String(err));
+    }
+  });
+  document.getElementById("lut-reset").addEventListener("click", () => {
+    Object.assign(g, { preset: "none", intensity: 1, exposure: 0, contrast: 0, saturation: 0, temperature: 0, tint: 0, shadows: 0, highlights: 0, vignette: 0, grain: 0, cube_path: null });
+    lt.cubeTitle = ""; lt.cubeSize = 0; lt.cubeData = null;
+    sounds.click();
+    hooks.renderPage();
+  });
+
+  document.getElementById("lut-go").addEventListener("click", () => {
+    if (!lt.file) { shakeError(document.getElementById("lut-drop")); showToast(t("drop.choose")); return; }
+    executeToolJob("lut", lt.file.name, "start_lut_export", (jid) => ({
+      req: { job_id: jid, path: lt.file.path, format: lt.format, grade: g },
+    }));
+  });
+
+  bindJobFooter(ws, "lut");
+  syncAllRanges(ws);
+}
