@@ -1364,36 +1364,77 @@ body.no-anim .page-wrap.morph-in {
   to { opacity: 0; transform: translate(-50%, -140%) scale(1.18); }
 }
 
-/* Slide-out Task Drawer (Ctrl+J) */
+/* Slide-out Task Drawer (Ctrl+J) — minimalist overlay with smooth slide in/out */
 .task-drawer {
-  width: 310px;
-  flex: 0 0 310px;
-  height: 100%;
-  background: color-mix(in srgb, var(--surface) 88%, var(--bg));
-  border-inline-start: 1px solid var(--line);
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  inset-inline-end: 0;
+  width: 316px;
+  max-width: calc(100vw - 48px);
+  background: color-mix(in srgb, var(--surface) 78%, var(--bg));
+  backdrop-filter: blur(26px) saturate(125%);
+  -webkit-backdrop-filter: blur(26px) saturate(125%);
+  border-inline-start: 1px solid var(--side-line);
+  box-shadow: -16px 0 42px rgba(0, 0, 0, 0.34);
   display: flex;
   flex-direction: column;
-  padding: 46px 16px 16px;
-  z-index: 22;
-  animation: drawerIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  padding: 44px 16px 14px;
+  z-index: 24;
+  visibility: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(100%, 0, 0);
+  will-change: transform, opacity;
+  transition:
+    transform 210ms cubic-bezier(0.4, 0, 1, 1),
+    opacity 170ms ease,
+    visibility 0s linear 210ms;
 }
 
-.task-drawer[hidden] {
-  display: none;
+[dir="rtl"] .task-drawer {
+  transform: translate3d(-100%, 0, 0);
+  box-shadow: 16px 0 42px rgba(0, 0, 0, 0.34);
 }
 
-@keyframes drawerIn {
-  from { opacity: 0; transform: translateX(18px); }
-  to { opacity: 1; transform: translateX(0); }
+.task-drawer.is-open {
+  visibility: visible;
+  pointer-events: auto;
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform 270ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease,
+    visibility 0s linear 0s;
+}
+
+body.no-anim .task-drawer {
+  transition: none !important;
 }
 
 .task-drawer-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-bottom: 12px;
+  padding: 0 2px 10px;
   border-bottom: 1px solid var(--side-line);
-  margin-bottom: 12px;
+}
+
+.task-drawer-title {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--text);
+}
+
+.task-clear-btn {
+  font-size: 11px;
+  padding: 4px 8px;
+  color: var(--muted);
+}
+
+.task-clear-btn:hover {
+  color: var(--text);
 }
 
 .task-drawer-body {
@@ -1401,31 +1442,118 @@ body.no-anim .page-wrap.morph-in {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  padding: 6px 0;
+}
+
+.task-empty {
+  margin: auto 0;
+  padding: 28px 14px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  opacity: 0.72;
 }
 
 .task-row {
-  padding: 11px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--card-border);
-  background: rgba(255, 255, 255, 0.03);
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 6px;
+  border-bottom: 1px solid var(--side-line);
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.task-row:last-child {
+  border-bottom-color: transparent;
+}
+
+.task-row:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+body.theme-light .task-row:hover {
+  background: rgba(0, 0, 0, 0.035);
+}
+
+.task-row-ic {
+  color: var(--muted);
+  margin-top: 2px;
+  flex: 0 0 auto;
+  opacity: 0.8;
+}
+
+.task-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .task-row-title {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 12.2px;
+  font-weight: 500;
   color: var(--text);
-  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .task-row-sub {
-  font-size: 11.2px;
+  font-size: 11px;
   color: var(--muted);
-  display: block;
-  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-row-sub.is-done {
+  color: var(--ok, #4ade80);
+}
+
+.task-row-sub.is-err {
+  color: var(--danger, #f87171);
+}
+
+.task-row-bar {
+  height: 2px;
+  margin: 4px 0 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+
+body.theme-light .task-row-bar {
+  background: rgba(0, 0, 0, 0.09);
+}
+
+.task-row-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent, #f5f5f7);
+  transition: width 180ms linear;
+}
+
+.task-row-act {
+  flex: 0 0 auto;
+  opacity: 0.65;
+  transition: opacity 140ms ease, color 140ms ease;
+}
+
+.task-row:hover .task-row-act {
+  opacity: 1;
+}
+
+.icon-btn.is-drawer-open {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+body.theme-light .icon-btn.is-drawer-open {
+  background: rgba(0, 0, 0, 0.06);
 }
 
 /* Badge dot on task icon button when a job is active */

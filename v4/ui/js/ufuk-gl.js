@@ -320,6 +320,13 @@ export class UfukEngine {
     this.wave = null;
     this.flare = null;
     this.spec = new Float32Array(16);
+    this._goalBuf = new Float32Array(16);
+    this._sysBars = new Float32Array(24);
+    this._sysBass = 0.0;
+    this._sysAlpha = 0.0;
+    this._sysTs = 0;
+    this._musicBoost = 0.0;
+    this._jobBoost = 0.0;
     this.audioLevel = 0.0;
     this.visualizer = true;
     this.vizSensitivity = 70;
@@ -456,8 +463,32 @@ export class UfukEngine {
     if (calm !== undefined) this.calm = Boolean(calm);
     if (rtl !== undefined) this.rtl = Boolean(rtl);
     if (sidebarWidth !== undefined) this.sidebarWidth = sidebarWidth;
-    if (visualizer !== undefined) this.visualizer = Boolean(visualizer);
+    if (visualizer !== undefined) {
+      this.visualizer = Boolean(visualizer);
+      if (!this.visualizer) this.clearSystemAudio();
+    }
     if (vizSensitivity !== undefined) this.vizSensitivity = Math.max(0, Math.min(100, Number(vizSensitivity) || 0));
+  }
+
+  /** Feed a 24-band WASAPI loopback frame emitted by Rust `audio_tap.rs`. */
+  pushSystemAudio(frame) {
+    if (!frame || !Array.isArray(frame.bars) || frame.bars.length < 24) return;
+    for (let i = 0; i < 24; i++) {
+      const v = Number(frame.bars[i]);
+      this._sysBars[i] = Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
+    }
+    const bass = Number(frame.bass);
+    const alpha = Number(frame.alpha);
+    this._sysBass = Number.isFinite(bass) ? Math.max(0, Math.min(1, bass)) : 0;
+    this._sysAlpha = Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 0;
+    this._sysTs = performance.now();
+  }
+
+  clearSystemAudio() {
+    this._sysBars.fill(0);
+    this._sysBass = 0.0;
+    this._sysAlpha = 0.0;
+    this._sysTs = 0;
   }
 
   connectAudioElement(el) {
@@ -488,47 +519,85 @@ export class UfukEngine {
   }
 
   _updateAudio(dt) {
-    const active =
-      this.visualizer &&
-      !this.calm &&
-      this._analyser &&
-      this._freqBuf &&
-      this._activeMediaEl &&
-      this._activeMediaEl.isConnected &&
-      !this._activeMediaEl.paused &&
-      !this._activeMediaEl.muted;
+    const goal = this._goalBuf;
+    goal.fill(0);
+    let amt = 0.0;
+    let rawBass = 0.0;
 
-    const decay = Math.exp(-dt * 8.5);
-    if (!active) {
-      let rem = 0;
+    // Exact v3 `backdrop.viz_gain_for`: 50% -> 1.0, 0% -> 0.5, 100% -> 2.0 (default 70% -> ~1.32x)
+    const sens = Math.max(0, Math.min(100, this.vizSensitivity));
+    const gain = Math.pow(2.0, (sens - 50.0) / 50.0);
+
+    const sysFresh = this.visualizer && this._sysTs > 0 && performance.now() - this._sysTs < 450;
+    if (sysFresh && (this._sysAlpha > 0.001 || this._sysBass > 0.001)) {
+      // Exact v3 `backdrop.py` 24 -> 16 projection with threshold + expansion so quiet parts stay razor thin
+      const n = 24;
       for (let i = 0; i < 16; i++) {
-        this.spec[i] *= decay;
-        rem += this.spec[i];
+        const i0 = Math.floor((i * n) / 16);
+        const i1 = Math.max(i0 + 1, Math.floor(((i + 1) * n) / 16));
+        let sum = 0;
+        for (let j = i0; j < i1; j++) {
+          sum += Math.min(1.0, this._sysBars[j] * gain);
+        }
+        const g = sum / (i1 - i0);
+        const lifted = Math.max(0.0, Math.min(1.0, (g - 0.38) / 0.44));
+        goal[i] = Math.pow(lifted, 1.5);
       }
-      this.audioLevel = rem > 0.004 ? this.audioLevel * decay : 0.0;
-      return;
+      amt = this._sysAlpha;
+      // Scale bass boost gently in Calm mode matching shader's `u_live` curve
+      rawBass = this._sysBass * (this.calm ? 0.45 : 1.0);
+    } else {
+      if (!sysFresh && (this._sysAlpha > 0 || this._sysBass > 0)) {
+        this._sysAlpha = 0.0;
+        this._sysBass = 0.0;
+      }
+      // Fallback: in-app <video>/<audio> element (e.g. Cut preview outside Windows WASAPI)
+      const elemActive =
+        this.visualizer &&
+        this._analyser &&
+        this._freqBuf &&
+        this._activeMediaEl &&
+        this._activeMediaEl.isConnected &&
+        !this._activeMediaEl.paused &&
+        !this._activeMediaEl.muted;
+      if (elemActive) {
+        this._analyser.getByteFrequencyData(this._freqBuf);
+        const binCount = this._freqBuf.length;
+        let sum = 0;
+        for (let i = 0; i < 16; i++) {
+          const f0 = Math.floor(Math.pow(binCount, i / 16)) - 1;
+          const f1 = Math.max(f0 + 1, Math.floor(Math.pow(binCount, (i + 1) / 16)));
+          let peak = 0;
+          for (let b = Math.max(0, f0); b < Math.min(binCount, f1); b++) {
+            if (this._freqBuf[b] > peak) peak = this._freqBuf[b];
+          }
+          const g = Math.min(1.0, (peak / 255) * gain * 0.85);
+          const lifted = Math.max(0.0, Math.min(1.0, (g - 0.38) / 0.44));
+          goal[i] = Math.pow(lifted, 1.5);
+          sum += goal[i];
+          if (i < 4 && g > rawBass) rawBass = g;
+        }
+        amt = sum > 0.01 ? 1.0 : 0.0;
+        rawBass *= this.calm ? 0.45 : 0.75;
+      }
     }
 
-    this._analyser.getByteFrequencyData(this._freqBuf);
-    // Calm default scaling (~25-30% avg bar height at sensitivity 70 per tune-with-real-music)
-    const gain = (this.vizSensitivity / 70) * 0.42;
-    const binCount = this._freqBuf.length;
-    let sum = 0;
-    const atk = 1 - Math.exp(-dt * 14.0);
+    // Exact v3 attack / release smoothing (`backdrop.py` lines 856, 887-889)
+    const ku = 1.0 - Math.exp(-dt / 0.022);
+    const kd = 1.0 - Math.exp(-dt / 0.20);
+    let rem = 0;
     for (let i = 0; i < 16; i++) {
-      const f0 = Math.floor(Math.pow(binCount, i / 16)) - 1;
-      const f1 = Math.max(f0 + 1, Math.floor(Math.pow(binCount, (i + 1) / 16)));
-      let peak = 0;
-      for (let b = Math.max(0, f0); b < Math.min(binCount, f1); b++) {
-        if (this._freqBuf[b] > peak) peak = this._freqBuf[b];
-      }
-      const norm = Math.pow(peak / 255, 1.35) * gain;
-      const target = Math.min(0.85, norm);
-      this.spec[i] += (target - this.spec[i]) * (target > this.spec[i] ? atk : 1 - decay);
-      sum += this.spec[i];
+      const g = goal[i];
+      const v = this.spec[i] + (g - this.spec[i]) * (g > this.spec[i] ? ku : kd);
+      this.spec[i] = v < 0.0005 && g === 0 ? 0.0 : v;
+      rem += this.spec[i];
     }
-    const targetLevel = Math.min(1.0, (sum / 16) * 2.2);
-    this.audioLevel += (targetLevel - this.audioLevel) * Math.min(1, dt * 7.0);
+    this.audioLevel += (amt - this.audioLevel) * Math.min(1.0, dt / 0.25);
+    if (amt === 0 && this.audioLevel < 0.001 && rem === 0) this.audioLevel = 0.0;
+
+    const kb = Math.min(1.0, dt / (rawBass > this._musicBoost ? 0.05 : 0.18));
+    this._musicBoost += (rawBass - this._musicBoost) * kb;
+    if (rawBass === 0 && this._musicBoost < 0.001) this._musicBoost = 0.0;
   }
 
   setGlassTarget(el, { lens = 1.0, boost = 0.0 } = {}) {
@@ -736,8 +805,9 @@ export class UfukEngine {
 
     this._updateAudio(dt);
 
-    const targetBoost = this.jobActive ? 0.35 + 0.20 * Math.sin(this.time * 3.0) : 0.0;
-    this.boost += (targetBoost - this.boost) * Math.min(1, dt * 4.0);
+    const targetJobBoost = this.jobActive ? 0.35 + 0.20 * Math.sin(this.time * 3.0) : 0.0;
+    this._jobBoost += (targetJobBoost - this._jobBoost) * Math.min(1, dt * 4.0);
+    this.boost = Math.max(this._musicBoost, this._jobBoost);
 
     // Update 18 parallax micro-dust motes
     for (let i = 0; i < 18; i++) {

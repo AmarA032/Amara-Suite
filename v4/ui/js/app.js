@@ -246,6 +246,7 @@ function applyTheme() {
     visualizer: s.visualizer !== false,
     vizSensitivity: s.viz_sensitivity ?? 70,
   });
+  syncAudioTap();
 
   particles.configure({
     enabled: Boolean(s.particles) || isUwu,
@@ -459,58 +460,143 @@ function triggerWhenDone(hadSuccess) {
 hooks.onAllJobsIdle = triggerWhenDone;
 
 /* --------------------------------------------------------------------------
-   Task Drawer (Ctrl+J)
+   System Audio Loopback Sync (Windows WASAPI via Rust `audio_tap.rs`)
+   -------------------------------------------------------------------------- */
+let audioTapWanted = null;
+function syncAudioTap() {
+  const s = state.settings || {};
+  const isUfuk = Boolean(s.ufuk) && !s.uwu;
+  const want = isUfuk && s.visualizer !== false && !document.hidden;
+  if (want === audioTapWanted) return;
+  audioTapWanted = want;
+  if (!want) ufuk.clearSystemAudio();
+  invoke("cmd_set_audio_tap", { enabled: want }).catch(() => {});
+}
+
+let lastHwSnapshot = null;
+let hwBusy = false;
+function renderSettingsHw(s) {
+  const txt = document.getElementById("set-hw-txt");
+  const dot = document.getElementById("set-hw-dot");
+  if (!txt || !s) return;
+  const cpu = Math.round(Number(s.cpu_pct || 0));
+  const ramUsed = (Number(s.ram_used_mb || 0) / 1024).toFixed(1);
+  const ramTot = (Number(s.ram_total_mb || 0) / 1024).toFixed(0);
+  if (s.gpu_available) {
+    const vramUsed = (Number(s.gpu_vram_used_mb || 0) / 1024).toFixed(1);
+    const vramTot = (Number(s.gpu_vram_total_mb || 0) / 1024).toFixed(0);
+    const pwr = s.gpu_power_w != null ? ` · ${Number(s.gpu_power_w).toFixed(0)}W` : "";
+    const enc = Number(s.gpu_nvenc_pct || 0) > 0 ? ` · NVENC ${s.gpu_nvenc_pct}%` : "";
+    txt.textContent = `CPU ${cpu}% (${s.cpu_threads}T) · RAM ${ramUsed}/${ramTot} GB · ${s.gpu_name} ${s.gpu_pct}% · ${s.gpu_temp_c}°C · ${vramUsed}/${vramTot} GB${enc}${pwr}`;
+  } else {
+    txt.textContent = `CPU ${cpu}% (${s.cpu_threads}T) · RAM ${ramUsed}/${ramTot} GB`;
+  }
+  if (dot) {
+    dot.classList.toggle("hot", s.gpu_available ? s.gpu_temp_c >= 80 : cpu >= 90);
+    dot.classList.toggle("warm", s.gpu_available ? (s.gpu_temp_c >= 68 && s.gpu_temp_c < 80) : (cpu >= 70 && cpu < 90));
+  }
+}
+
+async function pollSettingsHw() {
+  if (hwBusy || document.hidden || state.activePage !== "settings") return;
+  hwBusy = true;
+  try {
+    const snap = await invoke("cmd_hw_stats");
+    if (snap) {
+      lastHwSnapshot = snap;
+      renderSettingsHw(snap);
+    }
+  } catch {}
+  hwBusy = false;
+}
+
+/* --------------------------------------------------------------------------
+   Task Drawer (Ctrl+J) — smooth slide in/out, minimalist v3 TaskPanel layout
    -------------------------------------------------------------------------- */
 function setDrawerOpen(open) {
-  state.drawerOpen = Boolean(open);
+  const next = Boolean(open);
+  state.drawerOpen = next;
   const el = document.getElementById("task-drawer");
-  el.hidden = !state.drawerOpen;
-  if (state.drawerOpen) {
+  const btn = document.getElementById("btn-tasks");
+  if (el) {
+    el.classList.toggle("is-open", next);
+    el.setAttribute("aria-hidden", String(!next));
+    el.inert = !next;
+  }
+  if (btn) {
+    btn.classList.toggle("is-drawer-open", next);
+    btn.setAttribute("aria-expanded", String(next));
+  }
+  if (next) {
     renderTaskDrawer();
     upgradeSelects(document.getElementById("task-drawer-foot"));
+  } else {
+    closeAllSelectMenus();
   }
 }
 
 function renderTaskDrawer() {
   const body = document.getElementById("task-drawer-body");
+  const clr = document.getElementById("task-clear-btn");
+  if (clr) clr.hidden = !state.tasks.some((tk) => tk.status !== "running");
   if (!body || !state.drawerOpen) return;
   if (!state.tasks.length) {
-    body.innerHTML = `<p class="muted-text" style="font-size:12px;padding:12px 4px">${esc(t("tasks.empty"))}</p>`;
+    body.innerHTML = `<p class="task-empty">${esc(t("tasks.empty"))}</p>`;
     return;
   }
   body.innerHTML = state.tasks
-    .map(
-      (tk) => `
-      <div class="task-row">
-        <span class="task-row-title">${esc(tk.title)}</span>
-        <span class="task-row-sub">${esc(t(`nav.${tk.tool}`))} · ${
-          tk.status === "running"
-            ? `${Math.round(tk.pct)}%`
-            : tk.status === "done"
-              ? tk.summary || "Done"
-              : tk.status
-        }</span>
-        ${
-          tk.status === "running"
-            ? `<div class="progress-track" style="margin-top:8px"><div class="progress-fill is-shimmer" style="width:${tk.pct.toFixed(1)}%"></div></div>
-               <div class="row-inline" style="margin-top:6px;justify-content:flex-end">
-                 <button type="button" class="btn-ghost" data-tk-cancel="${esc(tk.jobId)}" style="font-size:11px;color:var(--danger)">${esc(t("tasks.cancel"))}</button>
-               </div>`
-            : tk.outputPath
-              ? `<div class="row-inline" style="margin-top:6px;justify-content:flex-end">
-                   <button type="button" class="btn-ghost" data-tk-rev="${esc(tk.outputPath)}" style="font-size:11px">${esc(t("job.show"))}</button>
-                 </div>`
-              : ""
-        }
-      </div>`
-    )
+    .map((tk) => {
+      const def = PAGES.find((p) => p.id === tk.tool);
+      const ic = def?.icon || "sparkles";
+      const isRun = tk.status === "running";
+      const isDone = tk.status === "done";
+      const isErr = tk.status === "error" || tk.status === "failed";
+      const pct = Math.max(0, Math.min(100, Number(tk.pct || 0)));
+      const subTxt = isRun
+        ? `${esc(t(`nav.${tk.tool}`))} · ${Math.round(pct)}%`
+        : isDone
+          ? `${esc(t(`nav.${tk.tool}`))} · ${esc(tk.summary || "Done")}`
+          : `${esc(t(`nav.${tk.tool}`))} · ${esc(tk.status === "cancelled" ? t("job.cancelled") : t("tasks.failed"))}`;
+      const subCls = isDone ? "is-done" : isErr ? "is-err" : "";
+      const act = isRun
+        ? `<button type="button" class="icon-btn xs task-row-act" data-tk-cancel="${esc(tk.jobId)}" title="${esc(t("tasks.cancel"))}" aria-label="${esc(t("tasks.cancel"))}">${iconSpan("x", "xs")}</button>`
+        : tk.outputPath
+          ? `<button type="button" class="icon-btn xs task-row-act" data-tk-rev="${esc(tk.outputPath)}" title="${esc(t("job.show"))}" aria-label="${esc(t("job.show"))}">${iconSpan("folder-open", "xs")}</button>`
+          : "";
+      return `
+      <div class="task-row" data-tk-page="${esc(tk.tool)}">
+        <span class="task-row-ic">${iconSpan(ic, "xs")}</span>
+        <div class="task-row-main">
+          <span class="task-row-title" title="${esc(tk.title)}">${esc(tk.title)}</span>
+          ${isRun ? `<div class="task-row-bar"><div class="task-row-bar-fill" style="width:${pct.toFixed(1)}%"></div></div>` : ""}
+          <span class="task-row-sub ${subCls}">${subTxt}</span>
+        </div>
+        ${act}
+      </div>`;
+    })
     .join("");
 
+  body.querySelectorAll("[data-tk-page]").forEach((row) => {
+    row.addEventListener("click", (e) => {
+      if (e.target.closest("button")) return;
+      const pid = row.dataset.tkPage;
+      if (pid && pid !== state.activePage) {
+        sounds.nav();
+        navigate(pid);
+      }
+    });
+  });
   body.querySelectorAll("[data-tk-cancel]").forEach((b) => {
-    b.addEventListener("click", () => invoke("cancel_job", { jobId: b.dataset.tkCancel }));
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      invoke("cancel_job", { jobId: b.dataset.tkCancel });
+    });
   });
   body.querySelectorAll("[data-tk-rev]").forEach((b) => {
-    b.addEventListener("click", () => invoke("cmd_reveal_file", { path: b.dataset.tkRev }).catch((e) => showToast(String(e))));
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      invoke("cmd_reveal_file", { path: b.dataset.tkRev }).catch((err) => showToast(String(err)));
+    });
   });
 }
 
@@ -815,10 +901,12 @@ function renderSettings(ws) {
             </div>
             <div class="v3-toggle-stack">
               ${toggleRowHtml("sw-glassbox", t("set.glass_box"), Boolean(s.glass_box))}
-              <div class="row-inline" style="gap:16px">
-                ${toggleRowHtml("sw-viz", "Horizon audio visualizer", s.visualizer !== false)}
-                <input type="range" id="set-vizs" class="range-slider" min="0" max="100" value="${s.viz_sensitivity ?? 70}" style="width:110px" />
-                <span class="muted-text mono" id="set-vizv" style="font-size:11.8px">${s.viz_sensitivity ?? 70}%</span>
+              <div class="row-inline" style="gap:16px;flex-wrap:wrap">
+                ${toggleRowHtml("sw-viz", tOr("set.visualizer", "Music visualizer").split(/[（(]/)[0].trim(), s.visualizer !== false)}
+                <div class="morph-speed-ctrl ${s.visualizer !== false ? "" : "is-dim"}" id="viz-sens-wrap" title="${esc(tOr("set.viz_sens", "Visualizer sensitivity"))}">
+                  <input type="range" id="set-vizs" class="range-slider" min="0" max="100" value="${s.viz_sensitivity ?? 70}" ${s.visualizer !== false ? "" : "disabled"} style="width:118px" />
+                  <span class="muted-text mono" id="set-vizv" style="font-size:11.8px;min-width:36px">${s.viz_sensitivity ?? 70}%</span>
+                </div>
               </div>
             </div>`
             : ""
@@ -892,8 +980,16 @@ function renderSettings(ws) {
         </p>
         <p class="muted-text mono" style="margin:6px 0 0;font-size:11.5px">${esc(state.dataDir)} (settings_v4.json)</p>
       </div>
+
+      <div class="set-hw-foot" id="set-hw-foot" aria-label="System telemetry">
+        <span class="hw-dot" id="set-hw-dot"></span>
+        <span id="set-hw-txt">CPU — · RAM —</span>
+      </div>
     </div>
   `;
+
+  if (lastHwSnapshot) renderSettingsHw(lastHwSnapshot);
+  pollSettingsHw();
 
   document.getElementById("set-donate")?.addEventListener("click", () => openExternal("https://buymeacoffee.com/Amara032"));
   document.getElementById("set-gh")?.addEventListener("click", () => openExternal("https://github.com/AmarA032/Amara-Suite"));
@@ -1399,67 +1495,18 @@ async function boot() {
     }
   });
 
-  // Zero-spawn live hardware telemetry poller (NVML + Win32, pauses when window hidden)
-  const hwPill = document.getElementById("hw-mini-pill");
-  const hwTxt = document.getElementById("hw-mini-txt");
-  const hwDot = document.getElementById("hw-dot");
-  if (hwPill) {
-    hwPill.addEventListener("click", () => {
-      document.getElementById("btn-tasks")?.click();
-    });
-  }
-  let hwBusy = false;
-  const pollHw = async () => {
-    if (hwBusy || document.hidden) return;
-    hwBusy = true;
-    try {
-      const s = await invoke("cmd_hw_stats");
-      if (!s) return;
-      const cpu = Math.round(Number(s.cpu_pct || 0));
-      const ramUsedG = (Number(s.ram_used_mb || 0) / 1024).toFixed(1);
-      const ramTotG = (Number(s.ram_total_mb || 0) / 1024).toFixed(0);
-      if (hwTxt) {
-        if (s.gpu_available) {
-          hwTxt.textContent = `CPU ${cpu}% · GPU ${s.gpu_pct}% · ${s.gpu_temp_c}°C`;
-          hwPill.title = `${s.gpu_name} · VRAM ${(s.gpu_vram_used_mb / 1024).toFixed(1)}/${(s.gpu_vram_total_mb / 1024).toFixed(0)} GB · NVENC ${s.gpu_nvenc_pct}% · RAM ${ramUsedG}/${ramTotG} GB`;
-        } else {
-          hwTxt.textContent = `CPU ${cpu}% · RAM ${ramUsedG}/${ramTotG}G`;
-          hwPill.title = `${s.cpu_threads} threads · RAM ${ramUsedG}/${ramTotG} GB`;
-        }
-      }
-      if (hwDot) {
-        hwDot.classList.toggle("hot", s.gpu_available ? s.gpu_temp_c >= 80 : cpu >= 90);
-        hwDot.classList.toggle("warm", s.gpu_available ? (s.gpu_temp_c >= 68 && s.gpu_temp_c < 80) : (cpu >= 70 && cpu < 90));
-      }
-      if (state.drawerOpen) {
-        const setBar = (id, pct) => { const el = document.getElementById(id); if (el) el.style.width = `${Math.max(0, Math.min(100, pct))}%`; };
-        const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
-        setBar("hw-cpu-bar", s.cpu_pct || 0);
-        setTxt("hw-cpu-val", `${cpu}% (${s.cpu_threads}T)`);
-        setBar("hw-ram-bar", s.ram_pct || 0);
-        setTxt("hw-ram-val", `${ramUsedG}/${ramTotG} GB`);
-        const gRow = document.getElementById("hw-gpu-row");
-        const vRow = document.getElementById("hw-vram-row");
-        if (gRow) gRow.hidden = !s.gpu_available;
-        if (vRow) vRow.hidden = !s.gpu_available;
-        if (s.gpu_available) {
-          setBar("hw-gpu-bar", s.gpu_pct || 0);
-          setTxt("hw-gpu-val", `${s.gpu_pct}% · ${s.gpu_temp_c}°C`);
-          const vp = s.gpu_vram_total_mb > 0 ? (s.gpu_vram_used_mb / s.gpu_vram_total_mb) * 100 : 0;
-          setBar("hw-vram-bar", vp);
-          setTxt("hw-vram-val", `${(s.gpu_vram_used_mb / 1024).toFixed(1)}/${(s.gpu_vram_total_mb / 1024).toFixed(0)} GB`);
-          const pwr = s.gpu_power_w != null ? ` · ${s.gpu_power_w.toFixed(0)}W` : "";
-          setTxt("hw-gpu-meta", `${s.gpu_name} · NVENC ${s.gpu_nvenc_pct}%${pwr}`);
-        } else {
-          setTxt("hw-gpu-meta", `${s.cpu_threads} CPU threads`);
-        }
-      }
-    } catch {}
-    hwBusy = false;
-  };
-  pollHw();
-  setInterval(pollHw, 1600);
-  document.getElementById("btn-tasks")?.addEventListener("click", () => setTimeout(pollHw, 60));
+  // Live system audio loopback stream (Windows WASAPI via Rust `audio_tap.rs`)
+  await listen("audio-viz", (frame) => {
+    ufuk.pushSystemAudio(frame);
+  });
+  document.addEventListener("visibilitychange", () => {
+    syncAudioTap();
+    if (!document.hidden && state.activePage === "settings") pollSettingsHw();
+  });
+  syncAudioTap();
+
+  // Zero-spawn hardware telemetry poller (only queries NVML + Win32 while Settings page is open)
+  setInterval(pollSettingsHw, 1600);
 
   // Native OS Drag-and-Drop -> drives liquid glass Droplet (`u_drop`) + pulsing window edge DragGlow!
   await winApi.onDragDrop((payload) => {

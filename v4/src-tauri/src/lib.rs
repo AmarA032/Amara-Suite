@@ -1,5 +1,6 @@
 mod ai_engine;
 mod audio_dsp;
+mod audio_tap;
 mod clicker;
 mod compress;
 mod downloader;
@@ -25,6 +26,7 @@ use ai_engine::{
     OnnxTaskRequest, SubtitlesRequest,
 };
 use audio_dsp::{analyze_audio_file, fast_waveform, peaks_to_le_bytes, AudioAnalysis};
+use audio_tap::AudioTapController;
 use clicker::{ClickerConfig, ClickerController, ClickerStateEvent};
 use compress::{run_compress_job, CompressRequest, CompressResult};
 use downloader::{fetch_video_meta, inspect_ytdlp, run_download, DownloadRequest, VideoMeta, YtdlpStatus};
@@ -68,6 +70,7 @@ pub struct AppState {
     active_jobs: Mutex<HashMap<String, Arc<AtomicBool>>>,
     initial_files: Mutex<Vec<String>>,
     clicker: ClickerController,
+    audio_tap: AudioTapController,
 }
 
 impl AppState {
@@ -501,6 +504,11 @@ fn cmd_hw_stats() -> HwSnapshot {
     sample_hw()
 }
 
+#[tauri::command]
+fn cmd_set_audio_tap(app: AppHandle, state: State<'_, AppState>, enabled: bool) {
+    state.audio_tap.set_enabled(&app, enabled);
+}
+
 /// Zero-copy binary thumbnail command (`ArrayBuffer` over Tauri 2 IPC — avoids base64 +33% inflation).
 #[tauri::command]
 async fn cmd_preview_thumb(path: String, max_side: Option<u32>) -> Result<tauri::ipc::Response, String> {
@@ -641,6 +649,7 @@ pub fn run() {
         active_jobs: Mutex::new(HashMap::new()),
         initial_files: Mutex::new(init_files),
         clicker: ClickerController::new(hk),
+        audio_tap: AudioTapController::new(),
     };
 
     tauri::Builder::default()
@@ -763,6 +772,7 @@ pub fn run() {
         .on_window_event(|win, ev| {
             if let WindowEvent::CloseRequested { api, .. } = ev {
                 let st = win.app_handle().state::<AppState>();
+                st.audio_tap.stop();
                 let to_tray = st.settings.lock().unwrap().data
                     .get("close_to_tray")
                     .and_then(Value::as_bool)
@@ -785,7 +795,7 @@ pub fn run() {
             get_ai_inventory, cmd_download_model, cmd_delete_model,
             start_enhance, start_subtitles, start_interpolate, start_onnx_task,
             cancel_job, get_history, clear_history, cmd_reveal_file, validate_url,
-            cmd_hw_stats, cmd_preview_thumb,
+            cmd_hw_stats, cmd_set_audio_tap, cmd_preview_thumb,
             cmd_dedupe_scan, cmd_trash_files, cmd_inspect_exif, cmd_strip_exif,
             cmd_parse_cube_lut, cmd_export_cube_lut, start_lut_export,
             cmd_preview_encode, start_advanced_encode

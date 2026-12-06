@@ -359,6 +359,9 @@ async function mockInvoke(cmd, args) {
     const n = args.buckets || 240;
     return Array.from({ length: n }, (_, i) => Number((0.18 + 0.75 * Math.abs(Math.sin(i * 0.27))).toFixed(3)));
   }
+  if (cmd === "cmd_set_audio_tap") {
+    return null;
+  }
   if (cmd === "cmd_hw_stats") {
     return {
       cpu_pct: 8.4,
