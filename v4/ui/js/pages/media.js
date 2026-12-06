@@ -11,6 +11,7 @@
  */
 import { asBytes, fileToUrl, invoke, isTauri, openExternal, pickFile } from "../ipc.js";
 import { audioCardSlotHtml, mountAudioCard } from "../waveform.js";
+import { COMPRESS_PRESETS, CONVERT_PRESETS, bindEncodePanel, encodePanelHtml, ensureAdvState } from "../encode_panel.js";
 import { shakeError, sounds } from "../feel.js";
 import {
   AUDIO_EXTS,
@@ -116,27 +117,138 @@ export function renderDownload(ws) {
         ${advDetailsHtml(
           tOr("common.advanced", "Advanced"),
           `
-          <div class="form-grid-2">
+          <div class="dl-kicker">${esc(tOr("dl.sec.video", "Video"))}</div>
+          <div class="form-grid-2" style="margin-bottom:14px">
+            <div>
+              <label class="field-label" for="dl-cont">${esc(tOr("dl.container", "Container"))}</label>
+              <select id="dl-cont" class="line-select" style="width:100%">
+                <option value="mp4" ${(d.container || "mp4") === "mp4" ? "selected" : ""}>MP4</option>
+                <option value="mkv" ${d.container === "mkv" ? "selected" : ""}>MKV</option>
+                <option value="webm" ${d.container === "webm" ? "selected" : ""}>WebM</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="dl-vc">${esc(tOr("dl.vcodec", "Preferred codec"))}</label>
+              <select id="dl-vc" class="line-select" style="width:100%">
+                <option value="auto" ${(d.vcodec || "auto") === "auto" ? "selected" : ""}>${esc(tOr("dl.vc.auto", "Auto (best available)"))}</option>
+                <option value="h264" ${d.vcodec === "h264" ? "selected" : ""}>${esc(tOr("dl.vc.h264", "H.264 (AVC)"))}</option>
+                <option value="vp9" ${d.vcodec === "vp9" ? "selected" : ""}>${esc(tOr("dl.vc.vp9", "VP9"))}</option>
+                <option value="av1" ${d.vcodec === "av1" ? "selected" : ""}>${esc(tOr("dl.vc.av1", "AV1"))}</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="dl-mfps">${esc(tOr("dl.max_fps", "Max source FPS"))}</label>
+              <select id="dl-mfps" class="line-select" style="width:100%">
+                <option value="0" ${!(d.maxFps) ? "selected" : ""}>${esc(tOr("dl.fps.any", "Any FPS"))}</option>
+                <option value="60" ${d.maxFps === 60 ? "selected" : ""}>≤ 60 fps</option>
+                <option value="30" ${d.maxFps === 30 ? "selected" : ""}>≤ 30 fps</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="dl-ofps">${esc(tOr("dl.out_fps", "Output FPS"))}</label>
+              <select id="dl-ofps" class="line-select" style="width:100%">
+                <option value="0" ${!(d.outFps) ? "selected" : ""}>${esc(tOr("conv.same", "Same as source"))}</option>
+                <option value="24" ${d.outFps === 24 ? "selected" : ""}>24 fps</option>
+                <option value="30" ${d.outFps === 30 ? "selected" : ""}>30 fps</option>
+                <option value="60" ${d.outFps === 60 ? "selected" : ""}>60 fps</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="dl-kicker">${esc(tOr("dl.sec.audio", "Audio"))}</div>
+          <div class="form-grid-2" style="margin-bottom:14px">
+            <div>
+              <label class="field-label" for="dl-afmt">${esc(tOr("dl.audio_fmt", "Audio format"))}</label>
+              <select id="dl-afmt" class="line-select" style="width:100%">
+                <option value="same" ${(d.audioFmt || "same") === "same" ? "selected" : ""}>${esc(tOr("dl.a.same", "Original / automatic"))}</option>
+                ${[["mp3","MP3"],["m4a","M4A (AAC)"],["opus","OPUS"],["flac","FLAC"],["wav","WAV"],["vorbis","OGG (Vorbis)"],["aac","AAC"],["alac","ALAC"]].map(([k,l]) => `<option value="${k}" ${d.audioFmt === k ? "selected" : ""}>${l}</option>`).join("")}
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="dl-abr">${esc(tOr("enc.abitrate", "Audio bitrate"))}</label>
+              <select id="dl-abr" class="line-select" style="width:100%">
+                <option value="0" ${!(d.abitrate) ? "selected" : ""}>${esc(tOr("enc.auto_short", "Auto (best)"))}</option>
+                ${[96, 128, 160, 192, 256, 320].map((b) => `<option value="${b}" ${d.abitrate === b ? "selected" : ""}>${b} kbps</option>`).join("")}
+              </select>
+            </div>
+          </div>
+
+          <div class="dl-kicker">${esc(tOr("dl.sec.subs", "Subtitles"))}</div>
+          <div class="form-grid-2" style="margin-bottom:10px">
+            <div>
+              <label class="field-label" for="dl-subs">${esc(tOr("dl.subs", "Subtitles"))}</label>
+              <select id="dl-subs" class="line-select" style="width:100%">
+                <option value="none" ${(d.subs || "none") === "none" ? "selected" : ""}>${esc(tOr("dl.s.none", "None"))}</option>
+                <option value="embed" ${d.subs === "embed" ? "selected" : ""}>${esc(tOr("dl.s.embed", "Embed into video"))}</option>
+                <option value="file" ${d.subs === "file" ? "selected" : ""}>${esc(tOr("dl.s.file", "Save separate .srt"))}</option>
+                <option value="both" ${d.subs === "both" ? "selected" : ""}>${esc(tOr("dl.s.both", "Embed + save .srt"))}</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="dl-slang">${esc(tOr("dl.sub_langs", "Languages"))}</label>
+              <input type="text" id="dl-slang" class="line-input mono" value="${esc(d.subLangs ?? "tr,en")}" placeholder="${esc(tOr("dl.sub_langs_ph", "tr,en"))}" style="width:100%" />
+            </div>
+          </div>
+          <div style="margin-bottom:14px">
+            ${toggleRowHtml("dl-asubs", tOr("dl.auto_subs", "Include auto-generated subtitles"), Boolean(d.autoSubs))}
+          </div>
+
+          <div class="dl-kicker">${esc(tOr("dl.sec.extra", "Extra"))}</div>
+          <div class="row-inline" style="gap:20px;flex-wrap:wrap;margin-bottom:10px">
+            ${toggleRowHtml("dl-thumb", tOr("dl.thumb", "Embed thumbnail"), Boolean(d.thumb))}
+            ${toggleRowHtml("dl-meta", tOr("dl.meta", "Embed metadata"), Boolean(d.metaEmbed))}
+            ${toggleRowHtml("dl-chap", tOr("dl.chapters", "Embed chapters"), Boolean(d.chapters))}
+            ${toggleRowHtml("dl-sb", tOr("dl.sponsor", "Skip sponsors (SponsorBlock)"), Boolean(d.sponsorblock))}
+          </div>
+          <div class="form-grid-2" style="margin-bottom:12px">
+            <div>
+              <label class="field-label">${esc(tOr("dl.range", "Clip time range (optional)"))}</label>
+              <div class="row-inline" style="gap:8px;flex-wrap:nowrap">
+                <input type="text" id="dl-rs" class="line-input mono" value="${esc(d.startT || "")}" placeholder="0:00" style="flex:1;min-width:0" />
+                <span class="muted-text" style="flex:0 0 auto">–</span>
+                <input type="text" id="dl-re" class="line-input mono" value="${esc(d.endT || "")}" placeholder="1:30" style="flex:1;min-width:0" />
+              </div>
+            </div>
+            <div>
+              <label class="field-label" for="dl-rate">${esc(tOr("dl.rate", "Speed limit"))}</label>
+              <select id="dl-rate" class="line-select" style="width:100%">
+                <option value="0" ${!(d.ratelimit) ? "selected" : ""}>${esc(tOr("dl.rate.none", "Unlimited"))}</option>
+                ${[1, 2, 5, 10, 25, 50].map((r) => `<option value="${r}" ${d.ratelimit === r ? "selected" : ""}>${r} MB/s</option>`).join("")}
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="dl-tpl">${esc(tOr("dl.template", "Filename template"))}</label>
+              <select id="dl-tpl" class="line-select" style="width:100%">
+                <option value="title" ${(d.template || "title") === "title" ? "selected" : ""}>${esc(tOr("dl.tpl.title", "Title"))}</option>
+                <option value="uploader_title" ${d.template === "uploader_title" ? "selected" : ""}>${esc(tOr("dl.tpl.uploader_title", "Channel - Title"))}</option>
+                <option value="date_title" ${d.template === "date_title" ? "selected" : ""}>${esc(tOr("dl.tpl.date_title", "Date - Title"))}</option>
+                <option value="playlist_index" ${d.template === "playlist_index" ? "selected" : ""}>${esc(tOr("dl.tpl.playlist_index", "01 - Title (playlist)"))}</option>
+                <option value="id_title" ${d.template === "id_title" ? "selected" : ""}>Title [ID]</option>
+              </select>
+            </div>
             <div>
               <label class="field-label" for="dl-ck">${esc(tOr("dl.cookies", "Cookies from browser"))}</label>
               <select id="dl-ck" class="line-select" style="width:100%">
-                <option value="none" ${d.cookies === "none" ? "selected" : ""}>${esc(tOr("dl.cookies_none", "Don't use"))}</option>
-                <option value="chrome" ${d.cookies === "chrome" ? "selected" : ""}>Chrome</option>
-                <option value="brave" ${d.cookies === "brave" ? "selected" : ""}>Brave</option>
+                <option value="none" ${d.cookies === "none" ? "selected" : ""}>${esc(tOr("dl.ck.none", "Don't use"))}</option>
                 <option value="edge" ${d.cookies === "edge" ? "selected" : ""}>Edge</option>
                 <option value="firefox" ${d.cookies === "firefox" ? "selected" : ""}>Firefox</option>
+                <option value="chrome" ${d.cookies === "chrome" ? "selected" : ""}>Chrome</option>
+                <option value="brave" ${d.cookies === "brave" ? "selected" : ""}>Brave</option>
+                <option value="opera" ${d.cookies === "opera" ? "selected" : ""}>Opera</option>
               </select>
             </div>
-            <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:10px;padding-bottom:6px">
-              ${
-                yt
-                  ? yt.found
-                    ? `<span class="muted-text mono" style="font-size:11.5px">yt-dlp ${esc(yt.version)}</span>`
-                    : `<button type="button" class="btn-ghost" id="dl-get-yt" style="color:var(--warning);font-size:12px">yt-dlp missing — download</button>`
-                  : `<span class="muted-text" style="font-size:11.5px">Checking yt-dlp…</span>`
-              }
-            </div>
-          </div>`
+          </div>
+          <div class="row-inline" style="justify-content:space-between;gap:10px">
+            <button type="button" class="btn-ghost" id="dl-adv-rst" style="font-size:11.6px">${iconSpan("rotate-ccw", "xs")}<span>${esc(tOr("dl.reset", "Reset advanced"))}</span></button>
+            ${
+              yt
+                ? yt.found
+                  ? `<span class="muted-text mono" style="font-size:11.2px">yt-dlp ${esc(yt.version)}</span>`
+                  : `<button type="button" class="btn-ghost" id="dl-get-yt" style="color:var(--warning);font-size:12px">yt-dlp missing — download</button>`
+                : `<span class="muted-text" style="font-size:11.2px">Checking yt-dlp…</span>`
+            }
+          </div>`,
+          Boolean(d.advOpen)
         )}
       </div>
 
@@ -211,7 +323,30 @@ export function renderDownload(ws) {
     invoke("save_settings", { patch: { dl_h264: d.h264 } }).catch(() => {});
     hooks.renderPage();
   });
+  ws.querySelector("details.adv-details")?.addEventListener("toggle", (e) => { d.advOpen = e.target.open; });
+  document.getElementById("dl-cont")?.addEventListener("change", (e) => { d.container = e.target.value; });
+  document.getElementById("dl-vc")?.addEventListener("change", (e) => { d.vcodec = e.target.value; });
+  document.getElementById("dl-mfps")?.addEventListener("change", (e) => { d.maxFps = Number(e.target.value) || 0; });
+  document.getElementById("dl-ofps")?.addEventListener("change", (e) => { d.outFps = Number(e.target.value) || 0; });
+  document.getElementById("dl-afmt")?.addEventListener("change", (e) => { d.audioFmt = e.target.value; });
+  document.getElementById("dl-abr")?.addEventListener("change", (e) => { d.abitrate = Number(e.target.value) || 0; });
+  document.getElementById("dl-subs")?.addEventListener("change", (e) => { d.subs = e.target.value; });
+  document.getElementById("dl-slang")?.addEventListener("input", (e) => { d.subLangs = e.target.value; });
+  document.getElementById("dl-asubs")?.addEventListener("click", () => { d.autoSubs = !d.autoSubs; d.advOpen = true; sounds.toggle(d.autoSubs); hooks.renderPage(); });
+  document.getElementById("dl-thumb")?.addEventListener("click", () => { d.thumb = !d.thumb; d.advOpen = true; sounds.toggle(d.thumb); hooks.renderPage(); });
+  document.getElementById("dl-meta")?.addEventListener("click", () => { d.metaEmbed = !d.metaEmbed; d.advOpen = true; sounds.toggle(d.metaEmbed); hooks.renderPage(); });
+  document.getElementById("dl-chap")?.addEventListener("click", () => { d.chapters = !d.chapters; d.advOpen = true; sounds.toggle(d.chapters); hooks.renderPage(); });
+  document.getElementById("dl-sb")?.addEventListener("click", () => { d.sponsorblock = !d.sponsorblock; d.advOpen = true; sounds.toggle(d.sponsorblock); hooks.renderPage(); });
+  document.getElementById("dl-rs")?.addEventListener("input", (e) => { d.startT = e.target.value; });
+  document.getElementById("dl-re")?.addEventListener("input", (e) => { d.endT = e.target.value; });
+  document.getElementById("dl-rate")?.addEventListener("change", (e) => { d.ratelimit = Number(e.target.value) || 0; });
+  document.getElementById("dl-tpl")?.addEventListener("change", (e) => { d.template = e.target.value; });
   document.getElementById("dl-ck")?.addEventListener("change", (e) => { d.cookies = e.target.value; });
+  document.getElementById("dl-adv-rst")?.addEventListener("click", () => {
+    Object.assign(d, { container: "mp4", vcodec: "auto", maxFps: 0, outFps: 0, audioFmt: "same", abitrate: 0, subs: "none", subLangs: "tr,en", autoSubs: false, thumb: false, metaEmbed: false, chapters: false, sponsorblock: false, startT: "", endT: "", ratelimit: 0, template: "title", cookies: "none", advOpen: true });
+    sounds.click();
+    hooks.renderPage();
+  });
   document.getElementById("dl-get-yt")?.addEventListener("click", () => {
     openExternal(state.ytdlp?.download_url || "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe");
   });
@@ -231,6 +366,23 @@ export function renderDownload(ws) {
         h264: d.h264,
         playlist: d.playlist,
         cookies: d.cookies === "none" ? "" : d.cookies,
+        container: d.container || "mp4",
+        vcodec: d.vcodec || "auto",
+        max_fps: d.maxFps || 0,
+        out_fps: d.outFps || 0,
+        audio_fmt: d.audioFmt || "same",
+        abitrate: d.abitrate || 0,
+        subs: d.subs || "none",
+        sub_langs: d.subLangs ?? "tr,en",
+        auto_subs: Boolean(d.autoSubs),
+        thumb: Boolean(d.thumb),
+        metadata: Boolean(d.metaEmbed),
+        chapters: Boolean(d.chapters),
+        sponsorblock: Boolean(d.sponsorblock),
+        start: (d.startT || "").trim(),
+        end: (d.endT || "").trim(),
+        ratelimit: d.ratelimit || 0,
+        template: d.template || "title",
       },
     }));
   });
@@ -267,6 +419,10 @@ export function renderConvert(ws) {
       ${dropZoneHtml({ id: "conv-drop", demo: "convert", exts: "MP4, MKV, MOV, WEBM, AVI +6", slim: Boolean(f) })}
       ${f ? fileChipHtml(f, "conv-clr", slot.running) : ""}
 
+      ${
+        c.uiMode === "advanced"
+          ? encodePanelHtml("ep-conv", c, CONVERT_PRESETS, f)
+          : `
       <div class="card">
         <div class="form-grid-2">
           <div>
@@ -309,7 +465,9 @@ export function renderConvert(ws) {
             <select id="conv-fps" class="line-select" style="width:100%" ${isAudioOnly || c.format === "mkv_copy" ? "disabled" : ""}>
               <option value="0" ${c.fps === 0 ? "selected" : ""}>${esc(tOr("common.same_src", "Same as source"))}</option>
               <option value="60" ${c.fps === 60 ? "selected" : ""}>60 fps</option>
+              <option value="50" ${c.fps === 50 ? "selected" : ""}>50 fps</option>
               <option value="30" ${c.fps === 30 ? "selected" : ""}>30 fps</option>
+              <option value="25" ${c.fps === 25 ? "selected" : ""}>25 fps</option>
               <option value="24" ${c.fps === 24 ? "selected" : ""}>24 fps</option>
             </select>
           </div>
@@ -323,23 +481,8 @@ export function renderConvert(ws) {
                </div>`
             : ""
         }
-
-        ${
-          c.uiMode === "advanced"
-            ? `<div class="form-grid-2" style="margin-top:18px;padding-top:16px;border-top:1px solid var(--side-line)">
-                 <div>
-                   <label class="field-label" for="conv-ab">Audio bitrate</label>
-                   <select id="conv-ab" class="line-select" style="width:100%">
-                     ${[128, 192, 256, 320].map((k) => `<option value="${k}" ${c.abitrate === k ? "selected" : ""}>${k} kbps</option>`).join("")}
-                   </select>
-                 </div>
-                 <div style="display:flex;align-items:flex-end;padding-bottom:6px">
-                   <span class="muted-text" style="font-size:11.8px">Lower CRF = sharper picture &amp; larger file (18–23 recommended).</span>
-                 </div>
-               </div>`
-            : ""
-        }
-      </div>
+      </div>`
+      }
 
       <div class="page-primary-row" data-morph="primary">
         <button type="button" class="btn-primary" id="conv-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("conv.start", "Start converting")))}</button>
@@ -359,18 +502,28 @@ export function renderConvert(ws) {
     if (info) { c.file = info; sounds.drop(); hooks.renderPage(); }
   });
   document.getElementById("conv-clr")?.addEventListener("click", () => { c.file = null; hooks.renderPage(); });
-  document.getElementById("conv-fmt").addEventListener("change", (e) => { c.format = e.target.value; hooks.renderPage(); });
-  document.getElementById("conv-enc").addEventListener("change", (e) => { c.encMode = e.target.value; });
-  document.getElementById("conv-res").addEventListener("change", (e) => { c.resolution = Number(e.target.value); });
-  document.getElementById("conv-fps").addEventListener("change", (e) => { c.fps = Number(e.target.value); });
-  document.getElementById("conv-ab")?.addEventListener("change", (e) => { c.abitrate = Number(e.target.value); });
-  document.getElementById("conv-crf")?.addEventListener("input", (e) => {
-    c.crf = Number(e.target.value);
-    document.getElementById("conv-crfv").textContent = `CRF ${c.crf}`;
-  });
+  if (c.uiMode === "advanced") {
+    bindEncodePanel(ws, "ep-conv", c, CONVERT_PRESETS, f, () => hooks.renderPage());
+  } else {
+    document.getElementById("conv-fmt")?.addEventListener("change", (e) => { c.format = e.target.value; hooks.renderPage(); });
+    document.getElementById("conv-enc")?.addEventListener("change", (e) => { c.encMode = e.target.value; });
+    document.getElementById("conv-res")?.addEventListener("change", (e) => { c.resolution = Number(e.target.value); });
+    document.getElementById("conv-fps")?.addEventListener("change", (e) => { c.fps = Number(e.target.value); });
+    document.getElementById("conv-crf")?.addEventListener("input", (e) => {
+      c.crf = Number(e.target.value);
+      document.getElementById("conv-crfv").textContent = `CRF ${c.crf}`;
+    });
+  }
 
   document.getElementById("conv-go").addEventListener("click", () => {
     if (!c.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    if (c.uiMode === "advanced") {
+      const opts = ensureAdvState(c, "web_1080");
+      executeToolJob("convert", c.file.name, "start_advanced_encode", (jid) => ({
+        req: { job_id: jid, tool: "convert", path: c.file.path, opts },
+      }));
+      return;
+    }
     executeToolJob("convert", c.file.name, "start_convert", (jid) => ({
       req: {
         job_id: jid,
@@ -424,6 +577,40 @@ export function renderCompress(ws) {
       ${dropZoneHtml({ id: "comp-drop", demo: "compress", exts: "MP4, MKV, MOV, WEBM, AVI +14", slim: Boolean(f) })}
       ${f ? fileChipHtml(f, "comp-clr", slot.running) : ""}
 
+      ${
+        c.uiMode === "advanced" && !isImg
+          ? encodePanelHtml("ep-comp", c, COMPRESS_PRESETS, f)
+          : c.uiMode === "advanced" && isImg
+            ? `
+      <div class="card">
+        <div class="form-grid-2" style="margin-bottom:16px">
+          <div>
+            <label class="field-label" for="cimg-fmt">${esc(tOr("img.format", "Target format"))}</label>
+            <select id="cimg-fmt" class="line-select" style="width:100%">
+              <option value="same" ${(c.imgFmt || "same") === "same" ? "selected" : ""}>${esc(tOr("comp.img.same", "Keep original format"))}</option>
+              <option value="jpg" ${c.imgFmt === "jpg" ? "selected" : ""}>JPG</option>
+              <option value="webp" ${c.imgFmt === "webp" ? "selected" : ""}>WebP</option>
+              <option value="png" ${c.imgFmt === "png" ? "selected" : ""}>PNG (lossless 16T)</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="cimg-max">${esc(tOr("img.resize", "Resize max side (0 = keep)"))}</label>
+            <input type="number" id="cimg-max" class="line-input mono" min="0" max="16384" step="64" value="${c.imgMaxSide || 0}" style="width:100%" />
+          </div>
+        </div>
+        <div class="row-inline" style="gap:16px;margin-bottom:12px">
+          <span class="mono muted-text" id="cimg-qv" style="min-width:120px;font-size:12px">${esc(tOr("img.o.quality", "Quality"))}: ${c.imgQuality ?? 82}</span>
+          <input type="range" id="cimg-q" class="range-slider" min="10" max="100" value="${c.imgQuality ?? 82}" style="flex:1" />
+        </div>
+        <div style="max-width:220px">
+          <label class="field-label" for="cimg-bg">${esc(tOr("img.o.bg", "Alpha flatten background"))}</label>
+          <select id="cimg-bg" class="line-select" style="width:100%">
+            <option value="#ffffff" ${(c.imgBg || "#ffffff") === "#ffffff" ? "selected" : ""}>${esc(tOr("img.o.white", "White"))}</option>
+            <option value="#000000" ${c.imgBg === "#000000" ? "selected" : ""}>${esc(tOr("img.o.black", "Black"))}</option>
+          </select>
+        </div>
+      </div>`
+            : `
       <div class="card">
         <span class="field-label">${esc(tOr("comp.level", "Compression level"))}</span>
         <div class="segmented" data-seg-key="comp-lvl">
@@ -448,15 +635,10 @@ export function renderCompress(ws) {
               <option value="cpu" ${c.encMode === "cpu" ? "selected" : ""}>CPU (x264 — most accurate)</option>
             </select>
           </div>
-          ${
-            c.uiMode === "advanced" && !isImg
-              ? `<div style="display:flex;align-items:flex-end;padding-bottom:6px">
-                   <span class="muted-text mono" style="font-size:12px">Classic CRF: Light 23 · Balanced 26 · Strong 30</span>
-                 </div>`
-              : `<div></div>`
-          }
+          <div></div>
         </div>
-      </div>
+      </div>`
+      }
 
       <div class="page-primary-row" data-morph="primary">
         <button type="button" class="btn-primary" id="comp-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("comp.start", "Start compressing")))}</button>
@@ -476,17 +658,53 @@ export function renderCompress(ws) {
     if (info) { c.file = info; sounds.drop(); hooks.renderPage(); }
   });
   document.getElementById("comp-clr")?.addEventListener("click", () => { c.file = null; hooks.renderPage(); });
-  ws.querySelectorAll("[data-cl]").forEach((b) => {
-    b.addEventListener("click", () => { c.mode = b.dataset.cl; sounds.click(); hooks.renderPage(); });
-  });
-  document.getElementById("comp-mb")?.addEventListener("input", (e) => { c.targetMb = Math.max(0.5, Number(e.target.value) || 10); });
-  ws.querySelectorAll("[data-mb]").forEach((b) => {
-    b.addEventListener("click", () => { c.targetMb = Number(b.dataset.mb); sounds.click(); hooks.renderPage(); });
-  });
-  document.getElementById("comp-enc").addEventListener("change", (e) => { c.encMode = e.target.value; });
+  if (c.uiMode === "advanced" && !isImg) {
+    bindEncodePanel(ws, "ep-comp", c, COMPRESS_PRESETS, f, () => hooks.renderPage());
+  } else if (c.uiMode === "advanced" && isImg) {
+    document.getElementById("cimg-fmt")?.addEventListener("change", (e) => { c.imgFmt = e.target.value; });
+    document.getElementById("cimg-max")?.addEventListener("input", (e) => { c.imgMaxSide = Math.max(0, Number(e.target.value) || 0); });
+    document.getElementById("cimg-q")?.addEventListener("input", (e) => {
+      c.imgQuality = Number(e.target.value);
+      const qv = document.getElementById("cimg-qv");
+      if (qv) qv.textContent = `${tOr("img.o.quality", "Quality")}: ${c.imgQuality}`;
+    });
+    document.getElementById("cimg-bg")?.addEventListener("change", (e) => { c.imgBg = e.target.value; });
+  } else {
+    ws.querySelectorAll("[data-cl]").forEach((b) => {
+      b.addEventListener("click", () => { c.mode = b.dataset.cl; sounds.click(); hooks.renderPage(); });
+    });
+    document.getElementById("comp-mb")?.addEventListener("input", (e) => { c.targetMb = Math.max(0.5, Number(e.target.value) || 10); });
+    ws.querySelectorAll("[data-mb]").forEach((b) => {
+      b.addEventListener("click", () => { c.targetMb = Number(b.dataset.mb); sounds.click(); hooks.renderPage(); });
+    });
+    document.getElementById("comp-enc")?.addEventListener("change", (e) => { c.encMode = e.target.value; });
+  }
 
   document.getElementById("comp-go").addEventListener("click", () => {
     if (!c.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    if (c.uiMode === "advanced" && !isImg) {
+      const opts = ensureAdvState(c, "discord");
+      executeToolJob("compress", c.file.name, "start_advanced_encode", (jid) => ({
+        req: { job_id: jid, tool: "compress", path: c.file.path, opts },
+      }));
+      return;
+    }
+    if (c.uiMode === "advanced" && isImg) {
+      const maxS = Number(c.imgMaxSide || 0);
+      executeToolJob("compress", c.file.name, "start_batch_images", (jid) => ({
+        req: {
+          job_id: jid,
+          paths: [c.file.path],
+          format: c.imgFmt || "same",
+          quality: Number(c.imgQuality ?? 82),
+          resize_mode: maxS > 0 ? "max_side" : "none",
+          resize_value: maxS,
+          rotate: 0, flip_h: false, flip_v: false, grayscale: false,
+          bg_color: c.imgBg || "#ffffff",
+        },
+      }));
+      return;
+    }
     executeToolJob("compress", c.file.name, "start_compress", (jid) => ({
       req: {
         job_id: jid,

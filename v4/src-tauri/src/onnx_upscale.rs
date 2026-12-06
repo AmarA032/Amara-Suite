@@ -14,7 +14,6 @@ use crate::compress::{unique_output_path, JobProgressEvent};
 use crate::ffmpeg::{clean_win_path, ext_lower, find_ffmpeg, probe_media, quiet_cmd};
 use crate::media_jobs::{emit_log, emit_progress, MediaJobResult};
 use crate::onnx_rt::{ensure_ort_dll, with_memory_session};
-use image::imageops::{self, FilterType};
 use image::{ImageBuffer, ImageFormat, RgbImage};
 use ort::session::Session;
 use ort::value::TensorRef;
@@ -948,6 +947,12 @@ pub struct UpscaleParams {
     pub scale: u32,
     /// natural | cinematic | anime | grain | detail
     pub preset: String,
+    pub denoise: Option<f32>,   // 0.0..=1.0 override (`up_general` + `up_general_wdn` blend)
+    pub grain: Option<u32>,     // 0..=15 override
+    pub img_fmt: String,        // same | png | jpg | webp
+    pub vcodec: String,         // h264 | hevc
+    pub speed: String,          // quality | fast
+    pub use_gpu: bool,
     pub out_dir: String,
     pub custom_ff: String,
 }
@@ -983,7 +988,13 @@ pub async fn run_upscale_native(
         _ => "up_general",
     };
     let is_srvgg = matches!(mid, "up_general" | "up_anime_video");
-    let denoise = if mid == "up_general" { preset_denoise(&params.preset) } else { 1.0 };
+    let denoise = if mid == "up_general" {
+        params.denoise.map(|d| d.clamp(0.0, 1.0)).unwrap_or_else(|| preset_denoise(&params.preset))
+    } else {
+        1.0
+    };
+    let use_gpu = params.use_gpu;
+    let fast_mode = params.speed == "fast";
     let target_scale = params.scale.clamp(2, 4);
     let down: i64 = if target_scale <= 2 { 2 } else { 1 };
     let net_scale: usize = (4 / down) as usize;
@@ -1017,7 +1028,7 @@ pub async fn run_upscale_native(
         }
     };
 
-    let skey = format!("up:{mid}:{:.2}:{down}", denoise);
+    let skey = format!("up:{mid}:{:.2}:{down}:{}", denoise, if use_gpu { "gpu" } else { "cpu" });
     emit_log(&app, &params.job_id, format!("Building in-memory ONNX graph for {mid} ({target_scale}×, pure Rust)…"));
 
     if !is_video {
@@ -1032,7 +1043,7 @@ pub async fn run_upscale_native(
             let (w, h) = (img.width() as usize, img.height() as usize);
             let mut whole = if is_srvgg { 2_600_000 } else { 260_000 };
 
-            let (raw_up, dev) = with_memory_session(&dll, &skey, true, build_onnx, |sess, dev| {
+            let (raw_up, dev) = with_memory_session(&dll, &skey, use_gpu, build_onnx, |sess, dev| {
                 let in_name = sess.inputs()[0].name().to_string();
                 let r = upscale_frame_rgb(
                     sess, &in_name, img.as_raw(), w, h, net_scale, is_srvgg, &mut whole, &cancel_c,
@@ -1052,12 +1063,33 @@ pub async fn run_upscale_native(
             let tw = (w as u32) * target_scale;
             let th = (h as u32) * target_scale;
             if out_img.width() != tw || out_img.height() != th {
-                out_img = imageops::resize(&out_img, tw, th, FilterType::Lanczos3);
+                out_img = crate::imaging::fast_resize_rgb(&out_img, tw, th, !fast_mode);
             }
-            let out_ext = match ext_lower(&src_c).as_str() {
+            if let Some(g_amt) = params.grain.filter(|&g| g > 0) {
+                let amp = (g_amt.min(15) as f32) * 1.45;
+                let (iw, _ih) = out_img.dimensions();
+                let raw = out_img.as_mut();
+                for (i, px) in raw.chunks_exact_mut(3).enumerate() {
+                    let x = (i as u32) % iw.max(1);
+                    let y = (i as u32) / iw.max(1);
+                    let mut h = x.wrapping_mul(374_761_393).wrapping_add(y.wrapping_mul(668_265_263));
+                    h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+                    h ^= h >> 16;
+                    let n = (((h & 0xFFFF) as f32 / 32767.5) - 1.0) * amp;
+                    px[0] = (px[0] as f32 + n).clamp(0.0, 255.0) as u8;
+                    px[1] = (px[1] as f32 + n).clamp(0.0, 255.0) as u8;
+                    px[2] = (px[2] as f32 + n).clamp(0.0, 255.0) as u8;
+                }
+            }
+            let out_ext = match params.img_fmt.as_str() {
+                "png" => "png",
                 "jpg" | "jpeg" => "jpg",
                 "webp" => "webp",
-                _ => "png",
+                _ => match ext_lower(&src_c).as_str() {
+                    "jpg" | "jpeg" => "jpg",
+                    "webp" => "webp",
+                    _ => "png",
+                },
             };
             let out_p = unique_output_path(&src_c, &od, &format!("_{target_scale}x"), out_ext);
             let fmt = match out_ext {
@@ -1110,12 +1142,18 @@ pub async fn run_upscale_native(
     match params.preset.as_str() {
         "cinematic" => {
             vf_parts.push("eq=contrast=1.05:saturation=0.94:gamma=0.98".into());
-            vf_parts.push("noise=alls=5:allf=t+u".into());
+            if params.grain.is_none() { vf_parts.push("noise=alls=5:allf=t+u".into()); }
         }
-        "grain" => vf_parts.push("noise=alls=7:allf=t+u".into()),
+        "grain" => {
+            if params.grain.is_none() { vf_parts.push("noise=alls=7:allf=t+u".into()); }
+        }
         "detail" => vf_parts.push("unsharp=5:5:0.35:5:5:0".into()),
         _ => {}
     }
+    if let Some(g) = params.grain.filter(|&v| v > 0) {
+        vf_parts.push(format!("noise=alls={}:allf=t+u", g.min(15)));
+    }
+    let vcodec_sel = params.vcodec.clone();
 
     let app_c = app.clone();
     let jid = params.job_id.clone();
@@ -1125,7 +1163,7 @@ pub async fn run_upscale_native(
     let has_audio = info.has_audio;
 
     let res = tokio::task::spawn_blocking(move || -> Result<String, String> {
-        with_memory_session(&dll, &skey, true, build_onnx, |sess, dev| {
+        with_memory_session(&dll, &skey, use_gpu, build_onnx, |sess, dev| {
             let dev_s = dev.to_string();
             let in_name = sess.inputs()[0].name().to_string();
             let mut whole = if is_srvgg { 2_600_000 } else { 260_000 };
@@ -1155,8 +1193,13 @@ pub async fn run_upscale_native(
             if !vf_parts.is_empty() {
                 enc_args.extend(["-vf".into(), vf_parts.join(",")]);
             }
+            let enc_preset = if fast_mode { "veryfast" } else { "medium" };
+            if vcodec_sel == "hevc" {
+                enc_args.extend(["-c:v".into(), "libx265".into(), "-tag:v".into(), "hvc1".into(), "-preset".into(), enc_preset.into(), "-crf".into(), "20".into(), "-x265-params".into(), "log-level=error".into()]);
+            } else {
+                enc_args.extend(["-c:v".into(), "libx264".into(), "-preset".into(), enc_preset.into(), "-crf".into(), "18".into()]);
+            }
             enc_args.extend([
-                "-c:v".into(), "libx264".into(), "-preset".into(), "medium".into(), "-crf".into(), "18".into(),
                 "-pix_fmt".into(), "yuv420p".into(),
                 "-c:a".into(), "copy".into(),
                 "-movflags".into(), "+faststart".into(),

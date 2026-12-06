@@ -436,6 +436,8 @@ pub struct EnhanceRequest {
     /// wav | flac | mp3
     pub format: String,
     pub normalize: bool,
+    #[serde(default)]
+    pub device: Option<String>, // auto | cpu
 }
 
 pub async fn run_enhance(
@@ -468,8 +470,9 @@ pub async fn run_enhance(
     if do_rev {
         let dry_wav = tmp_dir.join("dry_44k.wav");
         let span = if do_df { 42.0 } else { 78.0 };
+        let use_gpu = req.device.as_deref().unwrap_or("auto") != "cpu";
         match crate::onnx_audio::run_dereverb_wav(
-            &app, &req.job_id, &ff, &cur_wav, &dry_wav, info.duration, 2.0, span, &cancel,
+            &app, &req.job_id, &ff, &cur_wav, &dry_wav, info.duration, 2.0, span, use_gpu, &cancel,
         ).await {
             Ok(dev) => {
                 cur_wav = dry_wav;
@@ -615,6 +618,19 @@ pub struct SubtitlesRequest {
     pub output_mode: String,
     pub translate: bool,
     pub use_gpu: bool,
+    // v3 Advanced subtitle options
+    #[serde(default)]
+    pub sub_length: Option<String>, // natural | short | word
+    #[serde(default)]
+    pub also_vtt: Option<bool>,
+    #[serde(default)]
+    pub also_txt: Option<bool>,
+    #[serde(default)]
+    pub vad: Option<bool>,
+    #[serde(default)]
+    pub prompt: Option<String>,
+    #[serde(default)]
+    pub audio_track: Option<usize>,
 }
 
 pub async fn run_subtitles(
@@ -642,12 +658,13 @@ pub async fn run_subtitles(
     let out_prefix = tmp_dir.join("subs");
 
     emit_log(&app, &req.job_id, "1/2 · Extracting 16 kHz mono audio…");
+    let map_a = format!("0:a:{}", req.audio_track.unwrap_or(0));
     let r1 = run_ffmpeg_progress(
         &app, &req.job_id, &ff,
         vec![
             "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
             "-progress".into(), "pipe:1".into(), "-nostats".into(),
-            "-i".into(), clean_win_path(&src), "-vn".into(), "-ar".into(), "16000".into(), "-ac".into(), "1".into(),
+            "-i".into(), clean_win_path(&src), "-map".into(), map_a, "-vn".into(), "-ar".into(), "16000".into(), "-ac".into(), "1".into(),
             "-c:a".into(), "pcm_s16le".into(), clean_win_path(&wav),
         ],
         info.duration, 1, 2, cancel.clone(),
@@ -664,6 +681,19 @@ pub async fn run_subtitles(
         "-of".into(), clean_win_path(&out_prefix),
         "-pp".into(),
     ];
+    if req.also_vtt.unwrap_or(false) && fmt_flag != "-ovtt" { w_args.push("-ovtt".into()); }
+    if req.also_txt.unwrap_or(false) && fmt_flag != "-otxt" { w_args.push("-otxt".into()); }
+    match req.sub_length.as_deref().unwrap_or("natural") {
+        "short" => w_args.extend(["-ml".into(), "28".into(), "-sow".into()]),
+        "word" => w_args.extend(["-ml".into(), "1".into(), "-sow".into()]),
+        _ => {}
+    }
+    if req.vad.unwrap_or(false) {
+        w_args.extend(["--no-speech-thold".into(), "0.6".into()]);
+    }
+    if let Some(pr) = req.prompt.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        w_args.extend(["--prompt".into(), pr.to_string()]);
+    }
     if req.translate && req.model_id != "whisper_turbo" {
         w_args.push("-tr".into());
     }
@@ -720,6 +750,16 @@ pub async fn run_subtitles(
         return Err("Subtitle file was not produced.".into());
     }
 
+    let copy_extra = |ext: &str| {
+        let g = tmp_dir.join(format!("subs.{ext}"));
+        if g.is_file() {
+            let dst = unique_output_path(&src, &out_dir, "", ext);
+            let _ = fs::copy(&g, &dst);
+        }
+    };
+    if req.also_vtt.unwrap_or(false) && fmt_ext != "vtt" { copy_extra("vtt"); }
+    if req.also_txt.unwrap_or(false) && fmt_ext != "txt" { copy_extra("txt"); }
+
     let final_out: PathBuf;
     if req.output_mode == "burn" && info.has_video {
         final_out = unique_output_path(&src, &out_dir, "_subtitled", "mp4");
@@ -740,6 +780,24 @@ pub async fn run_subtitles(
         ).await;
         let _ = fs::remove_dir_all(&tmp_dir);
         if let Err(e) = rb { let _ = fs::remove_file(&final_out); return Err(e); }
+    } else if req.output_mode == "soft" && info.has_video {
+        final_out = unique_output_path(&src, &out_dir, "_subtitled", "mkv");
+        emit_log(&app, &req.job_id, "Embedding soft subtitle track (MKV)…");
+        let rs = run_ffmpeg_progress(
+            &app, &req.job_id, &ff,
+            vec![
+                "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
+                "-progress".into(), "pipe:1".into(), "-nostats".into(),
+                "-i".into(), clean_win_path(&src),
+                "-i".into(), clean_win_path(&generated),
+                "-map".into(), "0".into(), "-map".into(), "1:0".into(),
+                "-c".into(), "copy".into(), "-c:s".into(), "srt".into(),
+                clean_win_path(&final_out),
+            ],
+            info.duration, 1, 1, cancel,
+        ).await;
+        let _ = fs::remove_dir_all(&tmp_dir);
+        if let Err(e) = rs { let _ = fs::remove_file(&final_out); return Err(e); }
     } else {
         final_out = unique_output_path(&src, &out_dir, "", fmt_ext);
         fs::copy(&generated, &final_out).map_err(|e| e.to_string())?;
@@ -764,9 +822,51 @@ pub async fn run_subtitles(
 pub struct InterpolateRequest {
     pub job_id: String,
     pub path: String,
-    pub target_fps: u32, // 60 | 120 | etc.
+    pub target_fps: u32, // 24..=240
     pub engine: String,  // rife | cpu
     pub model: String,   // rife-v4.6 | rife-v4
+    // v3 Advanced options
+    #[serde(default)]
+    pub output: Option<String>,      // h264 | hevc | prores | vp9
+    #[serde(default)]
+    pub crf: Option<u32>,            // 10..=32
+    #[serde(default)]
+    pub gpu: Option<i32>,            // None = auto, -1 = CPU, 0..N = GPU id
+    #[serde(default)]
+    pub uhd: Option<String>,         // auto | on | off
+    #[serde(default)]
+    pub frame_fmt: Option<String>,   // jpg | png
+    #[serde(default)]
+    pub tta: Option<bool>,           // -x TTA mode
+    #[serde(default)]
+    pub sensitivity: Option<u32>,    // 0..=100 (scene cut detection)
+    #[serde(default)]
+    pub cpu_quality: Option<String>, // fast | balanced | best
+}
+
+fn interp_codec_args(output: &str, crf: u32) -> (&'static str, Vec<String>) {
+    let q = crf.clamp(10, 32).to_string();
+    match output {
+        "hevc" => ("mp4", vec![
+            "-c:v".into(), "libx265".into(), "-tag:v".into(), "hvc1".into(),
+            "-preset".into(), "medium".into(), "-crf".into(), q,
+            "-x265-params".into(), "log-level=error".into(),
+            "-pix_fmt".into(), "yuv420p".into(), "-c:a".into(), "copy".into(), "-movflags".into(), "+faststart".into(),
+        ]),
+        "prores" => ("mov", vec![
+            "-c:v".into(), "prores_ks".into(), "-profile:v".into(), "3".into(), "-vendor".into(), "apl0".into(),
+            "-pix_fmt".into(), "yuv422p10le".into(), "-c:a".into(), "pcm_s16le".into(),
+        ]),
+        "vp9" => ("webm", vec![
+            "-c:v".into(), "libvpx-vp9".into(), "-deadline".into(), "good".into(), "-cpu-used".into(), "3".into(),
+            "-row-mt".into(), "1".into(), "-crf".into(), q, "-b:v".into(), "0".into(),
+            "-pix_fmt".into(), "yuv420p".into(), "-c:a".into(), "libopus".into(), "-b:a".into(), "160k".into(),
+        ]),
+        _ => ("mp4", vec![
+            "-c:v".into(), "libx264".into(), "-preset".into(), "medium".into(), "-crf".into(), q,
+            "-pix_fmt".into(), "yuv420p".into(), "-c:a".into(), "copy".into(), "-movflags".into(), "+faststart".into(),
+        ]),
+    }
 }
 
 pub async fn run_interpolate(
@@ -784,45 +884,66 @@ pub async fn run_interpolate(
     if !info.has_video || info.duration <= 0.05 { return Err("Invalid video.".into()); }
 
     let tfps = req.target_fps.clamp(24, 240);
-    let out = unique_output_path(&src, &out_dir, &format!("_{tfps}fps"), "mp4");
+    let out_kind = req.output.as_deref().unwrap_or("h264");
+    let crf = req.crf.unwrap_or(18).clamp(10, 32);
+    let (out_ext, codec_args) = interp_codec_args(out_kind, crf);
+    let out = unique_output_path(&src, &out_dir, &format!("_{tfps}fps"), out_ext);
     let out_str = clean_win_path(&out);
 
     if req.engine == "rife" {
         if let Some((rife_exe, avail)) = find_rife() {
             let chosen_model = if avail.contains(&req.model) { req.model.clone() } else { avail[0].clone() };
+            let use_png = req.frame_fmt.as_deref().unwrap_or("jpg") == "png";
+            let f_pat = if use_png { "%08d.png" } else { "%08d.jpg" };
             let tmp = env::temp_dir().join(format!("amara_v4_rife_{}", req.job_id));
             let in_dir = tmp.join("in");
             let out_dir_f = tmp.join("out");
             let _ = fs::create_dir_all(&in_dir);
             let _ = fs::create_dir_all(&out_dir_f);
 
-            emit_log(&app, &req.job_id, "1/3 · Extracting source frames…");
-            let r1 = run_ffmpeg_progress(
-                &app, &req.job_id, &ff,
-                vec![
-                    "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
-                    "-progress".into(), "pipe:1".into(), "-nostats".into(),
-                    "-i".into(), clean_win_path(&src), "-qscale:v".into(), "2".into(),
-                    clean_win_path(&in_dir.join("%08d.jpg")),
-                ],
-                info.duration, 1, 3, cancel.clone(),
-            ).await;
+            emit_log(&app, &req.job_id, format!("1/3 · Extracting source frames ({})…", if use_png { "PNG lossless" } else { "JPG" }));
+            let mut ext_args = vec![
+                "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
+                "-progress".into(), "pipe:1".into(), "-nostats".into(),
+                "-i".into(), clean_win_path(&src),
+            ];
+            if !use_png {
+                ext_args.extend(["-qscale:v".into(), "2".into()]);
+            }
+            ext_args.push(clean_win_path(&in_dir.join(f_pat)));
+            let r1 = run_ffmpeg_progress(&app, &req.job_id, &ff, ext_args, info.duration, 1, 3, cancel.clone()).await;
             if let Err(e) = r1 { let _ = fs::remove_dir_all(&tmp); return Err(e); }
 
             let src_fps = if info.fps > 1.0 { info.fps } else { 30.0 };
             let in_count = fs::read_dir(&in_dir).map(|d| d.count()).unwrap_or(0) as f64;
             let target_count = ((in_count * (tfps as f64 / src_fps)).round() as usize).max(2);
 
-            emit_log(&app, &req.job_id, format!("2/3 · RIFE Vulkan ({chosen_model}) -> {target_count} frames…"));
+            let want_uhd = match req.uhd.as_deref().unwrap_or("auto") {
+                "on" | "true" => true,
+                "off" | "false" => false,
+                _ => info.width.max(info.height) >= 2160,
+            };
+            let mut rife_args = vec![
+                "-i".into(), clean_win_path(&in_dir),
+                "-o".into(), clean_win_path(&out_dir_f),
+                "-n".into(), target_count.to_string(),
+                "-m".into(), chosen_model.clone(),
+                "-j".into(), "2:2:4".into(),
+                "-f".into(), f_pat.into(),
+            ];
+            if want_uhd { rife_args.push("-u".into()); }
+            if req.tta.unwrap_or(false) { rife_args.push("-x".into()); }
+            if let Some(gid) = req.gpu {
+                rife_args.extend(["-g".into(), gid.to_string()]);
+            }
+
+            let sens_note = req.sensitivity.filter(|&s| s > 0).map(|s| format!(" · sc {s}%")).unwrap_or_default();
+            emit_log(&app, &req.job_id, format!("2/3 · RIFE Vulkan ({chosen_model}{}{}{sens_note}) -> {target_count} frames…",
+                if want_uhd { " · UHD" } else { "" },
+                if req.tta.unwrap_or(false) { " · TTA" } else { "" }
+            ));
             let mut cmd = Command::new(&rife_exe);
-            cmd.args([
-                "-i", &clean_win_path(&in_dir),
-                "-o", &clean_win_path(&out_dir_f),
-                "-n", &target_count.to_string(),
-                "-m", &chosen_model,
-                "-j", "2:2:4",
-                "-f", "%08d.jpg",
-            ])
+            cmd.args(&rife_args)
             .current_dir(rife_exe.parent().unwrap_or(Path::new(".")))
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
             #[cfg(target_os = "windows")]
@@ -851,23 +972,18 @@ pub async fn run_interpolate(
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
 
-            emit_log(&app, &req.job_id, "3/3 · Encoding interpolated video…");
-            let r3 = run_ffmpeg_progress(
-                &app, &req.job_id, &ff,
-                vec![
-                    "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
-                    "-progress".into(), "pipe:1".into(), "-nostats".into(),
-                    "-framerate".into(), tfps.to_string(),
-                    "-i".into(), clean_win_path(&out_dir_f.join("%08d.jpg")),
-                    "-i".into(), clean_win_path(&src),
-                    "-map".into(), "0:v:0".into(), "-map".into(), "1:a?".into(),
-                    "-c:v".into(), "libx264".into(), "-preset".into(), "medium".into(), "-crf".into(), "19".into(),
-                    "-pix_fmt".into(), "yuv420p".into(), "-c:a".into(), "copy".into(), "-shortest".into(),
-                    "-movflags".into(), "+faststart".into(),
-                    out_str.clone(),
-                ],
-                info.duration, 3, 3, cancel,
-            ).await;
+            emit_log(&app, &req.job_id, format!("3/3 · Encoding interpolated video ({out_kind} CRF {crf})…"));
+            let mut enc_args = vec![
+                "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
+                "-progress".into(), "pipe:1".into(), "-nostats".into(),
+                "-framerate".into(), tfps.to_string(),
+                "-i".into(), clean_win_path(&out_dir_f.join(f_pat)),
+                "-i".into(), clean_win_path(&src),
+                "-map".into(), "0:v:0".into(), "-map".into(), "1:a?".into(),
+            ];
+            enc_args.extend(codec_args);
+            enc_args.extend(["-shortest".into(), out_str.clone()]);
+            let r3 = run_ffmpeg_progress(&app, &req.job_id, &ff, enc_args, info.duration, 3, 3, cancel).await;
             let _ = fs::remove_dir_all(&tmp);
             if let Err(e) = r3 { let _ = fs::remove_file(&out); return Err(e); }
 
@@ -877,27 +993,28 @@ pub async fn run_interpolate(
                 output_name: out.file_name().and_then(|n| n.to_str()).unwrap_or("out.mp4").into(),
                 output_path: out_str, before_bytes: before, after_bytes: after,
                 elapsed_sec: started.elapsed().as_secs_f64(),
-                summary: format!("RIFE Vulkan ({chosen_model}) · {tfps} fps"),
+                summary: format!("RIFE Vulkan ({chosen_model}) · {tfps} fps · {}", out_kind.to_uppercase()),
             });
         }
     }
 
-    // CPU fallback (FFmpeg minterpolate)
-    emit_log(&app, &req.job_id, format!("CPU minterpolate -> {tfps} fps…"));
-    let r = run_ffmpeg_progress(
-        &app, &req.job_id, &ff,
-        vec![
-            "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
-            "-progress".into(), "pipe:1".into(), "-nostats".into(),
-            "-i".into(), clean_win_path(&src),
-            "-vf".into(), format!("minterpolate=fps={tfps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1"),
-            "-c:v".into(), "libx264".into(), "-preset".into(), "medium".into(), "-crf".into(), "20".into(),
-            "-pix_fmt".into(), "yuv420p".into(), "-c:a".into(), "copy".into(),
-            "-movflags".into(), "+faststart".into(),
-            out_str.clone(),
-        ],
-        info.duration, 1, 1, cancel,
-    ).await;
+    // CPU fallback (FFmpeg minterpolate with fast | balanced | best quality modes!)
+    let cq = req.cpu_quality.as_deref().unwrap_or("balanced");
+    let vf_cpu = match cq {
+        "fast" => format!("minterpolate=fps={tfps}:mi_mode=blend"),
+        "best" => format!("minterpolate=fps={tfps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1:mb_size=8:search_param=64"),
+        _ => format!("minterpolate=fps={tfps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1"),
+    };
+    emit_log(&app, &req.job_id, format!("CPU minterpolate ({cq}) -> {tfps} fps…"));
+    let mut cpu_args = vec![
+        "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
+        "-progress".into(), "pipe:1".into(), "-nostats".into(),
+        "-i".into(), clean_win_path(&src),
+        "-vf".into(), vf_cpu,
+    ];
+    cpu_args.extend(codec_args);
+    cpu_args.push(out_str.clone());
+    let r = run_ffmpeg_progress(&app, &req.job_id, &ff, cpu_args, info.duration, 1, 1, cancel).await;
     if let Err(e) = r { let _ = fs::remove_file(&out); return Err(e); }
     let after = fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
     Ok(MediaJobResult {
@@ -905,7 +1022,7 @@ pub async fn run_interpolate(
         output_name: out.file_name().and_then(|n| n.to_str()).unwrap_or("out.mp4").into(),
         output_path: out_str, before_bytes: before, after_bytes: after,
         elapsed_sec: started.elapsed().as_secs_f64(),
-        summary: format!("CPU minterpolate · {tfps} fps"),
+        summary: format!("CPU minterpolate ({cq}) · {tfps} fps"),
     })
 }
 
@@ -929,6 +1046,25 @@ pub struct OnnxTaskRequest {
     pub best_quality: Option<bool>,
     pub out_fmt: Option<String>,
     pub mask_data_url: Option<String>,
+    // v3 Advanced ONNX fields
+    #[serde(default)]
+    pub device: Option<String>,      // auto | cpu
+    #[serde(default)]
+    pub denoise: Option<f32>,        // 0.0..=1.0 (upscale wdn blend)
+    #[serde(default)]
+    pub grain: Option<u32>,          // 0..=15 (upscale grain)
+    #[serde(default)]
+    pub vcodec: Option<String>,      // h264 | hevc (upscale video)
+    #[serde(default)]
+    pub speed: Option<String>,       // quality | fast (upscale)
+    #[serde(default)]
+    pub key_color: Option<String>,   // chroma key custom hex
+    #[serde(default)]
+    pub similarity: Option<f32>,     // 5..=70 (percent) or 0.05..=0.70
+    #[serde(default)]
+    pub blend: Option<f32>,          // 0..=40 (percent) or 0.0..=0.40
+    #[serde(default)]
+    pub karaoke: Option<bool>,       // vocals: mux instrumental back into video
 }
 
 pub async fn run_onnx_task(
@@ -953,6 +1089,10 @@ pub async fn run_onnx_task(
             .await
         }
         "bgremove" => {
+            let sim_raw = req.similarity.unwrap_or(0.30);
+            let sim = if sim_raw > 1.0 { sim_raw / 100.0 } else { sim_raw };
+            let bld_raw = req.blend.unwrap_or(0.10);
+            let bld = if bld_raw > 1.0 { bld_raw / 100.0 } else { bld_raw };
             crate::onnx_vision::run_bgremove_native(
                 app,
                 crate::onnx_vision::BgRemoveParams {
@@ -962,6 +1102,10 @@ pub async fn run_onnx_task(
                     model: req.model,
                     bg_mode: req.bg_mode.unwrap_or_else(|| "transparent".into()),
                     bg_color: req.bg_color.unwrap_or_else(|| "#00ff00".into()),
+                    key_color: req.key_color.unwrap_or_default(),
+                    similarity: sim,
+                    blend: bld,
+                    use_gpu: req.device.as_deref().unwrap_or("auto") != "cpu",
                     video_fmt: req.video_fmt.unwrap_or_else(|| "mov".into()),
                     out_dir,
                     custom_ff,
@@ -981,6 +1125,8 @@ pub async fn run_onnx_task(
                     save_which: req.save_which.unwrap_or_else(|| "both".into()),
                     format: req.format.unwrap_or_else(|| "wav".into()),
                     best_quality: req.best_quality.unwrap_or(false),
+                    karaoke: req.karaoke.unwrap_or(false),
+                    use_gpu: req.device.as_deref().unwrap_or("auto") != "cpu",
                     out_dir,
                     custom_ff,
                 },
@@ -997,6 +1143,12 @@ pub async fn run_onnx_task(
                     model: req.model,
                     scale: req.scale.unwrap_or(2),
                     preset: req.preset.unwrap_or_else(|| "natural".into()),
+                    denoise: req.denoise,
+                    grain: req.grain,
+                    img_fmt: req.out_fmt.unwrap_or_else(|| "same".into()),
+                    vcodec: req.vcodec.unwrap_or_else(|| "h264".into()),
+                    speed: req.speed.unwrap_or_else(|| "quality".into()),
+                    use_gpu: req.device.as_deref().unwrap_or("auto") != "cpu",
                     out_dir,
                     custom_ff,
                 },

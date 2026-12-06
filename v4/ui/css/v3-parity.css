@@ -2131,6 +2131,56 @@ body.theme-light .dedupe-keep {
   color: #146c3b;
 }
 
+/* HandBrake-style 6-Tab EncodePanel + Download Advanced sections */
+.dl-kicker {
+  font-size: 10.6px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 4px 0 10px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.ep-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.ep-track-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ep-track-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.02);
+  font-size: 12px;
+  cursor: pointer;
+}
+.ep-cmd-box {
+  margin: 12px 0 0;
+  padding: 11px 13px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.36);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.48;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 160px;
+  overflow-y: auto;
+}
+body.theme-light .ep-cmd-box {
+  background: rgba(0, 0, 0, 0.05);
+}
+
 /* Reduced motion / animations-off guard */
 body.no-anim .shell.is-launching,
 body.no-anim .shell.is-revealing {

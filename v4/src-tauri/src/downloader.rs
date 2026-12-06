@@ -141,11 +141,46 @@ pub fn fetch_video_meta(url: &str) -> Result<VideoMeta, String> {
 pub struct DownloadRequest {
     pub job_id: String,
     pub url: String,
-    /// best | 1080 | 720 | 480 | mp3 | m4a | wav | opus
+    /// best | 4k | 1440 | 1080 | 720 | 480 | mp3 | m4a | wav | opus
     pub quality: String,
     pub h264: bool,
     pub playlist: bool,
-    pub cookies: Option<String>, // "" | "firefox" | "chrome" | "edge" | "brave"
+    pub cookies: Option<String>, // "" | "firefox" | "chrome" | "edge" | "brave" | "opera"
+    // Full v3 Advanced options (all optional with clean defaults)
+    #[serde(default)]
+    pub container: Option<String>,   // mp4 | mkv | webm
+    #[serde(default)]
+    pub vcodec: Option<String>,      // auto | h264 | vp9 | av1
+    #[serde(default)]
+    pub max_fps: Option<u32>,        // 0 | 60 | 30
+    #[serde(default)]
+    pub out_fps: Option<u32>,        // 0 | 24 | 30 | 60
+    #[serde(default)]
+    pub audio_fmt: Option<String>,   // same | mp3 | m4a | opus | flac | wav | vorbis | aac | alac
+    #[serde(default)]
+    pub abitrate: Option<u32>,       // 96 | 128 | 160 | 192 | 256 | 320
+    #[serde(default)]
+    pub subs: Option<String>,        // none | embed | file | both
+    #[serde(default)]
+    pub sub_langs: Option<String>,   // e.g. "tr,en"
+    #[serde(default)]
+    pub auto_subs: Option<bool>,
+    #[serde(default)]
+    pub thumb: Option<bool>,
+    #[serde(default)]
+    pub metadata: Option<bool>,
+    #[serde(default)]
+    pub chapters: Option<bool>,
+    #[serde(default)]
+    pub sponsorblock: Option<bool>,
+    #[serde(default)]
+    pub start: Option<String>,       // e.g. "0:30"
+    #[serde(default)]
+    pub end: Option<String>,         // e.g. "1:45"
+    #[serde(default)]
+    pub ratelimit: Option<u32>,      // MB/s (0 = unlimited)
+    #[serde(default)]
+    pub template: Option<String>,    // title | uploader_title | date_title | playlist_index
 }
 
 fn find_deno() -> Option<PathBuf> {
@@ -177,6 +212,14 @@ pub async fn run_download(
         desktop_dir()
     };
 
+    let tpl = match req.template.as_deref().unwrap_or("title") {
+        "uploader_title" => "%(uploader,channel|Unknown).60B - %(title).110B.%(ext)s",
+        "date_title" => "%(upload_date>%Y-%m-%d|undated)s - %(title).110B.%(ext)s",
+        "playlist_index" => "%(playlist_index&{:02d} - |)s%(title).120B.%(ext)s",
+        "id_title" => "%(title).120B [%(id)s].%(ext)s",
+        _ => "%(title).140B.%(ext)s",
+    };
+
     let mut args: Vec<String> = vec![
         "--newline".into(),
         "--no-colors".into(),
@@ -187,7 +230,7 @@ pub async fn run_download(
         "-P".into(),
         clean_win_path(&base_dir),
         "-o".into(),
-        "%(title).140B.%(ext)s".into(),
+        tpl.into(),
     ];
 
     if let Some(ff) = find_ffmpeg(&custom_ff) {
@@ -209,31 +252,93 @@ pub async fn run_download(
     }
 
     let summary: String;
-    match req.quality.as_str() {
-        "mp3" | "m4a" | "wav" | "opus" => {
-            summary = format!("Audio ({})", req.quality.to_uppercase());
-            args.extend(["-x".into(), "--audio-format".into(), req.quality.clone(), "--audio-quality".into(), "0".into()]);
+    let is_audio_q = matches!(req.quality.as_str(), "mp3" | "m4a" | "wav" | "opus" | "flac");
+    let afmt_adv = req.audio_fmt.as_deref().unwrap_or("same");
+    let ab_k = req.abitrate.unwrap_or(0);
+    let cont = match req.container.as_deref().unwrap_or("mp4") {
+        "mkv" => "mkv",
+        "webm" => "webm",
+        _ => "mp4",
+    };
+    let pref_vc = match req.vcodec.as_deref().unwrap_or("auto") {
+        "h264" => Some("vcodec^=avc1"),
+        "vp9" => Some("vcodec^=vp0?9"),
+        "av1" => Some("vcodec^=av01"),
+        _ => if req.h264 { Some("vcodec^=avc1") } else { None },
+    };
+    let max_fps = req.max_fps.unwrap_or(0);
+    let fps_sel = if max_fps > 0 { format!("[fps<={max_fps}]") } else { String::new() };
+
+    if is_audio_q || (afmt_adv != "same" && !afmt_adv.is_empty() && req.quality == "audio") {
+        let af = if afmt_adv != "same" && !afmt_adv.is_empty() { afmt_adv } else { req.quality.as_str() };
+        summary = format!("Audio ({})", af.to_uppercase());
+        args.extend(["-x".into(), "--audio-format".into(), af.into()]);
+        if ab_k > 0 {
+            args.extend(["--audio-quality".into(), format!("{ab_k}K")]);
+        } else {
+            args.extend(["--audio-quality".into(), "0".into()]);
         }
-        "4k" | "2160" | "1440" | "1080" | "720" | "480" => {
-            let h = if req.quality == "4k" { "2160" } else { req.quality.as_str() };
-            let tag = if h == "2160" { "4K".to_string() } else { format!("{h}p") };
-            summary = format!("Video {tag}{}", if req.h264 { " H.264" } else { "" });
-            let fmt = if req.h264 {
-                format!("bv*[height<={h}][vcodec^=avc1]+ba[ext=m4a]/b[height<={h}][ext=mp4]/bv*[height<={h}]+ba/b[height<={h}]")
-            } else {
-                format!("bv*[height<={h}]+ba/b[height<={h}]")
-            };
-            args.extend(["-f".into(), fmt, "--merge-output-format".into(), "mp4".into()]);
+    } else {
+        let h_opt = match req.quality.as_str() {
+            "4k" | "2160" => Some("2160"),
+            "1440" => Some("1440"),
+            "1080" => Some("1080"),
+            "720" => Some("720"),
+            "480" => Some("480"),
+            _ => None,
+        };
+        let h_sel = h_opt.map(|h| format!("[height<={h}]")).unwrap_or_default();
+        let tag = match h_opt {
+            Some("2160") => "4K".to_string(),
+            Some(h) => format!("{h}p"),
+            None => "Best".to_string(),
+        };
+        let vc_lbl = if let Some(v) = pref_vc {
+            if v.contains("avc1") { " H.264" } else if v.contains("vp") { " VP9" } else { " AV1" }
+        } else { "" };
+        summary = format!("Video {tag}{vc_lbl} ({})", cont.to_uppercase());
+        let fmt = if let Some(vc) = pref_vc {
+            format!("bv*{h_sel}{fps_sel}[{vc}]+ba/bv*{h_sel}{fps_sel}+ba/b{h_sel}/bv*+ba/b")
+        } else {
+            format!("bv*{h_sel}{fps_sel}+ba/b{h_sel}/bv*+ba/b")
+        };
+        args.extend(["-f".into(), fmt, "--merge-output-format".into(), cont.into()]);
+
+        if let Some(ofps) = req.out_fps.filter(|&f| f > 0) {
+            args.extend(["--postprocessor-args".into(), format!("Merger+ffmpeg:-r {ofps}")]);
         }
-        _ => {
-            summary = format!("Best video{}", if req.h264 { " H.264" } else { "" });
-            let fmt = if req.h264 {
-                "bv*[vcodec^=avc1]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b".to_string()
-            } else {
-                "bv*+ba/b".to_string()
-            };
-            args.extend(["-f".into(), fmt, "--merge-output-format".into(), "mp4".into()]);
+    }
+
+    // Subtitles
+    let sub_mode = req.subs.as_deref().unwrap_or("none");
+    if sub_mode != "none" {
+        let langs = req.sub_langs.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("tr,en");
+        args.extend(["--sub-langs".into(), langs.into(), "--convert-subs".into(), "srt".into()]);
+        if matches!(sub_mode, "file" | "both" | "embed") {
+            args.push("--write-subs".into());
+            if req.auto_subs.unwrap_or(false) {
+                args.push("--write-auto-subs".into());
+            }
         }
+        if matches!(sub_mode, "embed" | "both") && !is_audio_q {
+            args.push("--embed-subs".into());
+        }
+    }
+    if req.thumb.unwrap_or(false) { args.push("--embed-thumbnail".into()); }
+    if req.metadata.unwrap_or(false) { args.push("--embed-metadata".into()); }
+    if req.chapters.unwrap_or(false) && !is_audio_q { args.push("--embed-chapters".into()); }
+    if req.sponsorblock.unwrap_or(false) {
+        args.extend(["--sponsorblock-remove".into(), "sponsor,selfpromo,interaction".into()]);
+    }
+    let st = req.start.as_deref().unwrap_or("").trim();
+    let en = req.end.as_deref().unwrap_or("").trim();
+    if !st.is_empty() || !en.is_empty() {
+        let s_tok = if st.is_empty() { "0:00" } else { st };
+        let e_tok = if en.is_empty() { "inf" } else { en };
+        args.extend(["--download-sections".into(), format!("*{s_tok}-{e_tok}"), "--force-keyframes-at-cuts".into()]);
+    }
+    if let Some(rl) = req.ratelimit.filter(|&r| r > 0) {
+        args.extend(["-r".into(), format!("{rl}M")]);
     }
 
     args.push(req.url.trim().to_string());

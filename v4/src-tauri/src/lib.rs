@@ -3,6 +3,7 @@ mod audio_dsp;
 mod clicker;
 mod compress;
 mod downloader;
+mod encode;
 mod ffmpeg;
 mod history;
 mod hwmon;
@@ -27,6 +28,7 @@ use audio_dsp::{analyze_audio_file, fast_waveform, peaks_to_le_bytes, AudioAnaly
 use clicker::{ClickerConfig, ClickerController, ClickerStateEvent};
 use compress::{run_compress_job, CompressRequest, CompressResult};
 use downloader::{fetch_video_meta, inspect_ytdlp, run_download, DownloadRequest, VideoMeta, YtdlpStatus};
+use encode::{preview_encode_command, run_advanced_encode, AdvancedEncodeRequest, EncodeOptions, EncodePreviewResult};
 use ffmpeg::{inspect_ffmpeg, probe_media, FfmpegStatus, MediaInfo};
 use history::{reveal_in_folder, HistoryEntry, HistoryStore};
 use hwmon::{sample_hw, HwSnapshot};
@@ -586,6 +588,32 @@ async fn start_lut_export(req: LutExportRequest, app: AppHandle, state: State<'_
 }
 
 #[tauri::command]
+async fn cmd_preview_encode(path: Option<String>, opts: EncodeOptions, state: State<'_, AppState>) -> Result<EncodePreviewResult, String> {
+    let custom_ff = state.settings.lock().unwrap().get_str("ffmpeg_path");
+    let hw_enc = state.resolve_hw_encoder(&custom_ff).await;
+    tokio::task::spawn_blocking(move || preview_encode_command(path.as_deref(), &opts, &custom_ff, hw_enc.as_deref()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn start_advanced_encode(req: AdvancedEncodeRequest, app: AppHandle, state: State<'_, AppState>) -> Result<MediaJobResult, String> {
+    let (out_dir, custom_ff) = {
+        let s = state.settings.lock().unwrap();
+        (s.get_str("output_dir"), s.get_str("ffmpeg_path"))
+    };
+    let hw_enc = state.resolve_hw_encoder(&custom_ff).await;
+    let jid = req.job_id.clone();
+    let tool = req.tool.clone();
+    let iname = file_basename(&req.path);
+    let cancel = state.register_job(&jid);
+    let res = run_advanced_encode(app, req, out_dir, custom_ff, hw_enc, cancel).await;
+    state.finish_job(&jid);
+    if let Ok(ref ok) = res { state.record_media_result(&tool, iname, ok); }
+    res
+}
+
+#[tauri::command]
 fn validate_url(raw: String) -> bool {
     let s = raw.trim();
     if s.is_empty() || s.len() >= 2000 || s.chars().any(char::is_whitespace) { return false; }
@@ -759,7 +787,8 @@ pub fn run() {
             cancel_job, get_history, clear_history, cmd_reveal_file, validate_url,
             cmd_hw_stats, cmd_preview_thumb,
             cmd_dedupe_scan, cmd_trash_files, cmd_inspect_exif, cmd_strip_exif,
-            cmd_parse_cube_lut, cmd_export_cube_lut, start_lut_export
+            cmd_parse_cube_lut, cmd_export_cube_lut, start_lut_export,
+            cmd_preview_encode, start_advanced_encode
         ])
         .run(tauri::generate_context!())
         .expect("error while running Amara Suite v4");

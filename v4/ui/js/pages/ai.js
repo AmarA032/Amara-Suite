@@ -41,12 +41,12 @@ function aiState() {
     state.ai = {
       inv: null,
       downloadingModel: null,
-      enhance: { file: null, cleanMode: "denoise", strength: "balanced", format: "wav", normalize: true },
-      subtitles: { file: null, model: "whisper_small", lang: "auto", subLen: "natural", outMode: "srt", translate: false, useGpu: true },
-      interpolate: { file: null, engine: "rife", model: "rife-v4.6", mult: 2, targetFps: 0, output: "h264", crf: 17 },
-      upscale: { file: null, look: "natural", size: "2x", model: "up_general", scale: 2 },
-      vocals: { file: null, stems: "2", aiModel: "vocals", saveWhich: "both", format: "wav", best: false },
-      bgremove: { file: null, method: "ai", model: "isnet", vmodel: "rvm", bgMode: "transparent", bgColor: "#00ff00", vfmt: "mov" },
+      enhance: { file: null, cleanMode: "denoise", strength: "balanced", format: "wav", normalize: true, device: "auto", advOpen: false },
+      subtitles: { file: null, model: "whisper_small", lang: "auto", subLen: "natural", outMode: "srt", translate: false, useGpu: true, vad: false, alsoVtt: false, alsoTxt: false, prompt: "", audioTrack: 0, advOpen: false },
+      interpolate: { file: null, engine: "rife", model: "rife-v4.6", mult: 2, targetFps: 0, output: "h264", crf: 18, sensitivity: 15, gpu: "auto", uhd: "auto", frameFmt: "jpg", tta: false, cpuQuality: "balanced", advOpen: false },
+      upscale: { file: null, look: "natural", size: "2x", model: "auto", scale: 2, denoise: 50, denoiseCustom: false, grain: 0, grainCustom: false, imgFmt: "same", vcodec: "h264", speed: "quality", device: "auto", advOpen: false },
+      vocals: { file: null, stems: "2", aiModel: "vocals", saveWhich: "both", format: "wav", best: false, karaoke: false, device: "auto", advOpen: false },
+      bgremove: { file: null, method: "ai", model: "silueta", vmodel: "rvm", bgMode: "transparent", bgColor: "#ffffff", keyColor: "#00ff00", similarity: 30, blend: 10, device: "auto", vfmt: "mov", advOpen: false },
       erase: { file: null, brushSize: 36, mode: "paint", outFmt: "same", strokes: [], loadedImg: null },
     };
   }
@@ -198,28 +198,94 @@ export function renderInterpolate(ws) {
           <div>
             <label class="field-label" for="ip-tfps">${esc(tOr("interp.or_fps", "Or target FPS"))}</label>
             <select id="ip-tfps" class="line-select" style="width:100%">
-              <option value="0" ${ip.targetFps === 0 ? "selected" : ""}>Use multiplier</option>
-              <option value="60" ${ip.targetFps === 60 ? "selected" : ""}>60 fps</option>
-              <option value="90" ${ip.targetFps === 90 ? "selected" : ""}>90 fps</option>
-              <option value="120" ${ip.targetFps === 120 ? "selected" : ""}>120 fps</option>
-              <option value="144" ${ip.targetFps === 144 ? "selected" : ""}>144 fps</option>
-              <option value="240" ${ip.targetFps === 240 ? "selected" : ""}>240 fps</option>
+              <option value="0" ${ip.targetFps === 0 ? "selected" : ""}>${esc(tOr("interp.t.mult", "Use multiplier"))}</option>
+              ${[48, 50, 60, 90, 100, 120, 144, 165, 240].map((fv) => `<option value="${fv}" ${ip.targetFps === fv ? "selected" : ""}>${fv} fps</option>`).join("")}
             </select>
           </div>
           <div>
             <label class="field-label" for="ip-out">${esc(tOr("interp.output", "Output"))}</label>
             <select id="ip-out" class="line-select" style="width:100%">
               <option value="h264" ${ip.output === "h264" ? "selected" : ""}>MP4 · H.264</option>
-              <option value="hevc" ${ip.output === "hevc" ? "selected" : ""}>MP4 · H.265</option>
+              <option value="hevc" ${ip.output === "hevc" ? "selected" : ""}>MP4 · H.265 / HEVC</option>
+              <option value="prores" ${ip.output === "prores" ? "selected" : ""}>MOV · Apple ProRes 422 HQ</option>
+              <option value="vp9" ${ip.output === "vp9" ? "selected" : ""}>WebM · VP9</option>
             </select>
           </div>
         </div>
 
-        <span class="field-label">${esc(tOr("interp.quality", "Quality"))}</span>
-        <div class="row-inline" style="gap:20px">
-          <input type="range" id="ip-crf" class="range-slider" min="12" max="28" value="${ip.crf}" style="flex:0 1 320px" />
-          <span class="muted-text mono" id="ip-crfv" style="font-size:12.2px">CRF ${ip.crf}</span>
-        </div>
+        ${ip.output !== "prores" ? `
+          <span class="field-label">${esc(tOr("interp.quality", "Quality"))}</span>
+          <div class="row-inline" style="gap:20px">
+            <input type="range" id="ip-crf" class="range-slider" min="10" max="32" value="${ip.crf}" style="flex:0 1 320px" />
+            <span class="muted-text mono" id="ip-crfv" style="font-size:12.2px">CRF ${ip.crf}</span>
+          </div>` : `<p class="muted-text" style="margin:0;font-size:11.8px">ProRes 422 HQ uses constant visually lossless bitrate (no CRF).</p>`}
+
+        ${f ? (() => {
+          const sf = f.fps > 1 ? f.fps : 30;
+          const tf = ip.targetFps > 0 ? ip.targetFps : Math.min(240, Math.round(sf * ip.mult));
+          const estF = f.duration > 0 ? Math.round(f.duration * tf) : 0;
+          return `<p class="muted-text mono" style="margin:12px 0 0;font-size:11.6px">${sf.toFixed(1).replace(/\.0$/, "")} fps → ${tf} fps${estF ? ` · ~${estF.toLocaleString()} frames` : ""}</p>`;
+        })() : ""}
+
+        ${advDetailsHtml(
+          tOr("common.advanced", "Advanced"),
+          ip.engine === "rife" ? `
+            <div class="form-grid-2" style="margin-bottom:14px">
+              <div>
+                <label class="field-label" for="ip-mdl">${esc(tOr("interp.model", "RIFE model"))}</label>
+                <select id="ip-mdl" class="line-select" style="width:100%">
+                  <option value="rife-v4.6" ${ip.model === "rife-v4.6" ? "selected" : ""}>${esc(tOr("interp.m.v46", "RIFE v4.6 (recommended, cleanest)"))}</option>
+                  <option value="rife-v4" ${ip.model === "rife-v4" ? "selected" : ""}>${esc(tOr("interp.m.v4", "RIFE v4 (fast classic)"))}</option>
+                  ${(inv?.rife_models || []).filter((m) => m !== "rife-v4.6" && m !== "rife-v4").map((m) => `<option value="${esc(m)}" ${ip.model === m ? "selected" : ""}>${esc(m)}</option>`).join("")}
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="ip-gpu">${esc(tOr("interp.gpu", "Vulkan device"))}</label>
+                <select id="ip-gpu" class="line-select" style="width:100%">
+                  <option value="auto" ${ip.gpu === "auto" ? "selected" : ""}>${esc(tOr("enc.auto_short", "Auto"))}</option>
+                  <option value="0" ${ip.gpu === "0" ? "selected" : ""}>GPU 0 (primary)</option>
+                  <option value="1" ${ip.gpu === "1" ? "selected" : ""}>GPU 1 (secondary)</option>
+                  <option value="-1" ${ip.gpu === "-1" ? "selected" : ""}>${esc(tOr("interp.gpu_cpu", "CPU fallback (-1)"))}</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="ip-uhd">${esc(tOr("interp.uhd", "UHD / 4K mode (-u)"))}</label>
+                <select id="ip-uhd" class="line-select" style="width:100%">
+                  <option value="auto" ${ip.uhd === "auto" ? "selected" : ""}>${esc(tOr("enc.auto_short", "Auto (≥ 4K)"))}</option>
+                  <option value="on" ${ip.uhd === "on" ? "selected" : ""}>${esc(tOr("interp.on", "On"))}</option>
+                  <option value="off" ${ip.uhd === "off" ? "selected" : ""}>${esc(tOr("interp.off", "Off"))}</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="ip-ffmt">${esc(tOr("interp.frames", "Temp frame format"))}</label>
+                <select id="ip-ffmt" class="line-select" style="width:100%">
+                  <option value="jpg" ${ip.frameFmt === "jpg" ? "selected" : ""}>${esc(tOr("interp.ff.jpg", "JPG (fast, smaller temp)"))}</option>
+                  <option value="png" ${ip.frameFmt === "png" ? "selected" : ""}>${esc(tOr("interp.ff.png", "PNG (lossless, larger temp)"))}</option>
+                </select>
+              </div>
+            </div>
+            <div style="margin-bottom:14px">
+              <div class="row-inline" style="justify-content:space-between;max-width:380px;margin-bottom:4px">
+                <span class="field-label" style="margin:0">${esc(tOr("interp.sens", "Scene cut sensitivity"))}</span>
+                <span class="mono muted-text" id="ip-sensv" style="font-size:11.6px">${ip.sensitivity === 0 ? esc(tOr("interp.sens_off", "Off")) : `${ip.sensitivity}%`}</span>
+              </div>
+              <input type="range" id="ip-sens" class="range-slider" min="0" max="100" value="${ip.sensitivity}" style="max-width:380px;width:100%" />
+            </div>
+            <div class="v3-toggle-stack">
+              ${toggleRowHtml("ip-tta", tOr("interp.tta", "TTA quality ensemble (-x · sharper, ~2× slower)"), Boolean(ip.tta))}
+            </div>
+          ` : `
+            <div style="max-width:320px">
+              <label class="field-label" for="ip-cq">${esc(tOr("interp.cpu_quality", "CPU interpolation quality"))}</label>
+              <select id="ip-cq" class="line-select" style="width:100%">
+                <option value="fast" ${ip.cpuQuality === "fast" ? "selected" : ""}>${esc(tOr("interp.cq.fast", "Fast (frame blend)"))}</option>
+                <option value="balanced" ${ip.cpuQuality === "balanced" ? "selected" : ""}>${esc(tOr("interp.cq.balanced", "Balanced (MCI bidirectional)"))}</option>
+                <option value="best" ${ip.cpuQuality === "best" ? "selected" : ""}>${esc(tOr("interp.cq.best", "Best (8px fine search, slow)"))}</option>
+              </select>
+            </div>
+          `,
+          Boolean(ip.advOpen)
+        )}
       </div>
 
       <div class="page-primary-row" data-morph="primary">
@@ -239,19 +305,38 @@ export function renderInterpolate(ws) {
   document.getElementById("ip-clr")?.addEventListener("click", () => { ip.file = null; hooks.renderPage(); });
   ws.querySelectorAll("[data-ie]").forEach((b) => b.addEventListener("click", () => { ip.engine = b.dataset.ie; sounds.click(); hooks.renderPage(); }));
   ws.querySelectorAll("[data-im]").forEach((b) => b.addEventListener("click", () => { ip.mult = Number(b.dataset.im); ip.targetFps = 0; sounds.click(); hooks.renderPage(); }));
-  document.getElementById("ip-tfps").addEventListener("change", (e) => { ip.targetFps = Number(e.target.value); });
-  document.getElementById("ip-out").addEventListener("change", (e) => { ip.output = e.target.value; });
-  document.getElementById("ip-crf").addEventListener("input", (e) => {
+  ws.querySelector("details.adv-details")?.addEventListener("toggle", (e) => { ip.advOpen = e.target.open; });
+  document.getElementById("ip-tfps").addEventListener("change", (e) => { ip.targetFps = Number(e.target.value); hooks.renderPage(); });
+  document.getElementById("ip-out").addEventListener("change", (e) => { ip.output = e.target.value; hooks.renderPage(); });
+  document.getElementById("ip-crf")?.addEventListener("input", (e) => {
     ip.crf = Number(e.target.value);
-    document.getElementById("ip-crfv").textContent = `CRF ${ip.crf}`;
+    const el = document.getElementById("ip-crfv");
+    if (el) el.textContent = `CRF ${ip.crf}`;
   });
+  document.getElementById("ip-mdl")?.addEventListener("change", (e) => { ip.model = e.target.value; });
+  document.getElementById("ip-gpu")?.addEventListener("change", (e) => { ip.gpu = e.target.value; });
+  document.getElementById("ip-uhd")?.addEventListener("change", (e) => { ip.uhd = e.target.value; });
+  document.getElementById("ip-ffmt")?.addEventListener("change", (e) => { ip.frameFmt = e.target.value; });
+  document.getElementById("ip-cq")?.addEventListener("change", (e) => { ip.cpuQuality = e.target.value; });
+  document.getElementById("ip-sens")?.addEventListener("input", (e) => {
+    ip.sensitivity = Number(e.target.value);
+    const el = document.getElementById("ip-sensv");
+    if (el) el.textContent = ip.sensitivity === 0 ? tOr("interp.sens_off", "Off") : `${ip.sensitivity}%`;
+  });
+  document.getElementById("ip-tta")?.addEventListener("click", () => { ip.tta = !ip.tta; ip.advOpen = true; sounds.toggle(ip.tta); hooks.renderPage(); });
   document.getElementById("ip-info")?.addEventListener("click", () => showToast("Place rife-ncnn-vulkan in %APPDATA%\\AmaraSuite\\rife"));
   document.getElementById("ip-go").addEventListener("click", () => {
     if (!ip.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
     const srcFps = ip.file.fps > 1 ? ip.file.fps : 30;
     const tfps = ip.targetFps > 0 ? ip.targetFps : Math.min(240, Math.round(srcFps * ip.mult));
     executeToolJob("interpolate", ip.file.name, "start_interpolate", (jid) => ({
-      req: { job_id: jid, path: ip.file.path, target_fps: tfps, engine: ip.engine, model: ip.model },
+      req: {
+        job_id: jid, path: ip.file.path, target_fps: tfps, engine: ip.engine, model: ip.model,
+        output: ip.output, crf: ip.crf,
+        gpu: ip.gpu === "auto" ? null : Number(ip.gpu),
+        uhd: ip.uhd, frame_fmt: ip.frameFmt, tta: Boolean(ip.tta),
+        sensitivity: ip.sensitivity, cpu_quality: ip.cpuQuality,
+      },
     }));
   });
 
@@ -310,16 +395,67 @@ export function renderUpscale(ws) {
         ${advDetailsHtml(
           tOr("common.advanced", "Advanced"),
           `
-          <div style="margin-bottom:14px">
-            <label class="field-label" for="up-m">Real-ESRGAN model override</label>
-            <select id="up-m" class="line-select" style="width:100%;max-width:360px">
-              <option value="up_general" ${u.model === "up_general" ? "selected" : ""}>General x4v3 (fast photo/video)</option>
-              <option value="up_x4plus" ${u.model === "up_x4plus" ? "selected" : ""}>x4plus (highest photo detail)</option>
-              <option value="up_anime_video" ${u.model === "up_anime_video" ? "selected" : ""}>AnimeVideo v3 (fast anime)</option>
-              <option value="up_anime_6b" ${u.model === "up_anime_6b" ? "selected" : ""}>Anime 6B (illustration)</option>
-            </select>
+          <div class="form-grid-2" style="margin-bottom:14px">
+            <div>
+              <label class="field-label" for="up-m">${esc(tOr("up.model", "Real-ESRGAN model"))}</label>
+              <select id="up-m" class="line-select" style="width:100%">
+                <option value="auto" ${u.model === "auto" ? "selected" : ""}>${esc(tOr("up.m.auto", "Automatic (from look preset)"))}</option>
+                <option value="up_general" ${u.model === "up_general" ? "selected" : ""}>${esc(tOr("up.m.up_general", "General x4v3 (fast photo/video)"))}</option>
+                <option value="up_anime_video" ${u.model === "up_anime_video" ? "selected" : ""}>${esc(tOr("up.m.up_anime_video", "AnimeVideo v3 (fast anime)"))}</option>
+                <option value="up_x4plus" ${u.model === "up_x4plus" ? "selected" : ""}>${esc(tOr("up.m.up_x4plus", "x4plus (highest photo detail)"))}</option>
+                <option value="up_anime_6b" ${u.model === "up_anime_6b" ? "selected" : ""}>${esc(tOr("up.m.up_anime_6b", "Anime 6B (illustration)"))}</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="up-spd">${esc(tOr("up.speed", "Speed / quality"))}</label>
+              <select id="up-spd" class="line-select" style="width:100%">
+                <option value="quality" ${(u.speed || "quality") === "quality" ? "selected" : ""}>${esc(tOr("up.sp.quality", "Best quality (Lanczos + medium)"))}</option>
+                <option value="fast" ${u.speed === "fast" ? "selected" : ""}>${esc(tOr("up.sp.fast", "Fast (bilinear + veryfast)"))}</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="up-ifmt">${esc(tOr("up.img_fmt", "Image format"))}</label>
+              <select id="up-ifmt" class="line-select" style="width:100%">
+                <option value="same" ${(u.imgFmt || "same") === "same" ? "selected" : ""}>${esc(tOr("up.f.same", "Same as input"))}</option>
+                <option value="png" ${u.imgFmt === "png" ? "selected" : ""}>PNG</option>
+                <option value="jpg" ${u.imgFmt === "jpg" ? "selected" : ""}>JPG</option>
+                <option value="webp" ${u.imgFmt === "webp" ? "selected" : ""}>WebP</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="up-vc">${esc(tOr("up.vcodec", "Video codec"))}</label>
+              <select id="up-vc" class="line-select" style="width:100%">
+                <option value="h264" ${(u.vcodec || "h264") === "h264" ? "selected" : ""}>H.264 (MP4)</option>
+                <option value="hevc" ${u.vcodec === "hevc" ? "selected" : ""}>H.265 / HEVC (MP4)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="up-dev">${esc(tOr("sub.device", "Device"))}</label>
+              <select id="up-dev" class="line-select" style="width:100%">
+                <option value="auto" ${(u.device || "auto") === "auto" ? "selected" : ""}>${esc(tOr("sub.dev.auto", "Automatic (GPU DirectML)"))}</option>
+                <option value="cpu" ${u.device === "cpu" ? "selected" : ""}>${esc(tOr("sub.dev.cpu", "CPU only"))}</option>
+              </select>
+            </div>
           </div>
-          ${modelListHtml("upscale")}`
+
+          <div class="lut-sliders" style="margin-bottom:14px">
+            <div class="lut-sl-row">
+              <div class="row-inline" style="justify-content:space-between;margin-bottom:4px">
+                <span class="muted-text" style="font-size:11.8px">${esc(tOr("up.denoise", "Denoise strength (wdn blend)"))}</span>
+                <span class="mono" id="up-dnv" style="font-size:11.2px">${u.denoise ?? 50}%</span>
+              </div>
+              <input type="range" id="up-dn" class="range-slider" min="0" max="100" value="${u.denoise ?? 50}" style="width:100%" />
+            </div>
+            <div class="lut-sl-row">
+              <div class="row-inline" style="justify-content:space-between;margin-bottom:4px">
+                <span class="muted-text" style="font-size:11.8px">${esc(tOr("up.grain", "Film grain"))}</span>
+                <span class="mono" id="up-grv" style="font-size:11.2px">${u.grain ?? 0}</span>
+              </div>
+              <input type="range" id="up-gr" class="range-slider" min="0" max="15" value="${u.grain ?? 0}" style="width:100%" />
+            </div>
+          </div>
+          ${modelListHtml("upscale")}`,
+          Boolean(u.advOpen)
         )}
 
         <p class="muted-text" style="margin:14px 0 0;font-size:12px">The AI model downloads once on first use (9.3 MB). After that it works offline.</p>
@@ -340,11 +476,14 @@ export function renderUpscale(ws) {
     if (info) { u.file = info; sounds.drop(); hooks.renderPage(); }
   });
   document.getElementById("up-clr")?.addEventListener("click", () => { u.file = null; hooks.renderPage(); });
+  const lookDefaults = { natural: [50, 0], cinematic: [70, 5], anime: [100, 0], grain: [0, 7], detail: [60, 0] };
+  ws.querySelector("details.adv-details")?.addEventListener("toggle", (e) => { u.advOpen = e.target.open; });
   ws.querySelectorAll("[data-ul]").forEach((b) => {
     b.addEventListener("click", () => {
       u.look = b.dataset.ul;
-      const found = looks.find((x) => x[0] === u.look);
-      if (found) u.model = found[2];
+      const [dd, dg] = lookDefaults[u.look] || [50, 0];
+      if (!u.denoiseCustom) u.denoise = dd;
+      if (!u.grainCustom) u.grain = dg;
       sounds.click();
       hooks.renderPage();
     });
@@ -359,10 +498,31 @@ export function renderUpscale(ws) {
     });
   });
   document.getElementById("up-m")?.addEventListener("change", (e) => { u.model = e.target.value; });
+  document.getElementById("up-spd")?.addEventListener("change", (e) => { u.speed = e.target.value; });
+  document.getElementById("up-ifmt")?.addEventListener("change", (e) => { u.imgFmt = e.target.value; });
+  document.getElementById("up-vc")?.addEventListener("change", (e) => { u.vcodec = e.target.value; });
+  document.getElementById("up-dev")?.addEventListener("change", (e) => { u.device = e.target.value; });
+  document.getElementById("up-dn")?.addEventListener("input", (e) => {
+    u.denoise = Number(e.target.value); u.denoiseCustom = true;
+    const el = document.getElementById("up-dnv"); if (el) el.textContent = `${u.denoise}%`;
+  });
+  document.getElementById("up-gr")?.addEventListener("input", (e) => {
+    u.grain = Number(e.target.value); u.grainCustom = true;
+    const el = document.getElementById("up-grv"); if (el) el.textContent = String(u.grain);
+  });
   document.getElementById("up-go").addEventListener("click", () => {
     if (!u.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    const effModel = u.model === "auto" ? (curLook[2] || "up_general") : u.model;
     executeToolJob("upscale", u.file.name, "start_onnx_task", (jid) => ({
-      req: { job_id: jid, tool: "upscale", path: u.file.path, model: u.model, scale: u.scale, preset: u.look },
+      req: {
+        job_id: jid, tool: "upscale", path: u.file.path, model: effModel, scale: u.scale, preset: u.look,
+        denoise: u.denoiseCustom ? (u.denoise / 100) : null,
+        grain: u.grainCustom ? u.grain : null,
+        out_fmt: u.imgFmt || "same",
+        vcodec: u.vcodec || "h264",
+        speed: u.speed || "quality",
+        device: u.device || "auto",
+      },
     }));
   });
 
@@ -437,19 +597,28 @@ export function renderSubtitles(ws) {
           <div>
             <label class="field-label" for="sub-len">${esc(tOr("sub.length", "Subtitle length"))}</label>
             <select id="sub-len" class="line-select" style="width:100%">
-              <option value="natural" ${s.subLen === "natural" ? "selected" : ""}>Natural sentences</option>
-              <option value="short" ${s.subLen === "short" ? "selected" : ""}>Short (Reels / Shorts)</option>
+              <option value="natural" ${s.subLen === "natural" ? "selected" : ""}>${esc(tOr("sub.len.natural", "Natural sentences"))}</option>
+              <option value="short" ${s.subLen === "short" ? "selected" : ""}>${esc(tOr("sub.len.short", "Short (Reels / Shorts)"))}</option>
+              <option value="word" ${s.subLen === "word" ? "selected" : ""}>${esc(tOr("sub.len.word", "Word by word"))}</option>
             </select>
           </div>
           <div>
-            <label class="field-label" for="sub-out">${esc(tOr("sub.add_to_video", "Add to video"))}</label>
+            <label class="field-label" for="sub-out">${esc(tOr("sub.embed", "Add to video"))}</label>
             <select id="sub-out" class="line-select" style="width:100%">
-              <option value="srt" ${s.outMode === "srt" ? "selected" : ""}>Subtitle file only (SRT)</option>
+              <option value="srt" ${s.outMode === "srt" ? "selected" : ""}>${esc(tOr("sub.embed.none", "Subtitle file only (SRT)"))}</option>
+              <option value="soft" ${s.outMode === "soft" ? "selected" : ""}>${esc(tOr("sub.embed.soft", "Embed soft subtitle track (MKV)"))}</option>
+              <option value="burn" ${s.outMode === "burn" ? "selected" : ""}>${esc(tOr("sub.embed.burn", "Burn into video (MP4)"))}</option>
               <option value="vtt" ${s.outMode === "vtt" ? "selected" : ""}>WebVTT file (VTT)</option>
               <option value="txt" ${s.outMode === "txt" ? "selected" : ""}>Plain transcript (TXT)</option>
-              <option value="burn" ${s.outMode === "burn" ? "selected" : ""}>Burn into video (MP4)</option>
             </select>
           </div>
+          ${f?.audio_tracks?.length > 1 ? `
+            <div>
+              <label class="field-label" for="sub-trk">${esc(tOr("sub.track", "Audio track"))}</label>
+              <select id="sub-trk" class="line-select" style="width:100%">
+                ${f.audio_tracks.map((tr) => `<option value="${tr.index}" ${s.audioTrack === tr.index ? "selected" : ""}>${tr.index + 1}. ${(tr.lang || "und").toUpperCase()} · ${(tr.codec || "?").toUpperCase()}${tr.title ? ` · ${esc(tr.title)}` : ""}</option>`).join("")}
+              </select>
+            </div>` : ""}
         </div>
 
         <p class="muted-text" style="margin:16px 0 12px;font-size:12px">This model downloads on first use (${sizeLabels[s.model] || "181.3 MB"}).</p>
@@ -458,8 +627,26 @@ export function renderSubtitles(ws) {
 
         ${advDetailsHtml(
           tOr("common.advanced", "Advanced"),
-          `<div style="margin-bottom:12px">${toggleRowHtml("sub-gpu", tOr("enc.auto", "Automatic (GPU if available)"), s.useGpu)}</div>
-           ${modelListHtml("subtitles")}`
+          `<div class="v3-toggle-stack" style="margin-bottom:14px">
+             ${toggleRowHtml("sub-vad", tOr("sub.vad", "Filter silence / noise (VAD)"), Boolean(s.vad))}
+             ${toggleRowHtml("sub-vtt", tOr("sub.fmt.vtt", "Also save WebVTT (.vtt)"), Boolean(s.alsoVtt))}
+             ${toggleRowHtml("sub-txt", tOr("sub.fmt.txt", "Also save plain text (.txt)"), Boolean(s.alsoTxt))}
+           </div>
+           <div class="form-grid-2" style="margin-bottom:14px">
+             <div>
+               <label class="field-label" for="sub-dev">${esc(tOr("sub.device", "Device"))}</label>
+               <select id="sub-dev" class="line-select" style="width:100%">
+                 <option value="auto" ${s.useGpu ? "selected" : ""}>${esc(tOr("sub.dev.auto", "Automatic (CUDA GPU if ready)"))}</option>
+                 <option value="cpu" ${!s.useGpu ? "selected" : ""}>${esc(tOr("sub.dev.cpu", "CPU only"))}</option>
+               </select>
+             </div>
+             <div>
+               <label class="field-label" for="sub-pr">${esc(tOr("sub.prompt", "Custom prompt / names"))}</label>
+               <input type="text" id="sub-pr" class="line-input" value="${esc(s.prompt || "")}" placeholder="${esc(tOr("sub.prompt_ph", "Brand names, jargon, speaker hints…"))}" style="width:100%" />
+             </div>
+           </div>
+           ${modelListHtml("subtitles")}`,
+          Boolean(s.advOpen)
         )}
       </div>
 
@@ -482,13 +669,24 @@ export function renderSubtitles(ws) {
   document.getElementById("sub-l").addEventListener("change", (e) => { s.lang = e.target.value; });
   document.getElementById("sub-len").addEventListener("change", (e) => { s.subLen = e.target.value; });
   document.getElementById("sub-out").addEventListener("change", (e) => { s.outMode = e.target.value; });
+  ws.querySelector("details.adv-details")?.addEventListener("toggle", (e) => { s.advOpen = e.target.open; });
+  document.getElementById("sub-trk")?.addEventListener("change", (e) => { s.audioTrack = Number(e.target.value) || 0; });
   document.getElementById("sub-tr").addEventListener("click", () => { s.translate = !s.translate; sounds.toggle(s.translate); hooks.renderPage(); });
-  document.getElementById("sub-gpu")?.addEventListener("click", () => { s.useGpu = !s.useGpu; sounds.toggle(s.useGpu); hooks.renderPage(); });
+  document.getElementById("sub-vad")?.addEventListener("click", () => { s.vad = !s.vad; s.advOpen = true; sounds.toggle(s.vad); hooks.renderPage(); });
+  document.getElementById("sub-vtt")?.addEventListener("click", () => { s.alsoVtt = !s.alsoVtt; s.advOpen = true; sounds.toggle(s.alsoVtt); hooks.renderPage(); });
+  document.getElementById("sub-txt")?.addEventListener("click", () => { s.alsoTxt = !s.alsoTxt; s.advOpen = true; sounds.toggle(s.alsoTxt); hooks.renderPage(); });
+  document.getElementById("sub-dev")?.addEventListener("change", (e) => { s.useGpu = e.target.value !== "cpu"; });
+  document.getElementById("sub-pr")?.addEventListener("input", (e) => { s.prompt = e.target.value; });
 
   document.getElementById("sub-go").addEventListener("click", () => {
     if (!s.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
     executeToolJob("subtitles", s.file.name, "start_subtitles", (jid) => ({
-      req: { job_id: jid, path: s.file.path, model_id: s.model, language: s.lang, output_mode: s.outMode, translate: s.translate, use_gpu: s.useGpu },
+      req: {
+        job_id: jid, path: s.file.path, model_id: s.model, language: s.lang, output_mode: s.outMode,
+        translate: s.translate, use_gpu: s.useGpu,
+        sub_length: s.subLen, also_vtt: Boolean(s.alsoVtt), also_txt: Boolean(s.alsoTxt),
+        vad: Boolean(s.vad), prompt: (s.prompt || "").trim(), audio_track: s.audioTrack || 0,
+      },
     }));
   });
 
@@ -547,11 +745,23 @@ export function renderVocals(ws) {
           </div>
         </div>
 
-        ${toggleRowHtml("vc-best", "Best quality", v.best)}
+        ${toggleRowHtml("vc-best", tOr("voc.best", "Best quality"), v.best)}
+        ${f?.has_video ? `<div style="margin-top:8px">${toggleRowHtml("vc-kar", tOr("voc.karaoke", "Also export karaoke video (original video + instrumental)"), Boolean(v.karaoke))}</div>` : ""}
         <p class="muted-text" style="margin:8px 0 4px;font-size:12px">Cleaner split with less background hiss. A little slower on a graphics card, about twice as long on the CPU.</p>
         <p class="muted-text" style="margin:0;font-size:12px">The AI model downloads once on first use (63.7 MB). After that it works offline.</p>
 
-        ${advDetailsHtml(tOr("common.advanced", "Advanced"), modelListHtml("vocals"))}
+        ${advDetailsHtml(
+          tOr("common.advanced", "Advanced"),
+          `<div style="max-width:300px;margin-bottom:14px">
+             <label class="field-label" for="vc-dev">${esc(tOr("sub.device", "Device"))}</label>
+             <select id="vc-dev" class="line-select" style="width:100%">
+               <option value="auto" ${(v.device || "auto") === "auto" ? "selected" : ""}>${esc(tOr("sub.dev.auto", "Automatic (GPU DirectML)"))}</option>
+               <option value="cpu" ${v.device === "cpu" ? "selected" : ""}>${esc(tOr("sub.dev.cpu", "CPU only"))}</option>
+             </select>
+           </div>
+           ${modelListHtml("vocals")}`,
+          Boolean(v.advOpen)
+        )}
       </div>
 
       <div class="page-primary-row" data-morph="primary">
@@ -573,7 +783,10 @@ export function renderVocals(ws) {
   document.getElementById("vc-m").addEventListener("change", (e) => { v.aiModel = e.target.value; });
   document.getElementById("vc-w").addEventListener("change", (e) => { v.saveWhich = e.target.value; });
   document.getElementById("vc-f").addEventListener("change", (e) => { v.format = e.target.value; });
+  ws.querySelector("details.adv-details")?.addEventListener("toggle", (e) => { v.advOpen = e.target.open; });
   document.getElementById("vc-best").addEventListener("click", () => { v.best = !v.best; sounds.toggle(v.best); hooks.renderPage(); });
+  document.getElementById("vc-kar")?.addEventListener("click", () => { v.karaoke = !v.karaoke; sounds.toggle(v.karaoke); hooks.renderPage(); });
+  document.getElementById("vc-dev")?.addEventListener("change", (e) => { v.device = e.target.value; });
   document.getElementById("vc-go").addEventListener("click", () => {
     if (!v.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
     executeToolJob("vocals", v.file.name, "start_onnx_task", (jid) => ({
@@ -586,6 +799,8 @@ export function renderVocals(ws) {
         save_which: v.saveWhich,
         format: v.format,
         best_quality: Boolean(v.best),
+        karaoke: Boolean(v.karaoke),
+        device: v.device || "auto",
       },
     }));
   });
@@ -646,7 +861,18 @@ export function renderEnhance(ws) {
         ${toggleRowHtml("enh-norm", "Level loudness (podcast / YouTube standard)", e.normalize)}
         <p class="muted-text" style="margin:10px 0 0;font-size:12px">The AI model downloads once on first use (25.7 MB). After that it works offline.</p>
 
-        ${advDetailsHtml(tOr("common.advanced", "Advanced"), modelListHtml("enhance"))}
+        ${advDetailsHtml(
+          tOr("common.advanced", "Advanced"),
+          `<div style="max-width:300px;margin-bottom:14px">
+             <label class="field-label" for="enh-dev">${esc(tOr("sub.device", "Device (De-reverb ONNX)"))}</label>
+             <select id="enh-dev" class="line-select" style="width:100%">
+               <option value="auto" ${(e.device || "auto") === "auto" ? "selected" : ""}>${esc(tOr("sub.dev.auto", "Automatic (GPU DirectML)"))}</option>
+               <option value="cpu" ${e.device === "cpu" ? "selected" : ""}>${esc(tOr("sub.dev.cpu", "CPU only"))}</option>
+             </select>
+           </div>
+           ${modelListHtml("enhance")}`,
+          Boolean(e.advOpen)
+        )}
       </div>
 
       <div class="page-primary-row" data-morph="primary">
@@ -668,10 +894,12 @@ export function renderEnhance(ws) {
   ws.querySelectorAll("[data-es]").forEach((b) => b.addEventListener("click", () => { e.strength = b.dataset.es; sounds.click(); hooks.renderPage(); }));
   document.getElementById("enh-fmt").addEventListener("change", (ev) => { e.format = ev.target.value; });
   document.getElementById("enh-norm").addEventListener("click", () => { e.normalize = !e.normalize; sounds.toggle(e.normalize); hooks.renderPage(); });
+  ws.querySelector("details.adv-details")?.addEventListener("toggle", (ev) => { e.advOpen = ev.target.open; });
+  document.getElementById("enh-dev")?.addEventListener("change", (ev) => { e.device = ev.target.value; });
   document.getElementById("enh-go").addEventListener("click", () => {
     if (!e.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
     executeToolJob("enhance", e.file.name, "start_enhance", (jid) => ({
-      req: { job_id: jid, path: e.file.path, mode: e.cleanMode, strength: e.strength, format: e.format, normalize: e.normalize },
+      req: { job_id: jid, path: e.file.path, mode: e.cleanMode, strength: e.strength, format: e.format, normalize: e.normalize, device: e.device || "auto" },
     }));
   });
 
@@ -709,18 +937,20 @@ export function renderBgRemove(ws) {
 
         <div class="form-grid-2">
           <div>
-            <label class="field-label" for="bg-m">AI quality (photos)</label>
+            <label class="field-label" for="bg-m">${esc(tOr("bg.quality", "AI quality (photos)"))}</label>
             <select id="bg-m" class="line-select" style="width:100%">
-              <option value="modnet" ${b.model === "modnet" ? "selected" : ""}>Fast (25 MB · MODNet)</option>
-              <option value="isnet" ${b.model === "isnet" ? "selected" : ""}>Balanced (170 MB · IS-Net)</option>
-              <option value="birefnet" ${b.model === "birefnet" ? "selected" : ""}>Best hair / fine detail (BiRefNet Lite)</option>
+              <option value="silueta" ${b.model === "silueta" ? "selected" : ""}>${esc(tOr("bg.q.silueta", "Fast general (42 MB · Silueta)"))}</option>
+              <option value="modnet" ${b.model === "modnet" ? "selected" : ""}>Fast portraits (25 MB · MODNet)</option>
+              <option value="isnet" ${b.model === "isnet" ? "selected" : ""}>${esc(tOr("bg.q.isnet", "High detail (170 MB · IS-Net)"))}</option>
+              <option value="birefnet" ${b.model === "birefnet" ? "selected" : ""}>${esc(tOr("bg.q.birefnet", "Best hair / fine edges (BiRefNet Lite · CPU)"))}</option>
             </select>
           </div>
           <div>
-            <label class="field-label" for="bg-vm">AI model (videos)</label>
+            <label class="field-label" for="bg-vm">${esc(tOr("bg.vquality", "AI model (videos)"))}</label>
             <select id="bg-vm" class="line-select" style="width:100%">
-              <option value="rvm" ${b.vmodel === "rvm" ? "selected" : ""}>People · Smooth video (RVM, best)</option>
-              <option value="modnet" ${b.vmodel === "modnet" ? "selected" : ""}>Fast portrait (MODNet)</option>
+              <option value="rvm" ${b.vmodel === "rvm" ? "selected" : ""}>${esc(tOr("bg.vq.rvm", "Smooth video (RVM, flicker-free)"))}</option>
+              <option value="modnet" ${b.vmodel === "modnet" ? "selected" : ""}>${esc(tOr("bg.vq.modnet", "People portrait (MODNet)"))}</option>
+              <option value="isnet" ${b.vmodel === "isnet" ? "selected" : ""}>${esc(tOr("bg.vq.isnet", "Any subject / object (IS-Net)"))}</option>
             </select>
           </div>
           <div>
@@ -740,16 +970,49 @@ export function renderBgRemove(ws) {
           </div>
         </div>
 
-        ${
-          b.bgMode === "color" || b.method === "custom"
-            ? `<div class="row-inline" style="margin-top:16px">
-                 <label class="field-label" for="bg-col" style="margin:0">${esc(t("bg.color"))}</label>
-                 <input type="color" id="bg-col" value="${esc(b.bgColor)}" style="width:42px;height:28px;border:1px solid var(--line);background:transparent;border-radius:6px" />
-               </div>`
-            : ""
-        }
+        ${b.method !== "ai" ? `
+          <div class="lut-sliders" style="margin-top:16px">
+            <div class="lut-sl-row">
+              <div class="row-inline" style="justify-content:space-between;margin-bottom:4px">
+                <span class="muted-text" style="font-size:11.8px">${esc(tOr("bg.similarity", "Key similarity"))}</span>
+                <span class="mono" id="bg-simv" style="font-size:11.2px">${b.similarity ?? 30}%</span>
+              </div>
+              <input type="range" id="bg-sim" class="range-slider" min="5" max="70" value="${b.similarity ?? 30}" style="width:100%" />
+            </div>
+            <div class="lut-sl-row">
+              <div class="row-inline" style="justify-content:space-between;margin-bottom:4px">
+                <span class="muted-text" style="font-size:11.8px">${esc(tOr("bg.blend", "Edge softness / blend"))}</span>
+                <span class="mono" id="bg-bldv" style="font-size:11.2px">${b.blend ?? 10}%</span>
+              </div>
+              <input type="range" id="bg-bld" class="range-slider" min="0" max="40" value="${b.blend ?? 10}" style="width:100%" />
+            </div>
+          </div>` : ""}
 
-        ${advDetailsHtml(tOr("common.advanced", "Advanced"), modelListHtml("bgremove"))}
+        <div class="row-inline" style="gap:20px;margin-top:14px;flex-wrap:wrap">
+          ${b.method === "custom" ? `
+            <div class="row-inline" style="gap:8px">
+              <label class="field-label" for="bg-kcol" style="margin:0">${esc(tOr("bg.key", "Key color to remove"))}</label>
+              <input type="color" id="bg-kcol" value="${esc(b.keyColor || "#00ff00")}" style="width:42px;height:28px;border:1px solid var(--line);background:transparent;border-radius:6px" />
+            </div>` : ""}
+          ${b.bgMode === "color" ? `
+            <div class="row-inline" style="gap:8px">
+              <label class="field-label" for="bg-col" style="margin:0">${esc(t("bg.color"))}</label>
+              <input type="color" id="bg-col" value="${esc(b.bgColor || "#ffffff")}" style="width:42px;height:28px;border:1px solid var(--line);background:transparent;border-radius:6px" />
+            </div>` : ""}
+        </div>
+
+        ${advDetailsHtml(
+          tOr("common.advanced", "Advanced"),
+          `<div style="max-width:300px;margin-bottom:14px">
+             <label class="field-label" for="bg-dev">${esc(tOr("sub.device", "Device"))}</label>
+             <select id="bg-dev" class="line-select" style="width:100%">
+               <option value="auto" ${(b.device || "auto") === "auto" ? "selected" : ""}>${esc(tOr("sub.dev.auto", "Automatic (GPU DirectML)"))}</option>
+               <option value="cpu" ${b.device === "cpu" ? "selected" : ""}>${esc(tOr("sub.dev.cpu", "CPU only"))}</option>
+             </select>
+           </div>
+           ${modelListHtml("bgremove")}`,
+          Boolean(b.advOpen)
+        )}
       </div>
 
       <div class="card">
@@ -779,7 +1042,18 @@ export function renderBgRemove(ws) {
   document.getElementById("bg-vm").addEventListener("change", (ev) => { b.vmodel = ev.target.value; });
   document.getElementById("bg-bg").addEventListener("change", (ev) => { b.bgMode = ev.target.value; hooks.renderPage(); });
   document.getElementById("bg-vf").addEventListener("change", (ev) => { b.vfmt = ev.target.value; });
+  ws.querySelector("details.adv-details")?.addEventListener("toggle", (ev) => { b.advOpen = ev.target.open; });
   document.getElementById("bg-col")?.addEventListener("input", (ev) => { b.bgColor = ev.target.value; });
+  document.getElementById("bg-kcol")?.addEventListener("input", (ev) => { b.keyColor = ev.target.value; });
+  document.getElementById("bg-dev")?.addEventListener("change", (ev) => { b.device = ev.target.value; });
+  document.getElementById("bg-sim")?.addEventListener("input", (ev) => {
+    b.similarity = Number(ev.target.value);
+    const el = document.getElementById("bg-simv"); if (el) el.textContent = `${b.similarity}%`;
+  });
+  document.getElementById("bg-bld")?.addEventListener("input", (ev) => {
+    b.blend = Number(ev.target.value);
+    const el = document.getElementById("bg-bldv"); if (el) el.textContent = `${b.blend}%`;
+  });
 
   const startBg = () => {
     if (!b.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
@@ -793,6 +1067,10 @@ export function renderBgRemove(ws) {
         model: mdl,
         bg_mode: b.bgMode,
         bg_color: b.bgColor,
+        key_color: b.keyColor || "#00ff00",
+        similarity: b.similarity ?? 30,
+        blend: b.blend ?? 10,
+        device: b.device || "auto",
         video_fmt: b.vfmt,
       },
     }));

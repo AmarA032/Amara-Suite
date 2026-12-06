@@ -716,6 +716,13 @@ pub struct BgRemoveParams {
     /// transparent | color | blur
     pub bg_mode: String,
     pub bg_color: String,
+    /// Chroma key hex color when `method == "custom"` (defaults to `bg_color` if empty)
+    pub key_color: String,
+    /// Chroma key similarity 0.05..=0.70 (default 0.30)
+    pub similarity: f32,
+    /// Chroma key blend 0.0..=0.40 (default 0.10)
+    pub blend: f32,
+    pub use_gpu: bool,
     /// mov | webm
     pub video_fmt: String,
     pub out_dir: String,
@@ -737,10 +744,14 @@ pub async fn run_bgremove_native(
     );
 
     let bg_rgb = parse_hex_rgb(&params.bg_color);
+    let custom_key = if params.key_color.trim().is_empty() { bg_rgb } else { parse_hex_rgb(&params.key_color) };
+    let sim = params.similarity.clamp(0.05, 0.70);
+    let bld = params.blend.clamp(0.0, 0.40);
+    let want_gpu = params.use_gpu;
     let key_rgb = match params.method.as_str() {
         "green" => Some([0u8, 255, 0]),
-        "blue" => Some([0u8, 0, 255]),
-        "custom" => Some(bg_rgb),
+        "blue" => Some([0u8, 71, 255]),
+        "custom" => Some(custom_key),
         _ => None,
     };
 
@@ -774,13 +785,13 @@ pub async fn run_bgremove_native(
             let (w, h) = (rgb.width() as usize, rgb.height() as usize);
 
             let (alpha, fg, dev) = if let Some(k) = key_rgb {
-                let (a, f) = chroma_key_frame(rgb.as_raw(), k, 0.30, 0.10);
+                let (a, f) = chroma_key_frame(rgb.as_raw(), k, sim, bld);
                 (a, f, "Chroma key".to_string())
             } else {
                 let dll = dll_opt.unwrap();
                 let mp = model_opt.unwrap();
                 let sp = seg_spec(&mdl_in);
-                let use_gpu = !sp.cpu_only;
+                let use_gpu = want_gpu && !sp.cpu_only;
                 let skey = format!("seg:{mdl_in}:{}", if use_gpu { "gpu" } else { "cpu" });
                 let (a, d) = with_file_session(&dll, &skey, &mp, use_gpu, |sess, d| {
                     Ok((infer_image_mask_sync(&rgb, &mdl_in, sess, false)?, d.to_string()))
@@ -1056,14 +1067,14 @@ pub async fn run_bgremove_native(
             stream_frames(
                 stdout, stdin, w, h, total_frames, want_alpha, &bg_mode, bg_rgb,
                 &app_c, &jid_c, &cancel_c,
-                |raw| Ok(chroma_key_frame(raw, k, 0.30, 0.10)),
+                |raw| Ok(chroma_key_frame(raw, k, sim, bld)),
             )?;
             Ok("Chroma key (3-stage SIMD)".into())
         } else {
             let dll = dll_opt.unwrap();
             let mp = model_opt.unwrap();
-            let skey = format!("vseg:{mdl_c}:gpu");
-            with_file_session(&dll, &skey, &mp, true, |sess, dev| {
+            let skey = format!("vseg:{mdl_c}:{}", if want_gpu { "gpu" } else { "cpu" });
+            with_file_session(&dll, &skey, &mp, want_gpu, |sess, dev| {
                 let dev_s = dev.to_string();
                 if mdl_c == "rvm" {
                     let mut r_shapes: [[usize; 4]; 4] = [[1, 1, 1, 1]; 4];

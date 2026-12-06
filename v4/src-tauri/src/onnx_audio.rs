@@ -349,12 +349,13 @@ fn stream_single_mdx_blocking(
     dur: f64,
     pct_base: f64,
     pct_span: f64,
+    use_gpu: bool,
     app: &AppHandle,
     job_id: &str,
     cancel: &Arc<AtomicBool>,
 ) -> Result<String, String> {
-    let skey = format!("mdx:{model_id}:gpu");
-    with_file_session(dll, &skey, model_path, true, |sess, dev| {
+    let skey = format!("mdx:{model_id}:{}", if use_gpu { "gpu" } else { "cpu" });
+    with_file_session(dll, &skey, model_path, use_gpu, |sess, dev| {
         let dev_lbl = dev.to_string();
         let in_name = sess.inputs()[0].name().to_string();
         let mut dec = quiet_cmd(ff)
@@ -500,6 +501,7 @@ pub async fn run_dereverb_wav(
     dur: f64,
     pct_base: f64,
     pct_span: f64,
+    use_gpu: bool,
     cancel: &Arc<AtomicBool>,
 ) -> Result<String, String> {
     let dll = ensure_ort_dll(app, job_id, cancel).await?;
@@ -519,7 +521,7 @@ pub async fn run_dereverb_wav(
         stream_single_mdx_blocking(
             &ff_c, &dll, "reverb", &rev_model, &src_c,
             None, Some((&dst_c, &pcm)),
-            false, dur, pct_base, pct_span, &app_c, &jid_c, &cancel_c,
+            false, dur, pct_base, pct_span, use_gpu, &app_c, &jid_c, &cancel_c,
         )
     })
     .await
@@ -540,6 +542,9 @@ pub struct VocalsParams {
     pub format: String,
     /// Phase-inversion denoise pass ("Best quality")
     pub best_quality: bool,
+    /// When source is a video, also mux instrumental audio back into a lossless karaoke video
+    pub karaoke: bool,
+    pub use_gpu: bool,
     pub out_dir: String,
     pub custom_ff: String,
 }
@@ -604,23 +609,24 @@ pub async fn run_vocals_native(
         let oo_c = out_oth.clone();
         let r1_c = rem1.clone();
         let r2_c = rem2.clone();
+        let use_gpu = params.use_gpu;
         let res = tokio::task::spawn_blocking(move || -> Result<String, String> {
             let dev = stream_single_mdx_blocking(
                 &ff, &dll, "vocals", &m_voc, &src,
                 Some((&ov_c, &enc_args)), Some((&r1_c, &pcm)),
-                best, dur, 2.0, 32.0, &app_c, &jid, &cancel_c,
+                best, dur, 2.0, 32.0, use_gpu, &app_c, &jid, &cancel_c,
             )?;
             emit_log(&app_c, &jid, "2/3 · Separating drums (kuielab_a_drums)…");
             stream_single_mdx_blocking(
                 &ff, &dll, "drums", &m_drm, &r1_c,
                 Some((&od_c, &enc_args)), Some((&r2_c, &pcm)),
-                best, dur, 34.0, 32.0, &app_c, &jid, &cancel_c,
+                best, dur, 34.0, 32.0, use_gpu, &app_c, &jid, &cancel_c,
             )?;
             emit_log(&app_c, &jid, "3/3 · Separating bass & other (kuielab_a_bass)…");
             stream_single_mdx_blocking(
                 &ff, &dll, "bass", &m_bas, &r2_c,
                 Some((&ob_c, &enc_args)), Some((&oo_c, &enc_args)),
-                best, dur, 66.0, 33.0, &app_c, &jid, &cancel_c,
+                best, dur, 66.0, 33.0, use_gpu, &app_c, &jid, &cancel_c,
             )?;
             Ok(dev)
         })
@@ -659,8 +665,8 @@ pub async fn run_vocals_native(
     let sp = mdx_spec(mid);
     let m_path = PathBuf::from(download_model(app.clone(), params.job_id.clone(), mid.into(), cancel.clone()).await?);
 
-    let want_voc = params.save_which != "inst";
-    let want_inst = params.save_which != "vocals";
+    let want_voc = !matches!(params.save_which.as_str(), "inst" | "music");
+    let want_inst = params.save_which != "vocals" || (params.karaoke && info.has_video);
     let out_voc = unique_output_path(&src, &params.out_dir, "_vocals", ext);
     let out_inst = unique_output_path(&src, &params.out_dir, "_instrumental", ext);
 
@@ -670,7 +676,10 @@ pub async fn run_vocals_native(
     let cancel_c = cancel.clone();
     let ov_c = out_voc.clone();
     let oi_c = out_inst.clone();
+    let ff_c = ff.clone();
+    let src_c = src.clone();
     let best = params.best_quality;
+    let use_gpu = params.use_gpu;
     let dur = info.duration;
     let res = tokio::task::spawn_blocking(move || -> Result<String, String> {
         let (p_opt, s_opt) = if sp.primary_is_vocals {
@@ -685,9 +694,9 @@ pub async fn run_vocals_native(
             )
         };
         stream_single_mdx_blocking(
-            &ff, &dll, mid, &m_path, &src,
+            &ff_c, &dll, mid, &m_path, &src_c,
             p_opt, s_opt,
-            best, dur, 2.0, 96.0, &app_c, &jid, &cancel_c,
+            best, dur, 2.0, 92.0, use_gpu, &app_c, &jid, &cancel_c,
         )
     })
     .await
@@ -702,7 +711,27 @@ pub async fn run_vocals_native(
         }
     };
 
-    let primary_file = if want_voc { &out_voc } else { &out_inst };
+    let mut karaoke_out: Option<PathBuf> = None;
+    if params.karaoke && info.has_video && out_inst.is_file() {
+        let k_path = unique_output_path(&src, &params.out_dir, "_karaoke", "mp4");
+        emit_log(&app, &params.job_id, "Muxing lossless karaoke video…");
+        let st = quiet_cmd(&ff)
+            .args([
+                "-y", "-hide_banner", "-loglevel", "error",
+                "-i", &clean_win_path(&src),
+                "-i", &clean_win_path(&out_inst),
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "256k",
+                "-movflags", "+faststart", "-shortest",
+                &clean_win_path(&k_path),
+            ])
+            .status();
+        if st.map(|s| s.success()).unwrap_or(false) && k_path.is_file() {
+            karaoke_out = Some(k_path);
+        }
+    }
+
+    let primary_file = karaoke_out.as_ref().unwrap_or(if want_voc { &out_voc } else { &out_inst });
     let after = (if want_voc { fs::metadata(&out_voc).map(|m| m.len()).unwrap_or(0) } else { 0 })
         + (if want_inst { fs::metadata(&out_inst).map(|m| m.len()).unwrap_or(0) } else { 0 });
     let count_lbl = if want_voc && want_inst { "2 stems" } else if want_voc { "Vocals" } else { "Instrumental" };

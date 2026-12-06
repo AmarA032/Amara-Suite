@@ -509,9 +509,11 @@ export function toggleRowHtml(id, labelText, checked, { extraStyle = "" } = {}) 
 }
 
 /** Sleek `Advanced v` disclosure without browser triangle (matches every v3 screenshot!). */
-export function advDetailsHtml(labelText, innerHtml, { open = false, cls = "v3-details" } = {}) {
+export function advDetailsHtml(labelText, innerHtml, opts = {}) {
+  const open = typeof opts === "boolean" ? opts : Boolean(opts?.open);
+  const cls = typeof opts === "object" && opts?.cls ? opts.cls : "v3-details";
   return `
-    <details class="${cls}" ${open ? "open" : ""}>
+    <details class="${cls} adv-details" ${open ? "open" : ""}>
       <summary><span>${esc(labelText)}</span>${iconSpan("chevron-down", "xs det-chev")}</summary>
       <div class="v3-details-body">${innerHtml}</div>
     </details>`;

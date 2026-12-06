@@ -268,6 +268,16 @@ async function mockInvoke(cmd, args) {
   if (cmd === "clicker_status") return { running: false, count: 0, countdown: 0, hotkey: mockSettings.clicker_hotkey };
   if (cmd === "validate_url") return /^https?:\/\/\S+\.\S+/.test((args.raw || "").trim());
   if (cmd === "get_history") return [];
+  if (cmd === "cmd_preview_encode") {
+    const o = args.opts || {};
+    const cont = o.container || "mp4";
+    const vc = o.vcodec === "hevc" ? "hevc_nvenc" : o.vcodec === "copy" ? "copy" : o.vcodec === "prores" ? "prores_ks" : "h264_nvenc";
+    return {
+      command: `ffmpeg -i "${args.path || "input.mp4"}" -c:v ${vc} -cq ${o.crf ?? 23} -c:a ${o.acodec || "aac"} -b:a ${o.abitrate || 192}k -movflags +faststart output.${cont}`,
+      encoder_label: vc,
+      notes: [],
+    };
+  }
   if (cmd === "cmd_dedupe_scan") {
     return {
       scanned_files: 1248,
