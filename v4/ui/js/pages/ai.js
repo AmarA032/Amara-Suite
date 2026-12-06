@@ -358,7 +358,7 @@ export function renderUpscale(ws) {
   document.getElementById("up-go").addEventListener("click", () => {
     if (!u.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
     executeToolJob("upscale", u.file.name, "start_onnx_task", (jid) => ({
-      req: { job_id: jid, tool: "upscale", path: u.file.path, model: u.model, scale: u.scale },
+      req: { job_id: jid, tool: "upscale", path: u.file.path, model: u.model, scale: u.scale, preset: u.look },
     }));
   });
 
@@ -572,7 +572,16 @@ export function renderVocals(ws) {
   document.getElementById("vc-go").addEventListener("click", () => {
     if (!v.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
     executeToolJob("vocals", v.file.name, "start_onnx_task", (jid) => ({
-      req: { job_id: jid, tool: "vocals", path: v.file.path, model: v.aiModel, stems: v.stems },
+      req: {
+        job_id: jid,
+        tool: "vocals",
+        path: v.file.path,
+        model: v.aiModel,
+        stems: v.stems,
+        save_which: v.saveWhich,
+        format: v.format,
+        best_quality: Boolean(v.best),
+      },
     }));
   });
 
@@ -655,7 +664,7 @@ export function renderEnhance(ws) {
   document.getElementById("enh-go").addEventListener("click", () => {
     if (!e.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
     executeToolJob("enhance", e.file.name, "start_enhance", (jid) => ({
-      req: { job_id: jid, path: e.file.path, strength: e.strength, format: e.format, normalize: e.normalize },
+      req: { job_id: jid, path: e.file.path, mode: e.cleanMode, strength: e.strength, format: e.format, normalize: e.normalize },
     }));
   });
 
@@ -768,7 +777,16 @@ export function renderBgRemove(ws) {
     if (!b.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
     const mdl = b.file.kind === "video" ? b.vmodel : b.model;
     executeToolJob("bgremove", b.file.name, "start_onnx_task", (jid) => ({
-      req: { job_id: jid, tool: "bgremove", path: b.file.path, model: mdl, bg_mode: b.bgMode, bg_color: b.bgColor },
+      req: {
+        job_id: jid,
+        tool: "bgremove",
+        path: b.file.path,
+        method: b.method,
+        model: mdl,
+        bg_mode: b.bgMode,
+        bg_color: b.bgColor,
+        video_fmt: b.vfmt,
+      },
     }));
   };
   document.getElementById("bg-go").addEventListener("click", startBg);
@@ -976,7 +994,7 @@ export function renderErase(ws) {
     const maskUrl = buildMaskDataUrl();
     if (!maskUrl) return;
     executeToolJob("erase", er.file.name, "start_onnx_task", (jid) => ({
-      req: { job_id: jid, tool: "erase", path: er.file.path, model: "lama", mask_data_url: maskUrl },
+      req: { job_id: jid, tool: "erase", path: er.file.path, model: "lama", out_fmt: er.outFmt, mask_data_url: maskUrl },
     }));
   });
 

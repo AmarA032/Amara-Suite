@@ -7,13 +7,17 @@ mod history;
 mod i18n;
 mod imaging;
 mod media_jobs;
+mod onnx_audio;
+mod onnx_rt;
+mod onnx_upscale;
+mod onnx_vision;
 mod reframe;
 mod settings;
 mod system;
 
 use ai_engine::{
     delete_model, download_model, inspect_ai_inventory, run_enhance, run_interpolate,
-    run_onnx_bridge, run_subtitles, AiInventory, EnhanceRequest, InterpolateRequest,
+    run_onnx_task, run_subtitles, AiInventory, EnhanceRequest, InterpolateRequest,
     OnnxTaskRequest, SubtitlesRequest,
 };
 use clicker::{ClickerConfig, ClickerController, ClickerStateEvent};
@@ -428,10 +432,13 @@ async fn start_interpolate(req: InterpolateRequest, app: AppHandle, state: State
 
 #[tauri::command]
 async fn start_onnx_task(req: OnnxTaskRequest, app: AppHandle, state: State<'_, AppState>) -> Result<MediaJobResult, String> {
-    let out_dir = state.settings.lock().unwrap().get_str("output_dir");
+    let (out_dir, custom_ff) = {
+        let s = state.settings.lock().unwrap();
+        (s.get_str("output_dir"), s.get_str("ffmpeg_path"))
+    };
     let jid = req.job_id.clone(); let tool = req.tool.clone(); let iname = file_basename(&req.path);
     let cancel = state.register_job(&jid);
-    let res = run_onnx_bridge(app, req, out_dir, cancel).await;
+    let res = run_onnx_task(app, req, out_dir, custom_ff, cancel).await;
     state.finish_job(&jid);
     if let Ok(ref ok) = res { state.record_media_result(&tool, iname, ok); }
     res

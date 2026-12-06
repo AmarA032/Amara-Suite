@@ -1,18 +1,17 @@
-//! Phase 3 AI / GPU Engine Manager & Tool Runners.
+//! 100% Pure Rust AI / GPU Engine Manager & Tool Runners (ZERO Python!).
 //! - Discovers existing models/binaries across BOTH `%APPDATA%\AmaraSuite` AND Windows Store Python `LocalCache`
 //!   so zero already-downloaded models are wasted.
 //! - Provides SHA-256 verified, resumable model downloads (via system `curl`).
 //! - Runs **DeepFilterNet 3** (Voice Enhance), **whisper-cli** (Offline Subtitles), and
-//!   **rife-ncnn-vulkan / FFmpeg minterpolate** (FPS Booster) 100% natively with ZERO Python!
-//! - Runs ONNX tensor pipelines (**Real-ESRGAN Upscaler**, **UVR Stem Splitter**, **RVM/BiRefNet/ISNet/MODNet
-//!   Background Remover**, **LaMa Magic Eraser**) via lazy on-demand DirectML/CPU ONNX worker bridge
-//!   (loaded only when user runs the tool; startup remains 0.1 s & ~7.5 MB binary!).
+//!   **rife-ncnn-vulkan / FFmpeg minterpolate** (FPS Booster) natively.
+//! - Runs ALL ONNX tensor pipelines (**Real-ESRGAN Upscaler**, **UVR Stem Splitter**, **UVR De-Reverb HQ**,
+//!   **RVM/BiRefNet/IS-Net/Silueta/MODNet Background Remover**, **LaMa Magic Eraser**) directly in Rust via
+//!   lazy dynamically-loaded `ort` (ONNX Runtime 1.24 + DirectML GPU / CPU fallback) — zero Python!
 
 use crate::compress::{unique_output_path, JobProgressEvent};
 use crate::ffmpeg::{clean_win_path, ext_lower, find_ffmpeg, probe_media};
 use crate::media_jobs::{emit_log, emit_progress, run_ffmpeg_progress, MediaJobResult};
 use crate::settings::data_dir;
-use base64::Engine;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::env;
@@ -128,6 +127,12 @@ pub const MODEL_SPECS: &[ModelSpec] = &[
         label: "IS-Net General",
     },
     ModelSpec {
+        id: "silueta", tool: "bgremove", subdir: "ai", file: "silueta.onnx",
+        url: "https://github.com/danielgatis/rembg/releases/download/v0.0.0/silueta.onnx",
+        size: 44_173_029, sha256: "75da6c8d2f8096ec743d071951be73b4a8bc7b3e51d9a6625d63644f90ffeedb",
+        label: "Silueta (lightweight general)",
+    },
+    ModelSpec {
         id: "birefnet", tool: "bgremove", subdir: "ai", file: "BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx",
         url: "https://github.com/ZhengPeng7/BiRefNet/releases/download/v1/BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx",
         size: 224_005_088, sha256: "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333",
@@ -146,6 +151,12 @@ pub const MODEL_SPECS: &[ModelSpec] = &[
         url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth",
         size: 4_885_111, sha256: "8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292",
         label: "Real-ESRGAN General x4v3 (fast video)",
+    },
+    ModelSpec {
+        id: "up_general_wdn", tool: "upscale", subdir: "ai", file: "realesr-general-wdn-x4v3.pth",
+        url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-wdn-x4v3.pth",
+        size: 4_885_111, sha256: "1641f8c4464b9f097c9fdda5589273713f67cf59f3d909e0bd688f0cee269dca",
+        label: "Real-ESRGAN General x4v3 Denoise pair",
     },
     ModelSpec {
         id: "up_anime_video", tool: "upscale", subdir: "ai", file: "realesr-animevideov3.pth",
@@ -233,37 +244,6 @@ pub fn find_whisper_cli(prefer_gpu: bool) -> Option<(String, PathBuf)> {
     None
 }
 
-/// Finds the workspace root containing `amara/ai.py` + a Python executable with `onnxruntime` for lazy ONNX bridge.
-fn find_onnx_bridge() -> Option<(PathBuf, PathBuf)> {
-    let mut repo_cands = Vec::new();
-    if let Ok(cwd) = env::current_dir() {
-        for anc in cwd.ancestors().take(5) {
-            repo_cands.push(anc.to_path_buf());
-        }
-    }
-    if let Ok(exe) = env::current_exe() {
-        if let Some(d) = exe.parent() {
-            for anc in d.ancestors().take(6) {
-                repo_cands.push(anc.to_path_buf());
-            }
-        }
-    }
-    for repo in repo_cands {
-        if repo.join("amara").join("ai.py").is_file() {
-            let venv_py = if cfg!(target_os = "windows") {
-                repo.join(".venv").join("Scripts").join("python.exe")
-            } else {
-                repo.join(".venv").join("bin").join("python")
-            };
-            if venv_py.is_file() {
-                return Some((venv_py, repo));
-            }
-            return Some((PathBuf::from("python"), repo));
-        }
-    }
-    None
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct ModelStatusItem {
     pub id: String,
@@ -282,6 +262,8 @@ pub struct AiInventory {
     pub whisper_cuda: bool,
     pub whisper_cpu: bool,
     pub deepfilter_found: bool,
+    pub onnx_native: bool,
+    pub onnx_runtime_found: bool,
     pub onnx_bridge_found: bool,
     pub total_installed_bytes: u64,
     pub models: Vec<ModelStatusItem>,
@@ -291,7 +273,7 @@ pub fn inspect_ai_inventory() -> AiInventory {
     let rife = find_rife();
     let w_cuda = find_whisper_cli(true).map(|(k, _)| k == "cuda").unwrap_or(false);
     let w_cpu = find_whisper_cli(false).is_some();
-    let bridge = find_onnx_bridge().is_some();
+    let ort_found = crate::onnx_rt::find_ort_dll().is_some();
 
     let mut total = 0u64;
     let mut models = Vec::with_capacity(MODEL_SPECS.len());
@@ -321,7 +303,9 @@ pub fn inspect_ai_inventory() -> AiInventory {
         whisper_cuda: w_cuda,
         whisper_cpu: w_cpu,
         deepfilter_found: df_found,
-        onnx_bridge_found: bridge,
+        onnx_native: true,
+        onnx_runtime_found: ort_found,
+        onnx_bridge_found: true,
         total_installed_bytes: total,
         models,
     }
@@ -428,6 +412,7 @@ pub async fn download_model(
 
 pub fn delete_model(model_id: &str) -> Result<bool, String> {
     let spec = MODEL_SPECS.iter().find(|m| m.id == model_id).ok_or("Unknown model")?;
+    crate::onnx_rt::drop_cached_session();
     let mut removed = false;
     for root in data_roots() {
         let p = root.join(spec.subdir).join(spec.file);
@@ -439,11 +424,13 @@ pub fn delete_model(model_id: &str) -> Result<bool, String> {
     Ok(removed)
 }
 
-// ========================================================================= 1. VOICE ENHANCE (Native Rust DeepFilterNet 3 CLI!)
+// ========================================================================= 1. VOICE ENHANCE (DeepFilterNet 3 + UVR De-Reverb HQ!)
 #[derive(Debug, Clone, Deserialize)]
 pub struct EnhanceRequest {
     pub job_id: String,
     pub path: String,
+    /// denoise | dereverb | both (studio)
+    pub mode: Option<String>,
     /// light (12 dB) | balanced (30 dB) | strong (100 dB)
     pub strength: String,
     /// wav | flac | mp3
@@ -465,88 +452,136 @@ pub async fn run_enhance(
     let info = probe_media(&req.path, &custom_ff)?;
     if !info.has_audio { return Err("This file has no audio.".into()); }
 
-    // Ensure DeepFilterNet 3 native binary (auto-downloads 26.9 MB + SHA-256 verified on first run!)
-    let df_bin = PathBuf::from(download_model(app.clone(), req.job_id.clone(), "deepfilter".into(), cancel.clone()).await?);
+    let mode = match req.mode.as_deref().unwrap_or("denoise") {
+        "dereverb" => "dereverb",
+        "both" | "studio" => "studio",
+        _ => "denoise",
+    };
+    let do_rev = matches!(mode, "dereverb" | "studio");
+    let do_df = matches!(mode, "denoise" | "studio");
 
-    let tmp_dir = env::temp_dir().join(format!("amara_v4_df_{}", req.job_id));
+    let tmp_dir = env::temp_dir().join(format!("amara_v4_enh_{}", req.job_id));
     let _ = fs::create_dir_all(&tmp_dir);
-    let in_wav = tmp_dir.join("in_48k.wav");
-    let df_out_dir = tmp_dir.join("out");
-    let _ = fs::create_dir_all(&df_out_dir);
+    let mut cur_wav = src.clone();
+    let mut labels: Vec<String> = Vec::new();
 
-    emit_log(&app, &req.job_id, "1/3 · Extracting 48 kHz WAV…");
-    let r1 = run_ffmpeg_progress(
-        &app, &req.job_id, &ff,
-        vec![
-            "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
-            "-progress".into(), "pipe:1".into(), "-nostats".into(),
-            "-i".into(), clean_win_path(&src), "-vn".into(), "-ar".into(), "48000".into(), "-ac".into(), "2".into(),
-            "-c:a".into(), "pcm_s16le".into(), clean_win_path(&in_wav),
-        ],
-        info.duration, 1, 3, cancel.clone(),
-    ).await;
-    if let Err(e) = r1 { let _ = fs::remove_dir_all(&tmp_dir); return Err(e); }
-
-    let atten = match req.strength.as_str() { "light" => "12", "strong" => "100", _ => "30" };
-    emit_log(&app, &req.job_id, format!("2/3 · Running DeepFilterNet 3 (atten {atten} dB)…"));
-    emit_progress(&app, JobProgressEvent { job_id: req.job_id.clone(), pct: 48.0, speed: "48 kHz AI".into(), fps: String::new(), eta_sec: None, pass: 2 });
-
-    let mut cmd = Command::new(&df_bin);
-    cmd.args(["--atten-lim", atten, "-o", &clean_win_path(&df_out_dir), &clean_win_path(&in_wav)])
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-
-    let mut child = cmd.spawn().map_err(|e| format!("Failed to run DeepFilterNet: {e}"))?;
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            let _ = child.kill().await;
-            let _ = fs::remove_dir_all(&tmp_dir);
-            return Err("CANCELLED".into());
-        }
-        if let Ok(Some(st)) = child.try_wait() {
-            if !st.success() {
-                let _ = fs::remove_dir_all(&tmp_dir);
-                return Err(format!("DeepFilterNet exited with code {:?}", st.code()));
+    if do_rev {
+        let dry_wav = tmp_dir.join("dry_44k.wav");
+        let span = if do_df { 42.0 } else { 78.0 };
+        match crate::onnx_audio::run_dereverb_wav(
+            &app, &req.job_id, &ff, &cur_wav, &dry_wav, info.duration, 2.0, span, &cancel,
+        ).await {
+            Ok(dev) => {
+                cur_wav = dry_wav;
+                labels.push(format!("De-Reverb ({dev})"));
             }
-            break;
+            Err(e) => {
+                let _ = fs::remove_dir_all(&tmp_dir);
+                return Err(e);
+            }
         }
-        tokio::time::sleep(Duration::from_millis(120)).await;
     }
 
-    let cleaned_wav = df_out_dir.join("in_48k.wav");
-    if !cleaned_wav.is_file() {
-        let _ = fs::remove_dir_all(&tmp_dir);
-        return Err("DeepFilterNet output WAV missing.".into());
+    if do_df {
+        let df_bin = match download_model(app.clone(), req.job_id.clone(), "deepfilter".into(), cancel.clone()).await {
+            Ok(p) => PathBuf::from(p),
+            Err(e) => { let _ = fs::remove_dir_all(&tmp_dir); return Err(e); }
+        };
+        let in_wav = tmp_dir.join("in_48k.wav");
+        let df_out_dir = tmp_dir.join("out");
+        let _ = fs::create_dir_all(&df_out_dir);
+
+        emit_log(&app, &req.job_id, "Extracting 48 kHz stereo WAV for DeepFilterNet 3…");
+        let r1 = run_ffmpeg_progress(
+            &app, &req.job_id, &ff,
+            vec![
+                "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
+                "-progress".into(), "pipe:1".into(), "-nostats".into(),
+                "-i".into(), clean_win_path(&cur_wav), "-vn".into(), "-ar".into(), "48000".into(), "-ac".into(), "2".into(),
+                "-c:a".into(), "pcm_s16le".into(), clean_win_path(&in_wav),
+            ],
+            info.duration, 1, 3, cancel.clone(),
+        ).await;
+        if let Err(e) = r1 { let _ = fs::remove_dir_all(&tmp_dir); return Err(e); }
+
+        let atten = match req.strength.as_str() { "light" => "12", "strong" => "100", _ => "30" };
+        emit_log(&app, &req.job_id, format!("Running DeepFilterNet 3 (atten {atten} dB)…"));
+        emit_progress(&app, JobProgressEvent {
+            job_id: req.job_id.clone(),
+            pct: if do_rev { 68.0 } else { 52.0 },
+            speed: "DeepFilterNet 3".into(), fps: String::new(), eta_sec: None, pass: 2,
+        });
+
+        let mut df_args = vec!["-D".into(), "-a".into(), atten.into(), "-o".into(), clean_win_path(&df_out_dir)];
+        if matches!(req.strength.as_str(), "balanced" | "strong") {
+            df_args.push("--pf".into());
+        }
+        df_args.push(clean_win_path(&in_wav));
+
+        let mut cmd = Command::new(&df_bin);
+        cmd.args(&df_args)
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+        #[cfg(target_os = "windows")]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+
+        let mut child = cmd.spawn().map_err(|e| format!("Failed to run DeepFilterNet: {e}"))?;
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                let _ = child.kill().await;
+                let _ = fs::remove_dir_all(&tmp_dir);
+                return Err("CANCELLED".into());
+            }
+            if let Ok(Some(st)) = child.try_wait() {
+                if !st.success() {
+                    let _ = fs::remove_dir_all(&tmp_dir);
+                    return Err(format!("DeepFilterNet exited with code {:?}", st.code()));
+                }
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(120)).await;
+        }
+
+        let cleaned_wav = df_out_dir.join("in_48k.wav");
+        if !cleaned_wav.is_file() {
+            let _ = fs::remove_dir_all(&tmp_dir);
+            return Err("DeepFilterNet output WAV missing.".into());
+        }
+        cur_wav = cleaned_wav;
+        labels.push(format!("DeepFilterNet 3 ({} · {} dB)", req.strength, atten));
     }
 
     let src_ext = ext_lower(&src);
     let out_ext = if info.has_video {
-        if src_ext == "mkv" { "mkv" } else { "mp4" }
+        if src_ext == "mkv" { "mkv" } else if src_ext == "mov" { "mov" } else if src_ext == "webm" { "webm" } else { "mp4" }
     } else {
         match req.format.as_str() { "flac" => "flac", "mp3" => "mp3", _ => "wav" }
     };
     let out = unique_output_path(&src, &out_dir, "_enhanced", out_ext);
     let out_str = clean_win_path(&out);
 
-    emit_log(&app, &req.job_id, "3/3 · Exporting enhanced file…");
+    emit_log(&app, &req.job_id, "Exporting enhanced file…");
     let mut exp: Vec<String> = vec![
         "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
         "-progress".into(), "pipe:1".into(), "-nostats".into(),
     ];
     if info.has_video {
-        exp.extend(["-i".into(), clean_win_path(&src), "-i".into(), clean_win_path(&cleaned_wav), "-map".into(), "0:v:0".into(), "-map".into(), "1:a:0".into(), "-c:v".into(), "copy".into()]);
+        exp.extend([
+            "-i".into(), clean_win_path(&src), "-i".into(), clean_win_path(&cur_wav),
+            "-map".into(), "0:v:0".into(), "-map".into(), "1:a:0".into(), "-c:v".into(), "copy".into(),
+        ]);
     } else {
-        exp.extend(["-i".into(), clean_win_path(&cleaned_wav)]);
+        exp.extend(["-i".into(), clean_win_path(&cur_wav)]);
     }
     if req.normalize {
         exp.extend(["-af".into(), "loudnorm=I=-16:TP=-1.5:LRA=11".into()]);
+        labels.push("EBU R128".into());
     }
     match out_ext {
         "flac" => exp.extend(["-c:a".into(), "flac".into()]),
         "mp3" => exp.extend(["-c:a".into(), "libmp3lame".into(), "-b:a".into(), "320k".into()]),
         "wav" => exp.extend(["-c:a".into(), "pcm_s16le".into()]),
-        _ => exp.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "256k".into(), "-movflags".into(), "+faststart".into()]),
+        "webm" => exp.extend(["-c:a".into(), "libopus".into(), "-b:a".into(), "160k".into(), "-shortest".into()]),
+        _ => exp.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "192k".into(), "-movflags".into(), "+faststart".into(), "-shortest".into()]),
     }
     exp.push(out_str.clone());
 
@@ -563,7 +598,7 @@ pub async fn run_enhance(
         before_bytes: before,
         after_bytes: after,
         elapsed_sec: started.elapsed().as_secs_f64(),
-        summary: format!("DeepFilterNet 3 ({} · {} dB)", req.strength, atten),
+        summary: labels.join(" + "),
     })
 }
 
@@ -874,7 +909,7 @@ pub async fn run_interpolate(
     })
 }
 
-// ========================================================================= 4. ON-DEMAND ONNX BRIDGE (Upscale / Vocals / BgRemove / Erase)
+// ========================================================================= 4. 100% PURE RUST ONNX DISPATCHER (ZERO PYTHON!)
 #[derive(Debug, Clone, Deserialize)]
 pub struct OnnxTaskRequest {
     pub job_id: String,
@@ -883,177 +918,94 @@ pub struct OnnxTaskRequest {
     pub path: String,
     pub model: String,
     pub scale: Option<u32>,
+    pub preset: Option<String>,
+    pub method: Option<String>,
     pub bg_mode: Option<String>,
     pub bg_color: Option<String>,
-    pub stems: Option<String>, // "2" | "4"
+    pub video_fmt: Option<String>,
+    pub stems: Option<String>,
+    pub save_which: Option<String>,
+    pub format: Option<String>,
+    pub best_quality: Option<bool>,
+    pub out_fmt: Option<String>,
     pub mask_data_url: Option<String>,
 }
 
-pub async fn run_onnx_bridge(
+pub async fn run_onnx_task(
     app: AppHandle,
     req: OnnxTaskRequest,
     out_dir: String,
+    custom_ff: String,
     cancel: Arc<AtomicBool>,
 ) -> Result<MediaJobResult, String> {
-    let started = Instant::now();
-    let src = PathBuf::from(&req.path);
-    let before = fs::metadata(&src).map_err(|e| e.to_string())?.len();
-    let (py_bin, repo_dir) = find_onnx_bridge()
-        .ok_or("ONNX Runtime bridge requires a local Amara Python runtime (native Rust `ort` migration is next!).")?;
-
-    let tmp_dir = env::temp_dir().join(format!("amara_v4_onnx_{}", req.job_id));
-    let _ = fs::create_dir_all(&tmp_dir);
-
-    let mut mask_file = String::new();
-    if let Some(ref data_url) = req.mask_data_url {
-        if let Some((_, b64)) = data_url.split_once(",") {
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(b64)
-                .map_err(|e| format!("Invalid mask PNG: {e}"))?;
-            let mp = tmp_dir.join("mask.png");
-            fs::write(&mp, bytes).map_err(|e| e.to_string())?;
-            mask_file = clean_win_path(&mp);
+    match req.tool.as_str() {
+        "erase" => {
+            let mask_url = req.mask_data_url.ok_or("Missing erase mask PNG.")?;
+            crate::onnx_vision::run_erase_native(
+                app,
+                req.job_id,
+                req.path,
+                mask_url,
+                req.out_fmt.unwrap_or_else(|| "same".into()),
+                out_dir,
+                cancel,
+            )
+            .await
         }
-    }
-
-    let script = r##"
-import json, sys
-from pathlib import Path
-cfg = json.loads(sys.argv[1])
-from amara import ai_jobs as aj, paths as p_mod
-if cfg.get("out_dir"):
-    out_p = Path(cfg["out_dir"])
-    out_p.mkdir(parents=True, exist_ok=True)
-    p_mod.output_dir = lambda: out_p
-    aj.output_dir = lambda: out_p
-tool = cfg["tool"]
-src = cfg["path"]
-if tool == "erase":
-    from PIL import Image
-    mask = Image.open(cfg["mask"]).convert("L")
-    job = aj.EraseJob(src, mask, out_fmt="same")
-elif tool == "bgremove":
-    mdl = cfg.get("model") or "isnet"
-    opts = {
-        "method": "ai",
-        "model": "isnet" if mdl == "rvm" else mdl,
-        "vmodel": mdl if mdl in ("rvm", "modnet") else "rvm",
-        "bg": cfg.get("bg_mode") or "transparent",
-        "bg_color": cfg.get("bg_color") or "#00ff00",
-    }
-    job = aj.BgRemoveJob([src], opts)
-elif tool == "vocals":
-    mode = "four" if cfg.get("stems") == "4" else "two"
-    job = aj.VocalSplitJob(src, {"mode": mode})
-elif tool == "upscale":
-    scale = f"{int(cfg.get('scale') or 2)}x"
-    job = aj.UpscaleJob([src], {"model": cfg.get("model") or "up_general", "scale": scale})
-else:
-    raise RuntimeError(f"Unsupported tool: {tool}")
-def on_prog(p):
-    val = float(p)
-    if 0.0 <= val <= 1.0 and isinstance(p, float):
-        val *= 100.0
-    print(f"AMARA_P:{val}", flush=True)
-def on_log(m): print(f"AMARA_L:{m}", flush=True)
-if hasattr(job, "progress"): job.progress.connect(on_prog)
-if hasattr(job, "log"): job.log.connect(on_log)
-res = job.work()
-out_path = res[1] if isinstance(res, tuple) and len(res) > 1 else str(res)
-summary = res[0] if isinstance(res, tuple) and len(res) > 0 else "Done"
-print("AMARA_OK:" + json.dumps({"out": str(out_path), "summary": str(summary)}), flush=True)
-"##;
-
-    let payload = serde_json::json!({
-        "tool": req.tool,
-        "path": req.path,
-        "model": req.model,
-        "scale": req.scale.unwrap_or(2),
-        "bg_mode": req.bg_mode.unwrap_or_else(|| "transparent".into()),
-        "bg_color": req.bg_color.unwrap_or_else(|| "#00ff00".into()),
-        "stems": req.stems.unwrap_or_else(|| "2".into()),
-        "mask": mask_file,
-        "out_dir": out_dir,
-    });
-
-    emit_log(&app, &req.job_id, format!("Launching ONNX DirectML worker ({})…", req.tool));
-    let mut cmd = Command::new(&py_bin);
-    cmd.args(["-u", "-c", script, &payload.to_string()])
-        .current_dir(&repo_dir)
-        .env("PYTHONIOENCODING", "utf-8")
-        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-
-    let mut child = cmd.spawn().map_err(|e| format!("Failed to start ONNX worker: {e}"))?;
-    let stdout = child.stdout.take().unwrap();
-    let stderr = child.stderr.take().unwrap();
-
-    let app_e = app.clone();
-    let jid_e = req.job_id.clone();
-    let err_task = tokio::spawn(async move {
-        let mut ls = BufReader::new(stderr).lines();
-        let mut tail = Vec::new();
-        while let Ok(Some(l)) = ls.next_line().await {
-            if tail.len() >= 12 { tail.remove(0); }
-            tail.push(l.clone());
-            if !l.trim().is_empty() { emit_log(&app_e, &jid_e, l); }
+        "bgremove" => {
+            crate::onnx_vision::run_bgremove_native(
+                app,
+                crate::onnx_vision::BgRemoveParams {
+                    job_id: req.job_id,
+                    path: req.path,
+                    method: req.method.unwrap_or_else(|| "ai".into()),
+                    model: req.model,
+                    bg_mode: req.bg_mode.unwrap_or_else(|| "transparent".into()),
+                    bg_color: req.bg_color.unwrap_or_else(|| "#00ff00".into()),
+                    video_fmt: req.video_fmt.unwrap_or_else(|| "mov".into()),
+                    out_dir,
+                    custom_ff,
+                },
+                cancel,
+            )
+            .await
         }
-        tail.join("\n")
-    });
-
-    let mut ls = BufReader::new(stdout).lines();
-    let mut ok_json: Option<serde_json::Value> = None;
-
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            let _ = child.kill().await;
-            let _ = fs::remove_dir_all(&tmp_dir);
-            return Err("CANCELLED".into());
+        "vocals" => {
+            crate::onnx_audio::run_vocals_native(
+                app,
+                crate::onnx_audio::VocalsParams {
+                    job_id: req.job_id,
+                    path: req.path,
+                    stems: req.stems.unwrap_or_else(|| "2".into()),
+                    model: req.model,
+                    save_which: req.save_which.unwrap_or_else(|| "both".into()),
+                    format: req.format.unwrap_or_else(|| "wav".into()),
+                    best_quality: req.best_quality.unwrap_or(false),
+                    out_dir,
+                    custom_ff,
+                },
+                cancel,
+            )
+            .await
         }
-        match tokio::time::timeout(Duration::from_millis(120), ls.next_line()).await {
-            Ok(Ok(Some(line))) => {
-                if let Some(p) = line.strip_prefix("AMARA_P:") {
-                    if let Ok(v) = p.trim().parse::<f64>() {
-                        emit_progress(&app, JobProgressEvent {
-                            job_id: req.job_id.clone(), pct: v.clamp(0.0, 99.5),
-                            speed: "ONNX".into(), fps: String::new(), eta_sec: None, pass: 1,
-                        });
-                    }
-                } else if let Some(m) = line.strip_prefix("AMARA_L:") {
-                    emit_log(&app, &req.job_id, m.trim().to_string());
-                } else if let Some(j) = line.strip_prefix("AMARA_OK:") {
-                    ok_json = serde_json::from_str(j.trim()).ok();
-                }
-            }
-            Ok(Ok(None)) | Ok(Err(_)) => break,
-            Err(_) => {}
+        "upscale" => {
+            crate::onnx_upscale::run_upscale_native(
+                app,
+                crate::onnx_upscale::UpscaleParams {
+                    job_id: req.job_id,
+                    path: req.path,
+                    model: req.model,
+                    scale: req.scale.unwrap_or(2),
+                    preset: req.preset.unwrap_or_else(|| "natural".into()),
+                    out_dir,
+                    custom_ff,
+                },
+                cancel,
+            )
+            .await
         }
+        other => Err(format!("Unsupported ONNX tool: {other}")),
     }
-
-    let status = child.wait().await.map_err(|e| e.to_string())?;
-    let err_tail = err_task.await.unwrap_or_default();
-    let _ = fs::remove_dir_all(&tmp_dir);
-
-    if !status.success() {
-        return Err(if err_tail.is_empty() { format!("ONNX worker exited ({:?})", status.code()) } else { err_tail });
-    }
-    let val = ok_json.ok_or("ONNX worker finished without returning an output path.")?;
-    let out_path_str = val.get("out").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let summary = val.get("summary").and_then(|v| v.as_str()).unwrap_or("Done").to_string();
-    let out_p = PathBuf::from(&out_path_str);
-    let after = fs::metadata(&out_p).map(|m| m.len()).unwrap_or(0);
-
-    Ok(MediaJobResult {
-        job_id: req.job_id,
-        tool: req.tool,
-        output_name: out_p.file_name().and_then(|n| n.to_str()).unwrap_or("output").into(),
-        output_path: clean_win_path(&out_p),
-        before_bytes: before,
-        after_bytes: after,
-        elapsed_sec: started.elapsed().as_secs_f64(),
-        summary,
-    })
 }
 
 #[cfg(test)]
@@ -1081,5 +1033,94 @@ mod tests {
         assert!(verify_sha256(&p, &exp).unwrap());
         assert!(!verify_sha256(&p, "0000000000000000000000000000000000000000000000000000000000000000").unwrap());
         let _ = fs::remove_file(&p);
+    }
+
+    /// Real end-to-end pure-Rust ONNX + DirectML hardware verification (ZERO Python!).
+    /// Run explicitly with `cargo test -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_pure_rust_onnx_models_smoke() {
+        let dll = crate::onnx_rt::find_ort_dll().expect("onnxruntime.dll not found locally");
+        println!("ORT_DLL={}", dll.display());
+
+        // 1. In-memory built SRVGGNetCompact ONNX graph on DirectML GPU!
+        let mut p = std::collections::HashMap::new();
+        p.insert("body.0.weight".into(), crate::onnx_upscale::TensorData { shape: vec![4, 3, 3, 3], data: vec![0.01; 4 * 3 * 9] });
+        p.insert("body.0.bias".into(), crate::onnx_upscale::TensorData { shape: vec![4], data: vec![0.0; 4] });
+        p.insert("body.1.weight".into(), crate::onnx_upscale::TensorData { shape: vec![4], data: vec![0.1; 4] });
+        p.insert("body.2.weight".into(), crate::onnx_upscale::TensorData { shape: vec![48, 4, 3, 3], data: vec![0.01; 48 * 4 * 9] });
+        p.insert("body.2.bias".into(), crate::onnx_upscale::TensorData { shape: vec![48], data: vec![0.0; 48] });
+        let srvgg_bytes = crate::onnx_upscale::build_srvgg_onnx(&p, 0, 2).unwrap();
+        let dev_up = crate::onnx_rt::with_memory_session(&dll, "test:srvgg", true, || Ok(srvgg_bytes.clone()), |sess, dev| {
+            let inp = vec![128u8; 16 * 16 * 3];
+            let t = ort::value::TensorRef::from_array_view(([1usize, 16, 16, 3], inp.as_slice())).map_err(|e| e.to_string())?;
+            let in_n = sess.inputs()[0].name().to_string();
+            let outs = sess.run(ort::inputs![in_n.as_str() => t]).map_err(|e| e.to_string())?;
+            let (sh, sl) = outs[0].try_extract_tensor::<u8>().map_err(|e| e.to_string())?;
+            assert_eq!(&sh[..], &[1i64, 32, 32, 3]);
+            assert_eq!(sl.len(), 32 * 32 * 3);
+            Ok(dev.to_string())
+        }).unwrap();
+        println!("LIVE_SRVGG_OK device={dev_up}");
+
+        // 2. Real Kim_Vocal_2.onnx (63.7 MB) via pure-Rust MdxStream on DirectML GPU!
+        if let Some(spec) = MODEL_SPECS.iter().find(|m| m.id == "vocals") {
+            if let Some(mp) = find_model_file(spec) {
+                let n = 44100;
+                let left: Vec<f32> = (0..n).map(|i| (2.0 * std::f32::consts::PI * 330.0 * i as f32 / 44100.0).sin() * 0.25).collect();
+                let right = left.clone();
+                let (got, dev_v) = crate::onnx_rt::with_file_session(&dll, "test:vocals", &mp, true, |sess, dev| {
+                    let in_n = sess.inputs()[0].name().to_string();
+                    let mut st = crate::onnx_audio::MdxStream::new("vocals", in_n, false);
+                    let mut count = 0usize;
+                    st.feed(&left, &right, sess, |pl, _pr, sl, _sr| {
+                        assert_eq!(pl.len(), sl.len());
+                        assert!(pl.iter().all(|v| v.is_finite()));
+                        count += pl.len();
+                        Ok(())
+                    })?;
+                    st.flush(sess, |pl, _pr, sl, _sr| {
+                        assert_eq!(pl.len(), sl.len());
+                        assert!(pl.iter().all(|v| v.is_finite()));
+                        count += pl.len();
+                        Ok(())
+                    })?;
+                    Ok((count, dev.to_string()))
+                }).unwrap();
+                assert_eq!(got, n);
+                println!("LIVE_KIM_VOCAL_2_OK samples={got} device={dev_v}");
+            }
+        }
+
+        // 3. Real lama_fp32.onnx (198.4 MB) on CPU (tests DirectML -> CPU session swap too!)
+        if let Some(spec) = MODEL_SPECS.iter().find(|m| m.id == "lama") {
+            if let Some(mp) = find_model_file(spec) {
+                let rgb = image::RgbImage::from_pixel(64, 64, image::Rgb([90, 140, 200]));
+                let mut msk = image::GrayImage::from_pixel(64, 64, image::Luma([0]));
+                for y in 24..40 { for x in 24..40 { msk.put_pixel(x, y, image::Luma([255])); } }
+                let (out, dev_l) = crate::onnx_rt::with_file_session(&dll, "test:lama", &mp, false, |sess, dev| {
+                    Ok((crate::onnx_vision::inpaint_lama_sync(&rgb, &msk, sess)?, dev.to_string()))
+                }).unwrap();
+                assert_eq!((out.width(), out.height()), (64, 64));
+                println!("LIVE_LAMA_OK size=64x64 device={dev_l}");
+            }
+        }
+
+        // 4. Real BiRefNet Lite (213.6 MB) on CPU
+        if let Some(spec) = MODEL_SPECS.iter().find(|m| m.id == "birefnet") {
+            if let Some(mp) = find_model_file(spec) {
+                let mut rgb = image::RgbImage::from_pixel(128, 128, image::Rgb([240, 240, 240]));
+                for y in 32..96 { for x in 44..84 { rgb.put_pixel(x, y, image::Rgb([40, 60, 120])); } }
+                let (a_len, dev_b) = crate::onnx_rt::with_file_session(&dll, "test:birefnet", &mp, false, |sess, dev| {
+                    let a = crate::onnx_vision::infer_image_mask_sync(&rgb, "birefnet", sess, false)?;
+                    assert!(a.iter().all(|v| (0.0..=1.0).contains(v)));
+                    Ok((a.len(), dev.to_string()))
+                }).unwrap();
+                assert_eq!(a_len, 128 * 128);
+                println!("LIVE_BIREFNET_OK pixels={a_len} device={dev_b}");
+            }
+        }
+
+        crate::onnx_rt::drop_cached_session();
     }
 }
