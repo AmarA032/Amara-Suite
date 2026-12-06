@@ -47,6 +47,11 @@
       </nav>
       <canvas class="glow-bar-canvas" id="glow-bar-canvas" aria-hidden="true"></canvas>
 
+      <button type="button" class="hw-mini-pill" id="hw-mini-pill" title="Live CPU / GPU telemetry (Ctrl+J)" aria-label="Hardware telemetry">
+        <span class="hw-dot" id="hw-dot"></span>
+        <span class="hw-mini-txt" id="hw-mini-txt">CPU — · GPU —</span>
+      </button>
+
       <div class="side-footer">
         <button type="button" class="nav-item" id="nav-settings" data-page="settings">
           <span class="svg-icon" style="-webkit-mask-image:url('assets/icons/settings.svg');mask-image:url('assets/icons/settings.svg')"></span>
@@ -74,6 +79,29 @@
             <span class="svg-icon sm" style="-webkit-mask-image:url('assets/icons/x.svg');mask-image:url('assets/icons/x.svg')"></span>
           </button>
         </div>
+      </div>
+      <div class="task-drawer-hw" id="task-drawer-hw" aria-label="System Telemetry">
+        <div class="hw-card-row">
+          <span class="hw-k">CPU</span>
+          <div class="hw-bar"><div class="hw-bar-fill" id="hw-cpu-bar"></div></div>
+          <span class="hw-v" id="hw-cpu-val">—</span>
+        </div>
+        <div class="hw-card-row">
+          <span class="hw-k">RAM</span>
+          <div class="hw-bar"><div class="hw-bar-fill" id="hw-ram-bar"></div></div>
+          <span class="hw-v" id="hw-ram-val">—</span>
+        </div>
+        <div class="hw-card-row" id="hw-gpu-row" hidden>
+          <span class="hw-k" id="hw-gpu-lbl">GPU</span>
+          <div class="hw-bar"><div class="hw-bar-fill" id="hw-gpu-bar"></div></div>
+          <span class="hw-v" id="hw-gpu-val">—</span>
+        </div>
+        <div class="hw-card-row" id="hw-vram-row" hidden>
+          <span class="hw-k">VRAM</span>
+          <div class="hw-bar"><div class="hw-bar-fill" id="hw-vram-bar"></div></div>
+          <span class="hw-v" id="hw-vram-val">—</span>
+        </div>
+        <div class="hw-card-meta muted-text" id="hw-gpu-meta"></div>
       </div>
       <div class="task-drawer-body" id="task-drawer-body"></div>
       <div class="task-drawer-foot" id="task-drawer-foot">

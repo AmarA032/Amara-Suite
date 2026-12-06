@@ -8,7 +8,7 @@
  *  - Background Remover (`16_bgremove.png`) — Method + AI photo/video models + Preview card
  *  - Magic Eraser (`17_erase.png` + `09_magic_eraser.webp`) — LaMa + interactive Canvas brush mask
  */
-import { fileToUrl, invoke, isTauri, pickFile } from "../ipc.js";
+import { fileToUrl, invoke, isTauri, pickFile, thumbUrl } from "../ipc.js";
 import { shakeError, sounds } from "../feel.js";
 import {
   AUDIO_EXTS,
@@ -66,7 +66,10 @@ export function loadFileIntoAi(pageId, info) {
     if (isTauri()) {
       const img = new Image();
       img.onload = () => { ai.erase.loadedImg = img; redrawEraseCanvas(); };
-      img.src = fileToUrl(info.path);
+      img.onerror = () => {
+        if (!img.dataset.fb) { img.dataset.fb = "1"; img.src = fileToUrl(info.path); }
+      };
+      img.src = thumbUrl(info.path, 1600) || fileToUrl(info.path);
     }
   }
   return true;

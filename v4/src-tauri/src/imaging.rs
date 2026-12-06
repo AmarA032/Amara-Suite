@@ -1,21 +1,212 @@
 use crate::compress::{unique_output_path, JobProgressEvent};
 use crate::ffmpeg::{clean_win_path, ext_lower};
 use crate::media_jobs::{emit_log, emit_progress};
+use fast_image_resize::images::{Image as FirImage, ImageRef as FirImageRef};
+use fast_image_resize::{FilterType as FirFilter, PixelType, ResizeAlg, ResizeOptions, Resizer};
 use image::codecs::ico::IcoEncoder;
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
-use image::imageops::FilterType as ResizeFilter;
-use image::{DynamicImage, ExtendedColorType, ImageEncoder, Rgb, RgbImage};
+use image::{DynamicImage, ExtendedColorType, GrayImage, ImageEncoder, Rgb, RgbImage, RgbaImage};
 use qrcode::render::svg;
 use qrcode::{Color, EcLevel, QrCode};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tauri::AppHandle;
+
+// ========================================================================= SIMD RESIZE & OXIPNG
+/// Runtime-dispatched AVX2 / SSE4.1 SIMD resize for RGB8 buffers.
+pub fn fast_resize_rgb(src: &RgbImage, nw: u32, nh: u32, high_quality: bool) -> RgbImage {
+    let (w, h) = src.dimensions();
+    let nw = nw.max(1);
+    let nh = nh.max(1);
+    if w == nw && h == nh {
+        return src.clone();
+    }
+    let alg = if high_quality {
+        ResizeAlg::Convolution(FirFilter::Lanczos3)
+    } else {
+        ResizeAlg::Convolution(FirFilter::Bilinear)
+    };
+    if let Ok(sr) = FirImageRef::new(w, h, src.as_raw(), PixelType::U8x3) {
+        let mut dst = FirImage::new(nw, nh, PixelType::U8x3);
+        let mut resizer = Resizer::new();
+        let opts = ResizeOptions::new().resize_alg(alg);
+        if resizer.resize(&sr, &mut dst, &opts).is_ok() {
+            if let Some(im) = RgbImage::from_raw(nw, nh, dst.into_vec()) {
+                return im;
+            }
+        }
+    }
+    let f = if high_quality { image::imageops::FilterType::Lanczos3 } else { image::imageops::FilterType::Triangle };
+    image::imageops::resize(src, nw, nh, f)
+}
+
+/// Runtime-dispatched AVX2 / SSE4.1 SIMD resize for RGBA8 buffers.
+pub fn fast_resize_rgba(src: &RgbaImage, nw: u32, nh: u32, high_quality: bool) -> RgbaImage {
+    let (w, h) = src.dimensions();
+    let nw = nw.max(1);
+    let nh = nh.max(1);
+    if w == nw && h == nh {
+        return src.clone();
+    }
+    let alg = if high_quality {
+        ResizeAlg::Convolution(FirFilter::Lanczos3)
+    } else {
+        ResizeAlg::Convolution(FirFilter::Bilinear)
+    };
+    if let Ok(sr) = FirImageRef::new(w, h, src.as_raw(), PixelType::U8x4) {
+        let mut dst = FirImage::new(nw, nh, PixelType::U8x4);
+        let mut resizer = Resizer::new();
+        let opts = ResizeOptions::new().resize_alg(alg);
+        if resizer.resize(&sr, &mut dst, &opts).is_ok() {
+            if let Some(im) = RgbaImage::from_raw(nw, nh, dst.into_vec()) {
+                return im;
+            }
+        }
+    }
+    let f = if high_quality { image::imageops::FilterType::Lanczos3 } else { image::imageops::FilterType::Triangle };
+    image::imageops::resize(src, nw, nh, f)
+}
+
+/// Runtime-dispatched AVX2 / SSE4.1 SIMD resize for single-channel Luma8 masks/images.
+pub fn fast_resize_luma(src: &GrayImage, nw: u32, nh: u32, high_quality: bool) -> GrayImage {
+    let (w, h) = src.dimensions();
+    let nw = nw.max(1);
+    let nh = nh.max(1);
+    if w == nw && h == nh {
+        return src.clone();
+    }
+    let alg = if high_quality {
+        ResizeAlg::Convolution(FirFilter::Lanczos3)
+    } else {
+        ResizeAlg::Convolution(FirFilter::Bilinear)
+    };
+    if let Ok(sr) = FirImageRef::new(w, h, src.as_raw(), PixelType::U8) {
+        let mut dst = FirImage::new(nw, nh, PixelType::U8);
+        let mut resizer = Resizer::new();
+        let opts = ResizeOptions::new().resize_alg(alg);
+        if resizer.resize(&sr, &mut dst, &opts).is_ok() {
+            if let Some(im) = GrayImage::from_raw(nw, nh, dst.into_vec()) {
+                return im;
+            }
+        }
+    }
+    let f = if high_quality { image::imageops::FilterType::Lanczos3 } else { image::imageops::FilterType::Triangle };
+    image::imageops::resize(src, nw, nh, f)
+}
+
+/// Resize any `DynamicImage` using AVX2 / SSE4.1 SIMD preserving channel layout.
+pub fn fast_resize_dynamic(img: &DynamicImage, nw: u32, nh: u32, high_quality: bool) -> DynamicImage {
+    match img {
+        DynamicImage::ImageRgb8(im) => DynamicImage::ImageRgb8(fast_resize_rgb(im, nw, nh, high_quality)),
+        DynamicImage::ImageLuma8(im) => DynamicImage::ImageLuma8(fast_resize_luma(im, nw, nh, high_quality)),
+        _ => DynamicImage::ImageRgba8(fast_resize_rgba(&img.to_rgba8(), nw, nh, high_quality)),
+    }
+}
+
+/// Pure-Rust multi-threaded lossless PNG optimizer (`rayon`, zero C deps):
+/// 1) Auto-reduces bit-layout losslessly (`RGBA8 -> RGB8` when opaque, `-> L8` when opaque gray).
+/// 2) Evaluates PNG row filter strategies in parallel across all CPU cores and keeps the smallest byte stream.
+pub fn encode_png_oxipng(rgba: &[u8], w: u32, h: u32, preset: u8) -> Result<Vec<u8>, String> {
+    let (opaque, gray) = rgba
+        .par_chunks_exact(4)
+        .fold(
+            || (true, true),
+            |(op, gr), px| (op && px[3] == 255, gr && px[0] == px[1] && px[1] == px[2]),
+        )
+        .reduce(|| (true, true), |(o1, g1), (o2, g2)| (o1 && o2, g1 && g2));
+
+    let (pixels, color): (Vec<u8>, ExtendedColorType) = if opaque && gray {
+        let g: Vec<u8> = rgba.par_chunks_exact(4).map(|px| px[0]).collect();
+        (g, ExtendedColorType::L8)
+    } else if opaque {
+        let mut rgb = vec![0u8; (w as usize) * (h as usize) * 3];
+        rgb.par_chunks_exact_mut(3)
+            .zip(rgba.par_chunks_exact(4))
+            .for_each(|(o, px)| {
+                o[0] = px[0];
+                o[1] = px[1];
+                o[2] = px[2];
+            });
+        (rgb, ExtendedColorType::Rgb8)
+    } else if gray {
+        let mut la = vec![0u8; (w as usize) * (h as usize) * 2];
+        la.par_chunks_exact_mut(2)
+            .zip(rgba.par_chunks_exact(4))
+            .for_each(|(o, px)| {
+                o[0] = px[0];
+                o[1] = px[3];
+            });
+        (la, ExtendedColorType::La8)
+    } else {
+        (rgba.to_vec(), ExtendedColorType::Rgba8)
+    };
+
+    let filters: &[FilterType] = match preset {
+        0..=1 => &[FilterType::Sub, FilterType::Adaptive],
+        2 => &[FilterType::NoFilter, FilterType::Sub, FilterType::Paeth, FilterType::Adaptive],
+        _ => &[
+            FilterType::NoFilter,
+            FilterType::Sub,
+            FilterType::Up,
+            FilterType::Avg,
+            FilterType::Paeth,
+            FilterType::Adaptive,
+        ],
+    };
+
+    let best = filters
+        .par_iter()
+        .filter_map(|&flt| {
+            let mut buf = Vec::new();
+            PngEncoder::new_with_quality(&mut buf, CompressionType::Best, flt)
+                .write_image(&pixels, w, h, color)
+                .ok()?;
+            Some(buf)
+        })
+        .min_by_key(|b| b.len());
+
+    best.ok_or_else(|| "PNG encoding failed".to_string())
+}
+
+/// Fast downscaled preview encoder for the zero-copy `amara://thumb` URI protocol.
+/// Avoids decoding giant 4K+ files on the WebView UI thread and avoids base64 JSON inflation.
+pub fn render_fast_thumbnail(path: &Path, max_side: u32) -> Result<(Vec<u8>, &'static str), String> {
+    let max_s = max_side.clamp(64, 2048);
+    let img = image::open(path).map_err(|e| format!("Decode failed: {e}"))?;
+    let (w, h) = (img.width(), img.height());
+    let resized = if w > max_s || h > max_s {
+        let sc = max_s as f64 / w.max(h) as f64;
+        let nw = (w as f64 * sc).round().max(1.0) as u32;
+        let nh = (h as f64 * sc).round().max(1.0) as u32;
+        fast_resize_dynamic(&img, nw, nh, false)
+    } else {
+        img
+    };
+    let ext = ext_lower(path);
+    if matches!(ext.as_str(), "png" | "webp" | "ico" | "gif") && resized.color().has_alpha() {
+        let rgba = resized.to_rgba8();
+        let mut buf = Vec::new();
+        PngEncoder::new_with_quality(&mut buf, CompressionType::Fast, FilterType::Sub)
+            .write_image(&rgba, rgba.width(), rgba.height(), ExtendedColorType::Rgba8)
+            .map_err(|e| e.to_string())?;
+        Ok((buf, "image/png"))
+    } else {
+        let rgb = resized.to_rgb8();
+        let mut buf = Vec::new();
+        JpegEncoder::new_with_quality(&mut buf, 86)
+            .encode(&rgb, rgb.width(), rgb.height(), ExtendedColorType::Rgb8)
+            .map_err(|e| e.to_string())?;
+        Ok((buf, "image/jpeg"))
+    }
+}
 
 fn parse_hex_rgb(hex: &str, fallback: [u8; 3]) -> [u8; 3] {
     let h = hex.trim().trim_start_matches('#');
@@ -34,16 +225,19 @@ fn parse_hex_rgb(hex: &str, fallback: [u8; 3]) -> [u8; 3] {
 fn flatten_alpha(img: &DynamicImage, bg_rgb: [u8; 3]) -> RgbImage {
     let rgba = img.to_rgba8();
     let (w, h) = rgba.dimensions();
-    let mut out = RgbImage::new(w, h);
-    for (x, y, px) in rgba.enumerate_pixels() {
-        let a = px[3] as f32 / 255.0;
-        let inv = 1.0 - a;
-        let r = (px[0] as f32 * a + bg_rgb[0] as f32 * inv).round() as u8;
-        let g = (px[1] as f32 * a + bg_rgb[1] as f32 * inv).round() as u8;
-        let b = (px[2] as f32 * a + bg_rgb[2] as f32 * inv).round() as u8;
-        out.put_pixel(x, y, Rgb([r, g, b]));
-    }
-    out
+    let src = rgba.as_raw();
+    let mut dst = vec![0u8; (w as usize) * (h as usize) * 3];
+    let (br, bg, bb) = (bg_rgb[0] as f32, bg_rgb[1] as f32, bg_rgb[2] as f32);
+    dst.par_chunks_exact_mut(3)
+        .zip(src.par_chunks_exact(4))
+        .for_each(|(o, px)| {
+            let a = px[3] as f32 * (1.0 / 255.0);
+            let inv = 1.0 - a;
+            o[0] = (px[0] as f32 * a + br * inv).round() as u8;
+            o[1] = (px[1] as f32 * a + bg * inv).round() as u8;
+            o[2] = (px[2] as f32 * a + bb * inv).round() as u8;
+        });
+    RgbImage::from_raw(w, h, dst).unwrap_or_else(|| RgbImage::new(w, h))
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -86,10 +280,48 @@ pub struct BatchImageResult {
     pub items: Vec<BatchImageItemResult>,
 }
 
+#[cfg(test)]
 pub fn process_single_image(
     src: &Path,
     out_dir: &str,
     req: &BatchImageRequest,
+) -> Result<BatchImageItemResult, String> {
+    process_single_image_reserved(src, out_dir, req, None)
+}
+
+fn claim_unique_output(
+    src: &Path,
+    out_dir: &str,
+    suffix: &str,
+    ext: &str,
+    reserved: Option<&Mutex<HashSet<PathBuf>>>,
+) -> PathBuf {
+    let Some(mtx) = reserved else {
+        return unique_output_path(src, out_dir, suffix, ext);
+    };
+    let mut set = mtx.lock().unwrap();
+    let base = unique_output_path(src, out_dir, suffix, ext);
+    if !set.contains(&base) {
+        set.insert(base.clone());
+        return base;
+    }
+    let parent = base.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from(out_dir));
+    let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("output");
+    for n in 2..9999 {
+        let cand = parent.join(format!("{stem}{suffix}_{n}.{ext}"));
+        if !cand.exists() && !set.contains(&cand) {
+            set.insert(cand.clone());
+            return cand;
+        }
+    }
+    base
+}
+
+fn process_single_image_reserved(
+    src: &Path,
+    out_dir: &str,
+    req: &BatchImageRequest,
+    reserved: Option<&Mutex<HashSet<PathBuf>>>,
 ) -> Result<BatchImageItemResult, String> {
     let input_name = src
         .file_name()
@@ -116,14 +348,17 @@ pub fn process_single_image(
         "percent" if rv > 0 && rv != 100 => {
             let nw = ((cw as f64 * rv as f64) / 100.0).round().max(1.0) as u32;
             let nh = ((ch as f64 * rv as f64) / 100.0).round().max(1.0) as u32;
-            img = img.resize_exact(nw, nh, ResizeFilter::Lanczos3);
+            img = fast_resize_dynamic(&img, nw, nh, true);
         }
         "max_side" if rv > 0 && (cw > rv || ch > rv) => {
-            img = img.resize(rv, rv, ResizeFilter::Lanczos3);
+            let sc = rv as f64 / cw.max(ch).max(1) as f64;
+            let nw = (cw as f64 * sc).round().max(1.0) as u32;
+            let nh = (ch as f64 * sc).round().max(1.0) as u32;
+            img = fast_resize_dynamic(&img, nw, nh, true);
         }
         "width" if rv > 0 && cw != rv => {
             let nh = ((ch as f64 * rv as f64) / (cw.max(1) as f64)).round().max(1.0) as u32;
-            img = img.resize_exact(rv, nh, ResizeFilter::Lanczos3);
+            img = fast_resize_dynamic(&img, rv, nh, true);
         }
         _ => {}
     }
@@ -144,7 +379,7 @@ pub fn process_single_image(
 
     let bg = parse_hex_rgb(req.bg_color.as_deref().unwrap_or("#ffffff"), [255, 255, 255]);
     let suffix = if req.format == "same" { "_edited" } else { "" };
-    let out = unique_output_path(src, out_dir, suffix, target);
+    let out = claim_unique_output(src, out_dir, suffix, target, reserved);
     let q = req.quality.clamp(10, 100);
 
     match target {
@@ -158,10 +393,9 @@ pub fn process_single_image(
         }
         "png" => {
             let rgba = img.to_rgba8();
-            let mut file = fs::File::create(&out).map_err(|e| e.to_string())?;
-            PngEncoder::new_with_quality(&mut file, CompressionType::Best, FilterType::Adaptive)
-                .write_image(&rgba, rgba.width(), rgba.height(), ExtendedColorType::Rgba8)
-                .map_err(|e| e.to_string())?;
+            let preset = if q <= 65 { 3 } else { 2 };
+            let bytes = encode_png_oxipng(rgba.as_raw(), rgba.width(), rgba.height(), preset)?;
+            fs::write(&out, bytes).map_err(|e| e.to_string())?;
         }
         "webp" => {
             let mut buf = Cursor::new(Vec::new());
@@ -172,7 +406,7 @@ pub fn process_single_image(
         "ico" => {
             // ICO supports max 256x256 square
             let sz = img.width().max(img.height()).min(256).max(16);
-            let sq = img.resize_exact(sz, sz, ResizeFilter::Lanczos3).to_rgba8();
+            let sq = fast_resize_rgba(&img.to_rgba8(), sz, sz, true);
             let mut file = fs::File::create(&out).map_err(|e| e.to_string())?;
             IcoEncoder::new(&mut file)
                 .write_image(&sq, sz, sz, ExtendedColorType::Rgba8)
@@ -216,76 +450,103 @@ pub async fn run_batch_images(
         return Err("Pick at least one image.".into());
     }
     let total = req.paths.len();
-    let mut items = Vec::with_capacity(total);
+    let threads = rayon::current_num_threads();
+    emit_log(
+        &app,
+        &req.job_id,
+        format!("Rayon SIMD batch: {total} image(s) across {threads} threads…"),
+    );
+
+    let jid = req.job_id.clone();
+    let paths = req.paths.clone();
+    let app_c = app.clone();
+    let cancel_c = cancel.clone();
+    let req_c = req.clone();
+
+    let items: Vec<Option<BatchImageItemResult>> = tokio::task::spawn_blocking(move || {
+        let done = AtomicUsize::new(0);
+        let reserved: Mutex<HashSet<PathBuf>> = Mutex::new(HashSet::with_capacity(total));
+        paths
+            .par_iter()
+            .map(|p| {
+                if cancel_c.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let path_buf = PathBuf::from(p);
+                let name = path_buf
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(p)
+                    .to_string();
+                let res = process_single_image_reserved(&path_buf, &out_dir, &req_c, Some(&reserved));
+                let cur = done.fetch_add(1, Ordering::Relaxed) + 1;
+                let item = match res {
+                    Ok(it) => {
+                        emit_log(&app_c, &req_c.job_id, format!("[{cur}/{total}] {name}"));
+                        it
+                    }
+                    Err(e) => {
+                        emit_log(&app_c, &req_c.job_id, format!("[{cur}/{total}] {name} — error: {e}"));
+                        BatchImageItemResult {
+                            input_name: name,
+                            output_path: String::new(),
+                            before_bytes: 0,
+                            after_bytes: 0,
+                            width: 0,
+                            height: 0,
+                            error: Some(e),
+                        }
+                    }
+                };
+                emit_progress(
+                    &app_c,
+                    JobProgressEvent {
+                        job_id: req_c.job_id.clone(),
+                        pct: (cur as f64 / total as f64) * 100.0,
+                        speed: format!("{cur}/{total} ({threads}T)"),
+                        fps: String::new(),
+                        eta_sec: None,
+                        pass: 1,
+                    },
+                );
+                Some(item)
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if cancel.load(Ordering::Relaxed) {
+        return Err("CANCELLED".into());
+    }
+
+    let mut final_items = Vec::with_capacity(total);
     let mut ok_count = 0usize;
     let mut fail_count = 0usize;
     let mut before_total = 0u64;
     let mut after_total = 0u64;
     let mut last_output = String::new();
-
-    for (idx, p) in req.paths.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
-            return Err("CANCELLED".into());
+    for it in items.into_iter().flatten() {
+        if it.error.is_none() {
+            ok_count += 1;
+            before_total += it.before_bytes;
+            after_total += it.after_bytes;
+            last_output = it.output_path.clone();
+        } else {
+            fail_count += 1;
         }
-        let path_buf = PathBuf::from(p);
-        let od = out_dir.clone();
-        let req_c = req.clone();
-        let name = path_buf
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(p)
-            .to_string();
-
-        emit_log(&app, &req.job_id, format!("[{}/{total}] {name}", idx + 1));
-        let res = tokio::task::spawn_blocking(move || process_single_image(&path_buf, &od, &req_c))
-            .await
-            .map_err(|e| e.to_string())?;
-
-        match res {
-            Ok(it) => {
-                ok_count += 1;
-                before_total += it.before_bytes;
-                after_total += it.after_bytes;
-                last_output = it.output_path.clone();
-                items.push(it);
-            }
-            Err(e) => {
-                fail_count += 1;
-                emit_log(&app, &req.job_id, format!("  error: {e}"));
-                items.push(BatchImageItemResult {
-                    input_name: name,
-                    output_path: String::new(),
-                    before_bytes: 0,
-                    after_bytes: 0,
-                    width: 0,
-                    height: 0,
-                    error: Some(e),
-                });
-            }
-        }
-
-        emit_progress(
-            &app,
-            JobProgressEvent {
-                job_id: req.job_id.clone(),
-                pct: ((idx + 1) as f64 / total as f64) * 100.0,
-                speed: format!("{}/{total}", idx + 1),
-                fps: String::new(),
-                eta_sec: None,
-                pass: 1,
-            },
-        );
+        final_items.push(it);
     }
 
     Ok(BatchImageResult {
-        job_id: req.job_id,
+        job_id: jid,
         ok_count,
         fail_count,
         before_total,
         after_total,
         last_output,
         elapsed_sec: started.elapsed().as_secs_f64(),
-        items,
+        items: final_items,
     })
 }
 
@@ -428,5 +689,35 @@ mod tests {
         assert_eq!((res.width, res.height), (50, 100));
         assert!(Path::new(&res.output_path).is_file());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn simd_resize_oxipng_and_thumbnail_work() {
+        let mut src = RgbaImage::new(320, 180);
+        for (x, y, px) in src.enumerate_pixels_mut() {
+            *px = image::Rgba([(x % 256) as u8, (y % 256) as u8, ((x + y) % 256) as u8, 255]);
+        }
+        let small = fast_resize_rgba(&src, 160, 90, true);
+        assert_eq!(small.dimensions(), (160, 90));
+
+        let opt = encode_png_oxipng(small.as_raw(), 160, 90, 2).unwrap();
+        assert!(opt.starts_with(&[137, 80, 78, 71])); // PNG magic
+
+        let tmp = std::env::temp_dir().join("amara_v4_test_thumb.png");
+        fs::write(&tmp, &opt).unwrap();
+        // Opaque RGBA was losslessly reduced to RGB8 by our optimizer, so thumbnail picks fast JPEG!
+        let (tb, mime) = render_fast_thumbnail(&tmp, 80).unwrap();
+        assert_eq!(mime, "image/jpeg");
+        let dec = image::load_from_memory(&tb).unwrap();
+        assert_eq!(dec.width(), 80);
+
+        // Translucent PNG preserves alpha channel and renders PNG thumbnail
+        let mut trans = small.clone();
+        trans.put_pixel(0, 0, image::Rgba([255, 0, 0, 128]));
+        let opt_a = encode_png_oxipng(trans.as_raw(), 160, 90, 2).unwrap();
+        fs::write(&tmp, &opt_a).unwrap();
+        let (_tba, mime_a) = render_fast_thumbnail(&tmp, 80).unwrap();
+        assert_eq!(mime_a, "image/png");
+        let _ = fs::remove_file(&tmp);
     }
 }

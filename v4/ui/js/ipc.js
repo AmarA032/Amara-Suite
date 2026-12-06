@@ -14,6 +14,23 @@ export function fileToUrl(pathStr) {
   return "";
 }
 
+/** Zero-copy AVX2 downscaled image preview URL via Rust `amara://` custom protocol. */
+export function thumbUrl(pathStr, maxSide = 640) {
+  if (!pathStr) return "";
+  if (isTauri()) {
+    return `http://amara.localhost/thumb?p=${encodeURIComponent(pathStr)}&max=${Math.max(64, Math.min(2048, maxSide | 0))}`;
+  }
+  return "";
+}
+
+/** Convert Tauri binary `ipc::Response` (ArrayBuffer / Uint8Array / number[]) into `Uint8Array`. */
+export function asBytes(raw) {
+  if (raw instanceof Uint8Array) return raw;
+  if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
+  if (Array.isArray(raw)) return new Uint8Array(raw);
+  return new Uint8Array(0);
+}
+
 export async function invoke(cmd, args = {}) {
   const api = tauri();
   if (api?.core?.invoke) {
@@ -251,5 +268,22 @@ async function mockInvoke(cmd, args) {
   if (cmd === "clicker_status") return { running: false, count: 0, countdown: 0, hotkey: mockSettings.clicker_hotkey };
   if (cmd === "validate_url") return /^https?:\/\/\S+\.\S+/.test((args.raw || "").trim());
   if (cmd === "get_history") return [];
+  if (cmd === "cmd_hw_stats") {
+    return {
+      cpu_pct: 8.4,
+      cpu_threads: 16,
+      ram_used_mb: 12800,
+      ram_total_mb: 49152,
+      ram_pct: 26.0,
+      gpu_available: true,
+      gpu_name: "GTX 1080 Ti",
+      gpu_pct: 6,
+      gpu_temp_c: 42,
+      gpu_vram_used_mb: 1640,
+      gpu_vram_total_mb: 11264,
+      gpu_nvenc_pct: 0,
+      gpu_power_w: 38.5,
+    };
+  }
   return null;
 }

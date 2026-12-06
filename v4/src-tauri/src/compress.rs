@@ -1,8 +1,6 @@
 use crate::ffmpeg::{clean_win_path, ext_lower, find_ffmpeg, probe_media, IMG_COMPRESSIBLE_EXTS};
 use crate::settings::desktop_dir;
 use image::codecs::jpeg::JpegEncoder;
-use image::codecs::png::{CompressionType, FilterType, PngEncoder};
-use image::ImageEncoder;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Cursor;
@@ -221,11 +219,14 @@ pub fn compress_image_file(
         "png" => {
             let rgba = img.to_rgba8();
             let (w, h) = rgba.dimensions();
-            let mut file = fs::File::create(&out).map_err(|e| e.to_string())?;
-            let enc = PngEncoder::new_with_quality(&mut file, CompressionType::Best, FilterType::Adaptive);
-            enc.write_image(&rgba, w, h, image::ExtendedColorType::Rgba8)
-                .map_err(|e| e.to_string())?;
-            "Rust PNG (best)".to_string()
+            let preset = match mode {
+                "tiny" | "small" => 4,
+                "balanced" => 3,
+                _ => 2,
+            };
+            let bytes = crate::imaging::encode_png_oxipng(rgba.as_raw(), w, h, preset)?;
+            fs::write(&out, &bytes).map_err(|e| e.to_string())?;
+            format!("Rust PNG (p{preset}, lossless parallel)")
         }
         "webp" => {
             let mut buf = Cursor::new(Vec::new());

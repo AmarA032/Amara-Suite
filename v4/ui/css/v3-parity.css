@@ -1784,6 +1784,102 @@ body.theme-light .leaf-toggle[aria-pressed="true"] {
   font-size: 12.6px;
 }
 
+/* Zero-spawn live hardware telemetry (NVML + Win32) */
+.hw-mini-pill {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: calc(100% - 20px);
+  margin: 4px 10px 2px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--muted);
+  font: 500 10.5px/1.15 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.01em;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.hw-mini-pill:hover {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: var(--line);
+  color: var(--text);
+}
+.hw-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--accent, #ffffff);
+  opacity: 0.65;
+  transition: background 240ms ease, opacity 240ms ease;
+}
+.hw-dot.hot { background: #ff5b5b; opacity: 1; }
+.hw-dot.warm { background: #ffb84d; opacity: 0.95; }
+.hw-mini-txt {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.task-drawer-hw {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 14px 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.025);
+  font-size: 11.2px;
+}
+.hw-card-row {
+  display: grid;
+  grid-template-columns: 38px 1fr 78px;
+  align-items: center;
+  gap: 8px;
+}
+.hw-k {
+  color: var(--muted);
+  font: 600 10.2px/1 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  letter-spacing: 0.04em;
+}
+.hw-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.hw-bar-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--accent, #e4e4e7);
+  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hw-v {
+  text-align: right;
+  font: 500 10.4px/1 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color: var(--text);
+  white-space: nowrap;
+}
+.hw-card-meta {
+  font-size: 10.3px;
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body.theme-light .hw-mini-pill,
+body.theme-light .task-drawer-hw {
+  background: rgba(0, 0, 0, 0.035);
+}
+body.theme-light .hw-bar {
+  background: rgba(0, 0, 0, 0.1);
+}
+
 /* Reduced motion / animations-off guard */
 body.no-anim .shell.is-launching,
 body.no-anim .shell.is-revealing {

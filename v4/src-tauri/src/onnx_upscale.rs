@@ -24,7 +24,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::time::Instant;
 use tauri::AppHandle;
 
@@ -1175,36 +1175,118 @@ pub async fn run_upscale_native(
             let mut stdout = dec.stdout.take().ok_or("No decoder stdout")?;
             let mut stdin = enc.stdin.take().ok_or("No encoder stdin")?;
             let frame_bytes = w * h * 3;
-            let mut buf = vec![0u8; frame_bytes];
-            let mut idx = 0usize;
 
-            let loop_res = (|| -> Result<(), String> {
+            // 3-stage concurrent video pipeline (`FFmpeg decode` -> `DirectML GPU upscale` -> `FFmpeg encode`)
+            // Bounded `sync_channel(2)` caps 4K output frame RAM (~50 MB) while keeping the GPU continuously fed.
+            let stop = Arc::new(AtomicBool::new(false));
+            let (tx_in, rx_in) = mpsc::sync_channel::<Result<Vec<u8>, String>>(2);
+            let (tx_out, rx_out) = mpsc::sync_channel::<Vec<u8>>(2);
+
+            let stop_dec = stop.clone();
+            let cancel_dec = cancel_c.clone();
+            let dec_thread = std::thread::spawn(move || {
                 loop {
-                    if cancel_c.load(Ordering::Relaxed) {
-                        return Err("CANCELLED".into());
+                    if stop_dec.load(Ordering::Relaxed) || cancel_dec.load(Ordering::Relaxed) {
+                        break;
                     }
+                    let mut buf = vec![0u8; frame_bytes];
                     let mut got = 0usize;
+                    let mut err = None;
                     while got < frame_bytes {
-                        let n = stdout.read(&mut buf[got..]).map_err(|e| e.to_string())?;
-                        if n == 0 { break; }
-                        got += n;
+                        match stdout.read(&mut buf[got..]) {
+                            Ok(0) => break,
+                            Ok(n) => got += n,
+                            Err(e) => {
+                                err = Some(e.to_string());
+                                break;
+                            }
+                        }
                     }
-                    if got < frame_bytes { break; }
-                    let up = upscale_frame_rgb(
-                        sess, &in_name, &buf, w, h, net_scale, is_srvgg, &mut whole, &cancel_c, |_, _| {},
-                    )?;
-                    stdin.write_all(&up).map_err(|e| format!("Encoder write failed: {e}"))?;
-                    idx += 1;
-                    let pct = ((idx as f64 / total_frames as f64) * 98.0).clamp(1.0, 99.0);
-                    emit_progress(&app_c, JobProgressEvent {
-                        job_id: jid.clone(), pct, speed: format!("{idx}/{total_frames} · {dev_s}"),
-                        fps: String::new(), eta_sec: None, pass: 1,
-                    });
+                    if let Some(e) = err {
+                        let _ = tx_in.send(Err(e));
+                        break;
+                    }
+                    if got < frame_bytes {
+                        break;
+                    }
+                    if tx_in.send(Ok(buf)).is_err() {
+                        break;
+                    }
                 }
-                Ok(())
-            })();
+            });
 
-            drop(stdin);
+            let stop_enc = stop.clone();
+            let enc_thread = std::thread::spawn(move || -> Result<(), String> {
+                while let Ok(up) = rx_out.recv() {
+                    if stop_enc.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if let Err(e) = stdin.write_all(&up) {
+                        stop_enc.store(true, Ordering::Relaxed);
+                        return Err(format!("Encoder write failed: {e}"));
+                    }
+                }
+                let _ = stdin.flush();
+                drop(stdin);
+                Ok(())
+            });
+
+            let t0 = Instant::now();
+            let mut idx = 0usize;
+            let mut mid_res: Result<(), String> = Ok(());
+            while let Ok(pkt) = rx_in.recv() {
+                if cancel_c.load(Ordering::Relaxed) {
+                    mid_res = Err("CANCELLED".into());
+                    break;
+                }
+                let buf = match pkt {
+                    Ok(b) => b,
+                    Err(e) => {
+                        mid_res = Err(e);
+                        break;
+                    }
+                };
+                match upscale_frame_rgb(
+                    sess, &in_name, &buf, w, h, net_scale, is_srvgg, &mut whole, &cancel_c, |_, _| {},
+                ) {
+                    Ok(up) => {
+                        if tx_out.send(up).is_err() {
+                            mid_res = Err("Encoder thread stopped early".into());
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        mid_res = Err(e);
+                        break;
+                    }
+                }
+                idx += 1;
+                let el = t0.elapsed().as_secs_f64().max(0.05);
+                let fps_v = idx as f64 / el;
+                let rem = total_frames.saturating_sub(idx) as f64;
+                let eta = if fps_v > 0.02 && total_frames > 0 { Some(rem / fps_v) } else { None };
+                let pct = ((idx as f64 / total_frames.max(1) as f64) * 98.0).clamp(1.0, 99.0);
+                emit_progress(&app_c, JobProgressEvent {
+                    job_id: jid.clone(),
+                    pct,
+                    speed: format!("{idx}/{total_frames} · {dev_s}"),
+                    fps: format!("{fps_v:.2} fps"),
+                    eta_sec: eta,
+                    pass: 1,
+                });
+            }
+
+            if mid_res.is_err() {
+                stop.store(true, Ordering::Relaxed);
+            }
+            drop(tx_out);
+            drop(rx_in);
+            let _ = dec_thread.join();
+            let enc_res = enc_thread
+                .join()
+                .map_err(|_| "Encoder pipeline thread panicked".to_string())?;
+            let loop_res = mid_res.and(enc_res);
+
             if loop_res.is_err() {
                 let _ = dec.kill();
                 let _ = enc.kill();

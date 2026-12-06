@@ -32,6 +32,9 @@ sha2 = "0.10"
 sys-locale = "0.3"
 url = "2"
 base64 = "0.22"
+rayon = "1.10"
+fast_image_resize = { version = "5", features = ["rayon"] }
+libloading = "0.9"
 
 [profile.release]
 opt-level = "s"
@@ -39,3 +42,25 @@ lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Keep overall binary compact (~10 MB) while unleashing full LLVM AVX2/auto-vectorization on hot DSP & pixel crates
+[profile.release.package.rustfft]
+opt-level = 3
+
+[profile.release.package.fast_image_resize]
+opt-level = 3
+
+[profile.release.package.image]
+opt-level = 3
+
+[profile.release.package.zune-jpeg]
+opt-level = 3
+
+[profile.release.package.flate2]
+opt-level = 3
+
+[profile.release.package.miniz_oxide]
+opt-level = 3
+
+[profile.release.package.ndarray]
+opt-level = 3

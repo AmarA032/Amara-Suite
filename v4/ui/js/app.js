@@ -1344,7 +1344,7 @@ async function boot() {
     for (const [toolId, slot] of Object.entries(state.jobs)) {
       if (!slot.running || slot.jobId !== p.job_id) continue;
       slot.pct = p.pct;
-      slot.statusText = `${p.pass > 1 ? `Pass ${p.pass} · ` : ""}${p.pct.toFixed(0)}%${p.speed ? ` · ${p.speed}` : ""}`;
+      slot.statusText = `${p.pass > 1 ? `Pass ${p.pass} · ` : ""}${p.pct.toFixed(0)}%${p.speed ? ` · ${p.speed}` : ""}${p.fps ? ` · ${p.fps}` : ""}`;
       slot.etaText = p.eta_sec != null && p.eta_sec > 0.5 ? t("job.eta", { t: fmtDur(p.eta_sec) }) : "";
       const fill = document.getElementById(`pfill-${toolId}`);
       const st = document.getElementById(`pstatus-${toolId}`);
@@ -1389,6 +1389,68 @@ async function boot() {
       }
     }
   });
+
+  // Zero-spawn live hardware telemetry poller (NVML + Win32, pauses when window hidden)
+  const hwPill = document.getElementById("hw-mini-pill");
+  const hwTxt = document.getElementById("hw-mini-txt");
+  const hwDot = document.getElementById("hw-dot");
+  if (hwPill) {
+    hwPill.addEventListener("click", () => {
+      document.getElementById("btn-tasks")?.click();
+    });
+  }
+  let hwBusy = false;
+  const pollHw = async () => {
+    if (hwBusy || document.hidden) return;
+    hwBusy = true;
+    try {
+      const s = await invoke("cmd_hw_stats");
+      if (!s) return;
+      const cpu = Math.round(Number(s.cpu_pct || 0));
+      const ramUsedG = (Number(s.ram_used_mb || 0) / 1024).toFixed(1);
+      const ramTotG = (Number(s.ram_total_mb || 0) / 1024).toFixed(0);
+      if (hwTxt) {
+        if (s.gpu_available) {
+          hwTxt.textContent = `CPU ${cpu}% · GPU ${s.gpu_pct}% · ${s.gpu_temp_c}°C`;
+          hwPill.title = `${s.gpu_name} · VRAM ${(s.gpu_vram_used_mb / 1024).toFixed(1)}/${(s.gpu_vram_total_mb / 1024).toFixed(0)} GB · NVENC ${s.gpu_nvenc_pct}% · RAM ${ramUsedG}/${ramTotG} GB`;
+        } else {
+          hwTxt.textContent = `CPU ${cpu}% · RAM ${ramUsedG}/${ramTotG}G`;
+          hwPill.title = `${s.cpu_threads} threads · RAM ${ramUsedG}/${ramTotG} GB`;
+        }
+      }
+      if (hwDot) {
+        hwDot.classList.toggle("hot", s.gpu_available ? s.gpu_temp_c >= 80 : cpu >= 90);
+        hwDot.classList.toggle("warm", s.gpu_available ? (s.gpu_temp_c >= 68 && s.gpu_temp_c < 80) : (cpu >= 70 && cpu < 90));
+      }
+      if (state.drawerOpen) {
+        const setBar = (id, pct) => { const el = document.getElementById(id); if (el) el.style.width = `${Math.max(0, Math.min(100, pct))}%`; };
+        const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+        setBar("hw-cpu-bar", s.cpu_pct || 0);
+        setTxt("hw-cpu-val", `${cpu}% (${s.cpu_threads}T)`);
+        setBar("hw-ram-bar", s.ram_pct || 0);
+        setTxt("hw-ram-val", `${ramUsedG}/${ramTotG} GB`);
+        const gRow = document.getElementById("hw-gpu-row");
+        const vRow = document.getElementById("hw-vram-row");
+        if (gRow) gRow.hidden = !s.gpu_available;
+        if (vRow) vRow.hidden = !s.gpu_available;
+        if (s.gpu_available) {
+          setBar("hw-gpu-bar", s.gpu_pct || 0);
+          setTxt("hw-gpu-val", `${s.gpu_pct}% · ${s.gpu_temp_c}°C`);
+          const vp = s.gpu_vram_total_mb > 0 ? (s.gpu_vram_used_mb / s.gpu_vram_total_mb) * 100 : 0;
+          setBar("hw-vram-bar", vp);
+          setTxt("hw-vram-val", `${(s.gpu_vram_used_mb / 1024).toFixed(1)}/${(s.gpu_vram_total_mb / 1024).toFixed(0)} GB`);
+          const pwr = s.gpu_power_w != null ? ` · ${s.gpu_power_w.toFixed(0)}W` : "";
+          setTxt("hw-gpu-meta", `${s.gpu_name} · NVENC ${s.gpu_nvenc_pct}%${pwr}`);
+        } else {
+          setTxt("hw-gpu-meta", `${s.cpu_threads} CPU threads`);
+        }
+      }
+    } catch {}
+    hwBusy = false;
+  };
+  pollHw();
+  setInterval(pollHw, 1600);
+  document.getElementById("btn-tasks")?.addEventListener("click", () => setTimeout(pollHw, 60));
 
   // Native OS Drag-and-Drop -> drives liquid glass Droplet (`u_drop`) + pulsing window edge DragGlow!
   await winApi.onDragDrop((payload) => {

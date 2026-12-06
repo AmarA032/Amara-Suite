@@ -12,6 +12,7 @@
 use crate::ai_engine::download_model;
 use crate::compress::{unique_output_path, JobProgressEvent};
 use crate::ffmpeg::{clean_win_path, ext_lower, find_ffmpeg, probe_media, quiet_cmd};
+use crate::imaging::{fast_resize_luma, fast_resize_rgb};
 use crate::media_jobs::{emit_log, emit_progress, MediaJobResult};
 use crate::onnx_rt::{ensure_ort_dll, with_file_session};
 use base64::Engine;
@@ -19,12 +20,13 @@ use image::imageops::{self, FilterType};
 use image::{GrayImage, ImageBuffer, ImageFormat, Rgb, RgbImage, RgbaImage};
 use ort::session::Session;
 use ort::value::TensorRef;
+use rayon::prelude::*;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::time::Instant;
 use tauri::AppHandle;
 
@@ -45,66 +47,103 @@ fn reflect_idx(i: isize, n: usize) -> usize {
     x as usize
 }
 
-/// Fast separable reflect-padded box blur on interleaved `C`-channel float32 buffer `[h * w * c]`.
+/// Fast multi-threaded separable reflect-padded box blur on interleaved `C`-channel f32 `[h * w * c]`.
 fn box_blur_f32(src: &[f32], w: usize, h: usize, c: usize, radius: usize) -> Vec<f32> {
     let r = radius.min(w.saturating_sub(1)).min(h.saturating_sub(1));
     if r == 0 || w == 0 || h == 0 {
         return src.to_vec();
     }
     let inv = 1.0 / (2 * r + 1) as f32;
-    let mut tmp = vec![0.0f32; w * h * c];
-    let mut dst = vec![0.0f32; w * h * c];
+    let row_stride = w * c;
+    let mut tmp = vec![0.0f32; h * row_stride];
 
-    // Horizontal pass
-    let mut acc = vec![0.0f32; c];
-    for y in 0..h {
-        acc.fill(0.0);
-        for dx in -(r as isize)..=(r as isize) {
-            let sx = reflect_idx(dx, w);
-            let off = (y * w + sx) * c;
-            for ch in 0..c {
-                acc[ch] += src[off + ch];
+    // Horizontal pass (parallel over rows)
+    tmp.par_chunks_exact_mut(row_stride)
+        .enumerate()
+        .for_each(|(y, out_row)| {
+            let in_row = &src[y * row_stride..(y + 1) * row_stride];
+            let mut acc = [0.0f32; 8];
+            let acc = &mut acc[..c.min(8)];
+            if c <= 8 {
+                for dx in -(r as isize)..=(r as isize) {
+                    let sx = reflect_idx(dx, w) * c;
+                    for ch in 0..c {
+                        acc[ch] += in_row[sx + ch];
+                    }
+                }
+                for x in 0..w {
+                    let o = x * c;
+                    for ch in 0..c {
+                        out_row[o + ch] = acc[ch] * inv;
+                    }
+                    let o_out = reflect_idx(x as isize - r as isize, w) * c;
+                    let o_in = reflect_idx(x as isize + r as isize + 1, w) * c;
+                    for ch in 0..c {
+                        acc[ch] += in_row[o_in + ch] - in_row[o_out + ch];
+                    }
+                }
+            } else {
+                let mut vacc = vec![0.0f32; c];
+                for dx in -(r as isize)..=(r as isize) {
+                    let sx = reflect_idx(dx, w) * c;
+                    for ch in 0..c {
+                        vacc[ch] += in_row[sx + ch];
+                    }
+                }
+                for x in 0..w {
+                    let o = x * c;
+                    for ch in 0..c {
+                        out_row[o + ch] = vacc[ch] * inv;
+                    }
+                    let o_out = reflect_idx(x as isize - r as isize, w) * c;
+                    let o_in = reflect_idx(x as isize + r as isize + 1, w) * c;
+                    for ch in 0..c {
+                        vacc[ch] += in_row[o_in + ch] - in_row[o_out + ch];
+                    }
+                }
             }
-        }
-        for x in 0..w {
-            let out = (y * w + x) * c;
-            for ch in 0..c {
-                tmp[out + ch] = acc[ch] * inv;
-            }
-            let x_out = reflect_idx(x as isize - r as isize, w);
-            let x_in = reflect_idx(x as isize + r as isize + 1, w);
-            let o_out = (y * w + x_out) * c;
-            let o_in = (y * w + x_in) * c;
-            for ch in 0..c {
-                acc[ch] += src[o_in + ch] - src[o_out + ch];
-            }
-        }
-    }
+        });
 
-    // Vertical pass
-    for x in 0..w {
-        acc.fill(0.0);
-        for dy in -(r as isize)..=(r as isize) {
-            let sy = reflect_idx(dy, h);
-            let off = (sy * w + x) * c;
-            for ch in 0..c {
-                acc[ch] += tmp[off + ch];
+    // Transpose `tmp` (`h x w`) -> `t_cols` (`w x h`) so vertical sliding windows are cache-local & parallel
+    let col_stride = h * c;
+    let mut t_cols = vec![0.0f32; w * col_stride];
+    t_cols
+        .par_chunks_exact_mut(col_stride)
+        .enumerate()
+        .for_each(|(x, col_out)| {
+            let mut acc = vec![0.0f32; c];
+            for dy in -(r as isize)..=(r as isize) {
+                let sy = reflect_idx(dy, h);
+                let off = (sy * w + x) * c;
+                for ch in 0..c {
+                    acc[ch] += tmp[off + ch];
+                }
             }
-        }
-        for y in 0..h {
-            let out = (y * w + x) * c;
-            for ch in 0..c {
-                dst[out + ch] = acc[ch] * inv;
+            for y in 0..h {
+                let o = y * c;
+                for ch in 0..c {
+                    col_out[o + ch] = acc[ch] * inv;
+                }
+                let y_out = reflect_idx(y as isize - r as isize, h);
+                let y_in = reflect_idx(y as isize + r as isize + 1, h);
+                let o_out = (y_out * w + x) * c;
+                let o_in = (y_in * w + x) * c;
+                for ch in 0..c {
+                    acc[ch] += tmp[o_in + ch] - tmp[o_out + ch];
+                }
             }
-            let y_out = reflect_idx(y as isize - r as isize, h);
-            let y_in = reflect_idx(y as isize + r as isize + 1, h);
-            let o_out = (y_out * w + x) * c;
-            let o_in = (y_in * w + x) * c;
-            for ch in 0..c {
-                acc[ch] += tmp[o_in + ch] - tmp[o_out + ch];
+        });
+
+    let mut dst = vec![0.0f32; h * row_stride];
+    dst.par_chunks_exact_mut(row_stride)
+        .enumerate()
+        .for_each(|(y, out_row)| {
+            for x in 0..w {
+                let src_off = (x * h + y) * c;
+                let dst_off = x * c;
+                out_row[dst_off..dst_off + c].copy_from_slice(&t_cols[src_off..src_off + c]);
             }
-        }
-    }
+        });
     dst
 }
 
@@ -253,7 +292,7 @@ fn rgb_to_uv(r: f32, g: f32, b: f32) -> (f32, f32) {
     )
 }
 
-/// Exact port of `amara/ai.py::chroma_alpha` + `despill`.
+/// Exact port of `amara/ai.py::chroma_alpha` + `despill`, parallelized across all CPU cores.
 pub fn chroma_key_frame(rgb: &[u8], key: [u8; 3], similarity: f32, blend: f32) -> (Vec<f32>, Vec<f32>) {
     let n = rgb.len() / 3;
     let (ku, kv) = rgb_to_uv(key[0] as f32 / 255.0, key[1] as f32 / 255.0, key[2] as f32 / 255.0);
@@ -264,32 +303,36 @@ pub fn chroma_key_frame(rgb: &[u8], key: [u8; 3], similarity: f32, blend: f32) -
     } else {
         0
     };
+    let d1 = (dom + 1) % 3;
+    let d2 = (dom + 2) % 3;
     let mut alpha = vec![0.0f32; n];
     let mut fg = vec![0.0f32; n * 3];
-    for i in 0..n {
-        let r = rgb[i * 3] as f32;
-        let g = rgb[i * 3 + 1] as f32;
-        let b = rgb[i * 3 + 2] as f32;
-        let (u, v) = rgb_to_uv(r / 255.0, g / 255.0, b / 255.0);
-        let d = ((u - ku).powi(2) + (v - kv).powi(2)).sqrt() / 0.7071;
-        let a = if blend > 1e-4 {
-            ((d - similarity) / blend).clamp(0.0, 1.0)
-        } else if d > similarity {
-            1.0
-        } else {
-            0.0
-        };
-        alpha[i] = a;
-        let mut px = [r, g, b];
-        let o1 = px[(dom + 1) % 3];
-        let o2 = px[(dom + 2) % 3];
-        let lim = o1.max(o2);
-        let w = (((1.0 - a) * 3.0).clamp(0.0, 1.0) + if a < 0.999 { 0.35 } else { 0.0 }).clamp(0.0, 1.0);
-        px[dom] = (px[dom] - (px[dom] - lim).max(0.0) * w).clamp(0.0, 255.0);
-        fg[i * 3] = px[0];
-        fg[i * 3 + 1] = px[1];
-        fg[i * 3 + 2] = px[2];
-    }
+    alpha
+        .par_iter_mut()
+        .zip(fg.par_chunks_exact_mut(3))
+        .zip(rgb.par_chunks_exact(3))
+        .for_each(|((ao, fo), px_in)| {
+            let r = px_in[0] as f32;
+            let g = px_in[1] as f32;
+            let b = px_in[2] as f32;
+            let (u, v) = rgb_to_uv(r * (1.0 / 255.0), g * (1.0 / 255.0), b * (1.0 / 255.0));
+            let d = ((u - ku).powi(2) + (v - kv).powi(2)).sqrt() * (1.0 / 0.7071);
+            let a = if blend > 1e-4 {
+                ((d - similarity) / blend).clamp(0.0, 1.0)
+            } else if d > similarity {
+                1.0
+            } else {
+                0.0
+            };
+            *ao = a;
+            let mut px = [r, g, b];
+            let lim = px[d1].max(px[d2]);
+            let w = (((1.0 - a) * 3.0).clamp(0.0, 1.0) + if a < 0.999 { 0.35 } else { 0.0 }).clamp(0.0, 1.0);
+            px[dom] = (px[dom] - (px[dom] - lim).max(0.0) * w).clamp(0.0, 255.0);
+            fo[0] = px[0];
+            fo[1] = px[1];
+            fo[2] = px[2];
+        });
     (alpha, fg)
 }
 
@@ -297,26 +340,31 @@ fn composite_rgb(fg: &[f32], orig: &[u8], alpha: &[f32], w: usize, h: usize, bg_
     let n = w * h;
     let mut out = vec![0u8; n * 3];
     if bg_mode == "blur" {
-        let orig_f: Vec<f32> = orig.iter().map(|&b| b as f32).collect();
+        let orig_f: Vec<f32> = orig.par_iter().map(|&b| b as f32).collect();
         let rad = (w.min(h) / 38).max(8);
         let b1 = box_blur_f32(&orig_f, w, h, 3, rad);
         let bg = box_blur_f32(&b1, w, h, 3, rad);
-        for i in 0..n {
-            let a = alpha[i];
-            let ia = 1.0 - a;
-            for ch in 0..3 {
-                out[i * 3 + ch] = (fg[i * 3 + ch] * a + bg[i * 3 + ch] * ia).clamp(0.0, 255.0) as u8;
-            }
-        }
+        out.par_chunks_exact_mut(3)
+            .zip(fg.par_chunks_exact(3))
+            .zip(bg.par_chunks_exact(3))
+            .zip(alpha.par_iter())
+            .for_each(|(((o, f), b), &a)| {
+                let ia = 1.0 - a;
+                o[0] = (f[0] * a + b[0] * ia).clamp(0.0, 255.0) as u8;
+                o[1] = (f[1] * a + b[1] * ia).clamp(0.0, 255.0) as u8;
+                o[2] = (f[2] * a + b[2] * ia).clamp(0.0, 255.0) as u8;
+            });
     } else {
         let bc = [bg_color[0] as f32, bg_color[1] as f32, bg_color[2] as f32];
-        for i in 0..n {
-            let a = alpha[i];
-            let ia = 1.0 - a;
-            for ch in 0..3 {
-                out[i * 3 + ch] = (fg[i * 3 + ch] * a + bc[ch] * ia).clamp(0.0, 255.0) as u8;
-            }
-        }
+        out.par_chunks_exact_mut(3)
+            .zip(fg.par_chunks_exact(3))
+            .zip(alpha.par_iter())
+            .for_each(|((o, f), &a)| {
+                let ia = 1.0 - a;
+                o[0] = (f[0] * a + bc[0] * ia).clamp(0.0, 255.0) as u8;
+                o[1] = (f[1] * a + bc[1] * ia).clamp(0.0, 255.0) as u8;
+                o[2] = (f[2] * a + bc[2] * ia).clamp(0.0, 255.0) as u8;
+            });
     }
     out
 }
@@ -324,12 +372,15 @@ fn composite_rgb(fg: &[f32], orig: &[u8], alpha: &[f32], w: usize, h: usize, bg_
 fn composite_rgba(fg: &[f32], alpha: &[f32], w: usize, h: usize) -> Vec<u8> {
     let n = w * h;
     let mut out = vec![0u8; n * 4];
-    for i in 0..n {
-        out[i * 4] = fg[i * 3].clamp(0.0, 255.0) as u8;
-        out[i * 4 + 1] = fg[i * 3 + 1].clamp(0.0, 255.0) as u8;
-        out[i * 4 + 2] = fg[i * 3 + 2].clamp(0.0, 255.0) as u8;
-        out[i * 4 + 3] = (alpha[i] * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
-    }
+    out.par_chunks_exact_mut(4)
+        .zip(fg.par_chunks_exact(3))
+        .zip(alpha.par_iter())
+        .for_each(|((o, f), &a)| {
+            o[0] = f[0].clamp(0.0, 255.0) as u8;
+            o[1] = f[1].clamp(0.0, 255.0) as u8;
+            o[2] = f[2].clamp(0.0, 255.0) as u8;
+            o[3] = (a * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+        });
     out
 }
 
@@ -585,26 +636,30 @@ pub fn infer_image_mask_sync(
         (sp.side, sp.side)
     };
 
-    let filt = if sp.sigmoid || sp.is_modnet || video_mode {
-        FilterType::Triangle
-    } else {
-        FilterType::Lanczos3
-    };
-    let resized = imageops::resize(rgb, nw, nh, filt);
+    let hq = !(sp.sigmoid || sp.is_modnet || video_mode);
+    let resized = fast_resize_rgb(rgb, nw, nh, hq);
     let raw = resized.as_raw();
     let plane = (nw * nh) as usize;
     let div = if sp.sigmoid || sp.is_modnet {
         255.0f32
     } else {
-        raw.iter().copied().max().unwrap_or(1).max(1) as f32
+        raw.par_iter().copied().max().unwrap_or(1).max(1) as f32
     };
+    let inv_div = 1.0 / div;
+    let inv_std = [1.0 / sp.std[0], 1.0 / sp.std[1], 1.0 / sp.std[2]];
 
     let mut x = vec![0.0f32; 3 * plane];
-    for i in 0..plane {
-        x[i] = (raw[i * 3] as f32 / div - sp.mean[0]) / sp.std[0];
-        x[plane + i] = (raw[i * 3 + 1] as f32 / div - sp.mean[1]) / sp.std[1];
-        x[2 * plane + i] = (raw[i * 3 + 2] as f32 / div - sp.mean[2]) / sp.std[2];
-    }
+    let (xr, rest) = x.split_at_mut(plane);
+    let (xg, xb) = rest.split_at_mut(plane);
+    xr.par_iter_mut()
+        .zip(xg.par_iter_mut())
+        .zip(xb.par_iter_mut())
+        .zip(raw.par_chunks_exact(3))
+        .for_each(|(((r_o, g_o), b_o), px)| {
+            *r_o = (px[0] as f32 * inv_div - sp.mean[0]) * inv_std[0];
+            *g_o = (px[1] as f32 * inv_div - sp.mean[1]) * inv_std[1];
+            *b_o = (px[2] as f32 * inv_div - sp.mean[2]) * inv_std[2];
+        });
 
     let in_name = sess.inputs()[0].name().to_string();
     let tensor = TensorRef::from_array_view(([1usize, 3, nh as usize, nw as usize], x.as_slice()))
@@ -646,8 +701,8 @@ pub fn infer_image_mask_sync(
     }
 
     let mg: GrayImage = ImageBuffer::from_raw(ow, oh, m_u8).ok_or("Mask buffer")?;
-    let up = imageops::resize(&mg, w, h, if video_mode { FilterType::Triangle } else { FilterType::Lanczos3 });
-    Ok(up.as_raw().iter().map(|&v| v as f32 / 255.0).collect())
+    let up = fast_resize_luma(&mg, w, h, !video_mode);
+    Ok(up.as_raw().par_iter().map(|&v| v as f32 * (1.0 / 255.0)).collect())
 }
 
 #[derive(Clone)]
@@ -852,13 +907,15 @@ pub async fn run_bgremove_native(
             .spawn()
             .map_err(|e| format!("Encoder FFmpeg failed: {e}"))?;
 
-        let mut stdout = dec.stdout.take().ok_or("No decoder stdout")?;
-        let mut stdin = enc.stdin.take().ok_or("No encoder stdin")?;
+        let stdout = dec.stdout.take().ok_or("No decoder stdout")?;
+        let stdin = enc.stdin.take().ok_or("No encoder stdin")?;
 
+        /// 3-stage concurrent video pipeline (`FFmpeg decode` -> `DirectML GPU / AI` -> `Rayon composite + FFmpeg encode`).
+        /// Keeps bounded memory (`sync_channel(3)`) and strict single-thread DirectML session affinity!
         #[allow(clippy::too_many_arguments)]
         fn stream_frames<F>(
-            stdout: &mut std::process::ChildStdout,
-            stdin: &mut std::process::ChildStdin,
+            mut stdout: std::process::ChildStdout,
+            mut stdin: std::process::ChildStdin,
             w: usize,
             h: usize,
             total_frames: usize,
@@ -874,49 +931,134 @@ pub async fn run_bgremove_native(
             F: FnMut(&[u8]) -> Result<(Vec<f32>, Vec<f32>), String>,
         {
             let frame_bytes = w * h * 3;
-            let mut buf = vec![0u8; frame_bytes];
+            let stop = Arc::new(AtomicBool::new(false));
+            let (tx_dec, rx_dec) = mpsc::sync_channel::<Result<Vec<u8>, String>>(3);
+            let (tx_enc, rx_enc) = mpsc::sync_channel::<(Vec<u8>, Vec<f32>, Vec<f32>)>(3);
+
+            // Stage 1: FFmpeg raw RGB24 reader thread
+            let stop_dec = stop.clone();
+            let cancel_dec = cancel.clone();
+            let dec_handle = std::thread::spawn(move || {
+                loop {
+                    if stop_dec.load(Ordering::Relaxed) || cancel_dec.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let mut buf = vec![0u8; frame_bytes];
+                    let mut got = 0usize;
+                    let mut read_err = None;
+                    while got < frame_bytes {
+                        match stdout.read(&mut buf[got..]) {
+                            Ok(0) => break,
+                            Ok(n) => got += n,
+                            Err(e) => {
+                                read_err = Some(e.to_string());
+                                break;
+                            }
+                        }
+                    }
+                    if let Some(e) = read_err {
+                        let _ = tx_dec.send(Err(e));
+                        break;
+                    }
+                    if got < frame_bytes {
+                        break;
+                    }
+                    if tx_dec.send(Ok(buf)).is_err() {
+                        break;
+                    }
+                }
+            });
+
+            // Stage 3: Rayon parallel composite + FFmpeg encoder writer thread
+            let stop_enc = stop.clone();
+            let bg_mode_s = bg_mode.to_string();
+            let enc_handle = std::thread::spawn(move || -> Result<(), String> {
+                while let Ok((orig, alpha, fg)) = rx_enc.recv() {
+                    if stop_enc.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let out_raw = if want_alpha {
+                        composite_rgba(&fg, &alpha, w, h)
+                    } else {
+                        composite_rgb(&fg, &orig, &alpha, w, h, &bg_mode_s, bg_rgb)
+                    };
+                    if let Err(e) = stdin.write_all(&out_raw) {
+                        stop_enc.store(true, Ordering::Relaxed);
+                        return Err(format!("Encoder write failed: {e}"));
+                    }
+                }
+                let _ = stdin.flush();
+                drop(stdin);
+                Ok(())
+            });
+
+            // Stage 2 (caller thread — preserves DirectML single-session affinity): AI inference
+            let t0 = Instant::now();
             let mut idx = 0usize;
-            loop {
+            let mut mid_res: Result<(), String> = Ok(());
+            while let Ok(pkt) = rx_dec.recv() {
                 if cancel.load(Ordering::Relaxed) {
-                    return Err("CANCELLED".into());
+                    mid_res = Err("CANCELLED".into());
+                    break;
                 }
-                let mut got = 0usize;
-                while got < frame_bytes {
-                    let n = stdout.read(&mut buf[got..]).map_err(|e| e.to_string())?;
-                    if n == 0 { break; }
-                    got += n;
-                }
-                if got < frame_bytes { break; }
-                let (alpha, fg) = step_fn(&buf)?;
-                let out_raw = if want_alpha {
-                    composite_rgba(&fg, &alpha, w, h)
-                } else {
-                    composite_rgb(&fg, &buf, &alpha, w, h, bg_mode, bg_rgb)
+                let buf = match pkt {
+                    Ok(b) => b,
+                    Err(e) => {
+                        mid_res = Err(e);
+                        break;
+                    }
                 };
-                stdin.write_all(&out_raw).map_err(|e| format!("Encoder write failed: {e}"))?;
+                match step_fn(&buf) {
+                    Ok((alpha, fg)) => {
+                        if tx_enc.send((buf, alpha, fg)).is_err() {
+                            mid_res = Err("Encoder thread stopped early".into());
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        mid_res = Err(e);
+                        break;
+                    }
+                }
                 idx += 1;
                 if idx % 4 == 0 || idx == total_frames {
-                    let pct = ((idx as f64 / total_frames as f64) * 98.0).clamp(1.0, 99.0);
+                    let el = t0.elapsed().as_secs_f64().max(0.05);
+                    let fps_v = idx as f64 / el;
+                    let rem = total_frames.saturating_sub(idx) as f64;
+                    let eta = if fps_v > 0.05 && total_frames > 0 { Some(rem / fps_v) } else { None };
+                    let pct = ((idx as f64 / total_frames.max(1) as f64) * 98.0).clamp(1.0, 99.0);
                     emit_progress(app, JobProgressEvent {
                         job_id: job_id.to_string(),
                         pct,
                         speed: format!("{idx}/{total_frames}"),
-                        fps: String::new(),
-                        eta_sec: None,
+                        fps: format!("{fps_v:.1} fps"),
+                        eta_sec: eta,
                         pass: 1,
                     });
                 }
             }
+
+            if mid_res.is_err() {
+                stop.store(true, Ordering::Relaxed);
+            }
+            drop(tx_enc);
+            drop(rx_dec);
+            let _ = dec_handle.join();
+            let enc_res = enc_handle
+                .join()
+                .map_err(|_| "Encoder pipeline thread panicked".to_string())?;
+            mid_res?;
+            enc_res?;
             Ok(())
         }
 
         let loop_res: Result<String, String> = if let Some(k) = key_rgb {
             stream_frames(
-                &mut stdout, &mut stdin, w, h, total_frames, want_alpha, &bg_mode, bg_rgb,
+                stdout, stdin, w, h, total_frames, want_alpha, &bg_mode, bg_rgb,
                 &app_c, &jid_c, &cancel_c,
                 |raw| Ok(chroma_key_frame(raw, k, 0.30, 0.10)),
             )?;
-            Ok("Chroma key".into())
+            Ok("Chroma key (3-stage SIMD)".into())
         } else {
             let dll = dll_opt.unwrap();
             let mp = model_opt.unwrap();
@@ -930,13 +1072,21 @@ pub async fn run_bgremove_native(
                     let plane = w * h;
                     let mut src_nchw = vec![0.0f32; 3 * plane];
                     stream_frames(
-                        &mut stdout, &mut stdin, w, h, total_frames, want_alpha, &bg_mode, bg_rgb,
+                        stdout, stdin, w, h, total_frames, want_alpha, &bg_mode, bg_rgb,
                         &app_c, &jid_c, &cancel_c,
                         |raw| {
-                            for i in 0..plane {
-                                src_nchw[i] = raw[i * 3] as f32 / 255.0;
-                                src_nchw[plane + i] = raw[i * 3 + 1] as f32 / 255.0;
-                                src_nchw[2 * plane + i] = raw[i * 3 + 2] as f32 / 255.0;
+                            {
+                                let (sr, rest) = src_nchw.split_at_mut(plane);
+                                let (sg, sb) = rest.split_at_mut(plane);
+                                sr.par_iter_mut()
+                                    .zip(sg.par_iter_mut())
+                                    .zip(sb.par_iter_mut())
+                                    .zip(raw.par_chunks_exact(3))
+                                    .for_each(|(((ro, go), bo), px)| {
+                                        *ro = px[0] as f32 * (1.0 / 255.0);
+                                        *go = px[1] as f32 * (1.0 / 255.0);
+                                        *bo = px[2] as f32 * (1.0 / 255.0);
+                                    });
                             }
                             let t_src = TensorRef::from_array_view(([1usize, 3, h, w], src_nchw.as_slice())).map_err(|e| e.to_string())?;
                             let t_r1 = TensorRef::from_array_view((r_shapes[0], r_data[0].as_slice())).map_err(|e| e.to_string())?;
@@ -954,13 +1104,19 @@ pub async fn run_bgremove_native(
                                 r_shapes[k] = [sh[0] as usize, sh[1] as usize, sh[2] as usize, sh[3] as usize];
                                 r_data[k] = sl.to_vec();
                             }
-                            let alpha: Vec<f32> = pha[..plane].iter().map(|&v| v.clamp(0.0, 1.0)).collect();
+                            let alpha: Vec<f32> = pha[..plane].par_iter().map(|&v| v.clamp(0.0, 1.0)).collect();
                             let mut fg = vec![0.0f32; plane * 3];
-                            for i in 0..plane {
-                                fg[i * 3] = (fgr[i] * 255.0).clamp(0.0, 255.0);
-                                fg[i * 3 + 1] = (fgr[plane + i] * 255.0).clamp(0.0, 255.0);
-                                fg[i * 3 + 2] = (fgr[2 * plane + i] * 255.0).clamp(0.0, 255.0);
-                            }
+                            let (fr, fgb) = fgr.split_at(plane);
+                            let (fgg, fb) = fgb.split_at(plane);
+                            fg.par_chunks_exact_mut(3)
+                                .zip(fr.par_iter())
+                                .zip(fgg.par_iter())
+                                .zip(fb[..plane].par_iter())
+                                .for_each(|(((o, &r), &g), &b)| {
+                                    o[0] = (r * 255.0).clamp(0.0, 255.0);
+                                    o[1] = (g * 255.0).clamp(0.0, 255.0);
+                                    o[2] = (b * 255.0).clamp(0.0, 255.0);
+                                });
                             Ok((alpha, fg))
                         },
                     )?;
@@ -970,7 +1126,7 @@ pub async fn run_bgremove_native(
                     let gw = (w / 4).max(1);
                     let gh = (h / 4).max(1);
                     stream_frames(
-                        &mut stdout, &mut stdin, w, h, total_frames, want_alpha, &bg_mode, bg_rgb,
+                        stdout, stdin, w, h, total_frames, want_alpha, &bg_mode, bg_rgb,
                         &app_c, &jid_c, &cancel_c,
                         |raw| {
                             let im: RgbImage = ImageBuffer::from_raw(w as u32, h as u32, raw.to_vec()).ok_or("frame")?;
@@ -985,16 +1141,16 @@ pub async fn run_bgremove_native(
                                 }
                             }
                             if let (Some(pa), Some(pg)) = (&prev_a, &prev_g) {
-                                for y in 0..h {
+                                a.par_chunks_exact_mut(w).enumerate().for_each(|(y, row)| {
                                     let gy = (y * gh / h).min(gh - 1);
+                                    let pa_row = &pa[y * w..(y + 1) * w];
                                     for x in 0..w {
                                         let gx = (x * gw / w).min(gw - 1);
                                         let mot = (g[gy * gw + gx] - pg[gy * gw + gx]).abs();
                                         let k = 0.35 + 0.65 * (mot / 12.0).clamp(0.0, 1.0);
-                                        let pi = y * w + x;
-                                        a[pi] = pa[pi] + k * (a[pi] - pa[pi]);
+                                        row[x] = pa_row[x] + k * (row[x] - pa_row[x]);
                                     }
-                                }
+                                });
                             }
                             prev_a = Some(a.clone());
                             prev_g = Some(g);
@@ -1007,7 +1163,6 @@ pub async fn run_bgremove_native(
             })
         };
 
-        drop(stdin);
         if loop_res.is_err() {
             let _ = dec.kill();
             let _ = enc.kill();

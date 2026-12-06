@@ -4,6 +4,7 @@ mod compress;
 mod downloader;
 mod ffmpeg;
 mod history;
+mod hwmon;
 mod i18n;
 mod imaging;
 mod media_jobs;
@@ -25,8 +26,12 @@ use compress::{run_compress_job, CompressRequest, CompressResult};
 use downloader::{fetch_video_meta, inspect_ytdlp, run_download, DownloadRequest, VideoMeta, YtdlpStatus};
 use ffmpeg::{inspect_ffmpeg, probe_media, FfmpegStatus, MediaInfo};
 use history::{reveal_in_folder, HistoryEntry, HistoryStore};
+use hwmon::{sample_hw, HwSnapshot};
 use i18n::{load_bundle, LocaleBundle};
-use imaging::{build_qr_preview, run_batch_images, save_qr_file, BatchImageRequest, BatchImageResult, QrPreview, QrRequest};
+use imaging::{
+    build_qr_preview, render_fast_thumbnail, run_batch_images, save_qr_file, BatchImageRequest,
+    BatchImageResult, QrPreview, QrRequest,
+};
 use media_jobs::{
     extract_waveform, run_convert, run_cut, run_gif, run_normalize, run_speed, run_vertical,
     ConvertRequest, CutRequest, GifRequest, MediaJobResult, NormalizeRequest, SpeedRequest, VerticalRequest,
@@ -461,6 +466,22 @@ fn clear_history(state: State<'_, AppState>) { state.history.lock().unwrap().cle
 fn cmd_reveal_file(path: String) -> Result<(), String> { reveal_in_folder(&path) }
 
 #[tauri::command]
+fn cmd_hw_stats() -> HwSnapshot {
+    sample_hw()
+}
+
+/// Zero-copy binary thumbnail command (`ArrayBuffer` over Tauri 2 IPC — avoids base64 +33% inflation).
+#[tauri::command]
+async fn cmd_preview_thumb(path: String, max_side: Option<u32>) -> Result<tauri::ipc::Response, String> {
+    let pb = PathBuf::from(path);
+    let max_s = max_side.unwrap_or(1024);
+    let (bytes, _mime) = tokio::task::spawn_blocking(move || render_fast_thumbnail(&pb, max_s))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
 fn validate_url(raw: String) -> bool {
     let s = raw.trim();
     if s.is_empty() || s.len() >= 2000 || s.chars().any(char::is_whitespace) { return false; }
@@ -492,6 +513,62 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(app_state)
+        .register_asynchronous_uri_scheme_protocol("amara", |_ctx, req, responder| {
+            let uri_s = req.uri().to_string();
+            tauri::async_runtime::spawn_blocking(move || {
+                let err_resp = |code: u16, msg: &str| {
+                    tauri::http::Response::builder()
+                        .status(code)
+                        .header("Content-Type", "text/plain")
+                        .header("Access-Control-Allow-Origin", "*")
+                        .body(msg.as_bytes().to_vec())
+                        .unwrap()
+                };
+                let Ok(parsed) = url::Url::parse(&uri_s) else {
+                    responder.respond(err_resp(400, "Bad URI"));
+                    return;
+                };
+                let mut file_path = String::new();
+                let mut max_side = 640u32;
+                for (k, v) in parsed.query_pairs() {
+                    if k == "p" {
+                        file_path = v.into_owned();
+                    } else if k == "max" {
+                        if let Ok(m) = v.parse::<u32>() {
+                            max_side = m.clamp(64, 2048);
+                        }
+                    }
+                }
+                if file_path.is_empty() {
+                    responder.respond(err_resp(400, "Missing path"));
+                    return;
+                }
+                let pb = PathBuf::from(&file_path);
+                let ext = ffmpeg::ext_lower(&pb);
+                if !pb.is_file()
+                    || !matches!(
+                        ext.as_str(),
+                        "jpg" | "jpeg" | "png" | "webp" | "bmp" | "tif" | "tiff" | "gif" | "ico"
+                    )
+                {
+                    responder.respond(err_resp(404, "Not an image file"));
+                    return;
+                }
+                match render_fast_thumbnail(&pb, max_side) {
+                    Ok((bytes, mime)) => {
+                        let resp = tauri::http::Response::builder()
+                            .status(200)
+                            .header("Content-Type", mime)
+                            .header("Cache-Control", "private, max-age=120")
+                            .header("Access-Control-Allow-Origin", "*")
+                            .body(bytes)
+                            .unwrap();
+                        responder.respond(resp);
+                    }
+                    Err(e) => responder.respond(err_resp(500, &e)),
+                }
+            });
+        })
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.show();
@@ -575,7 +652,8 @@ pub fn run() {
             clicker_status, clicker_update, clicker_start, clicker_stop,
             get_ai_inventory, cmd_download_model, cmd_delete_model,
             start_enhance, start_subtitles, start_interpolate, start_onnx_task,
-            cancel_job, get_history, clear_history, cmd_reveal_file, validate_url
+            cancel_job, get_history, clear_history, cmd_reveal_file, validate_url,
+            cmd_hw_stats, cmd_preview_thumb
         ])
         .run(tauri::generate_context!())
         .expect("error while running Amara Suite v4");
