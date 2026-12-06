@@ -16,13 +16,17 @@ import {
   bindFocusRing,
   bindGlobalFeel,
   bindSmoothScroll,
+  closeAllSelectMenus,
   createDragFX,
+  createGlowBarPhysics,
   createParticles,
+  refreshScrollbars,
   shakeError,
   sounds,
   spawnUwuBubble,
   syncAllRanges,
   syncSegmentedBars,
+  upgradeSelects,
 } from "./feel.js";
 import { captureMorph, flashCurtain, playMorph, playWriteLabel } from "./morph.js";
 import { mountDemos, refreshDemoThemes } from "./demos.js";
@@ -148,8 +152,22 @@ function applyTheme() {
     r.setProperty("--card", "rgba(0,0,0,0.62)");
     r.setProperty("--card-border", "rgba(255,255,255,0.072)");
   } else if (glass) {
-    r.setProperty("--card", dark ? "rgba(255,255,255,0.032)" : "rgba(255,255,255,0.65)");
-    r.setProperty("--card-border", dark ? "rgba(255,255,255,0.06)" : "rgba(255,255,255,0.92)");
+    r.setProperty(
+      "--card",
+      dark
+        ? "rgba(255,255,255,0.036)"
+        : isUwu
+          ? "rgba(255,252,254,0.80)"
+          : "rgba(255,255,255,0.82)"
+    );
+    r.setProperty(
+      "--card-border",
+      dark
+        ? "rgba(255,255,255,0.07)"
+        : isUwu
+          ? "rgba(245,179,209,0.72)"
+          : "rgba(217,212,205,0.85)"
+    );
   } else {
     r.setProperty("--card", th.surface);
     r.setProperty("--card-border", th.border);
@@ -160,18 +178,34 @@ function applyTheme() {
     glass && dark
       ? "linear-gradient(180deg, rgba(0,0,0,0.42) 0%, rgba(0,0,0,0.36) 55%, rgba(0,0,0,0.20) 100%)"
       : glass
-        ? "rgba(255,255,255,0.52)"
+        ? isUwu
+          ? "rgba(255,240,247,0.78)"
+          : "rgba(242,239,235,0.82)"
         : th.side
   );
+  r.setProperty(
+    "--popup-bg",
+    isUfuk
+      ? "rgba(14,14,17,0.92)"
+      : dark
+        ? hexRgba(hexMix(th.surface2, th.bg, 0.25), 0.92)
+        : isUwu
+          ? "rgba(255,248,252,0.94)"
+          : "rgba(255,255,255,0.95)"
+  );
+  r.setProperty("--popup-hover", isUfuk ? "rgba(255,255,255,0.09)" : hexRgba(th.accent, dark ? 0.16 : 0.12));
+  r.setProperty("--popup-sel", isUfuk ? "rgba(255,255,255,0.14)" : hexRgba(th.accent, dark ? 0.24 : 0.19));
+  r.setProperty("--scroll-thumb", dark ? "rgba(245,245,247,0.28)" : hexRgba(th.text, 0.25));
+  r.setProperty("--scroll-thumb-hi", dark ? "rgba(245,245,247,0.52)" : hexRgba(th.text, 0.44));
   r.setProperty("--success", dark ? "#4ade80" : "#107736");
   r.setProperty("--danger", dark ? "#f87171" : "#c82323");
   r.setProperty("--warning", dark ? "#fbbf24" : "#9a5404");
   r.setProperty("--chunk", isUfuk ? "linear-gradient(90deg, #ff8c2e 0%, #ffffff 50%, #4d85ff 100%)" : th.accent);
 
   const g = th.glow || [];
-  r.setProperty("--glow-1", g[0] ? hexRgba(g[0], dark ? 0.36 : 0.55) : "transparent");
-  r.setProperty("--glow-2", g[1] ? hexRgba(g[1], dark ? 0.28 : 0.48) : "transparent");
-  r.setProperty("--glow-3", g[2] ? hexRgba(g[2], dark ? 0.22 : 0.42) : "transparent");
+  r.setProperty("--glow-1", g[0] ? hexRgba(g[0], dark ? 0.50 : 0.78) : "transparent");
+  r.setProperty("--glow-2", g[1] ? hexRgba(g[1], dark ? 0.40 : 0.68) : "transparent");
+  r.setProperty("--glow-3", g[2] ? hexRgba(g[2], dark ? 0.32 : 0.60) : "transparent");
 
   // Optional body font & scale
   const fsz = Number(s.font_size) || 10;
@@ -187,8 +221,19 @@ function applyTheme() {
   );
 
   document.body.classList.toggle("ufuk-glass-on", isUfuk && Boolean(s.glass_box));
+  document.body.classList.toggle("theme-light", !dark);
+  document.body.classList.toggle("theme-uwu", isUwu);
+  document.body.classList.toggle("is-calm", Boolean(s.calm));
   document.body.classList.toggle("no-anim", s.animations === false);
-  document.getElementById("theme-backdrop").hidden = isUfuk;
+
+  const backdrop = document.getElementById("theme-backdrop");
+  if (backdrop) {
+    backdrop.hidden = isUfuk;
+    backdrop.style.display = isUfuk ? "none" : "block";
+  }
+
+  const brandSub = document.getElementById("brand-sub");
+  if (brandSub) brandSub.textContent = isUwu ? "UwU ✧" : "SUITE";
 
   ufuk.configure({
     enabled: isUfuk,
@@ -218,6 +263,8 @@ function applyTheme() {
   pBtn.setAttribute("aria-pressed", String(pOn));
   pBtn.title = pOn ? t("side.falling_on") : t("side.falling_off");
 
+  glowBar?.setIdle(pOn);
+  glowBar?.sync(false);
   refreshDemoThemes();
 }
 
@@ -252,11 +299,12 @@ async function patchSettings(patch) {
 }
 
 /* --------------------------------------------------------------------------
-   PERSISTENT Sidebar DOM — silky 60fps accordion & liquid-stretching GlowBar!
+   PERSISTENT Sidebar DOM — silky 60fps accordion & spring-physics GlowBar!
    -------------------------------------------------------------------------- */
 let sidebarBuilt = false;
-let prevGlowY = null;
-let glowStretchTimer = 0;
+let glowBar = null;
+let wsScrollbar = null;
+let navScrollbar = null;
 
 function buildSidebarDOM() {
   const container = document.getElementById("side-items");
@@ -309,18 +357,16 @@ function buildSidebarDOM() {
       sounds.click();
       const cid = btn.dataset.cat;
       state.openCat = state.openCat === cid ? null : cid;
-      syncSidebarState();
-      // Keep GlowBar tracking smoothly throughout the 240ms accordion slide
-      let framesLeft = 18;
-      const track = () => { updateGlowBar(false); if (--framesLeft > 0) requestAnimationFrame(track); };
-      requestAnimationFrame(track);
+      syncSidebarState(true);
+      glowBar?.watch(0.42);
+      setTimeout(() => refreshScrollbars(), 260);
     });
   });
 
-  syncSidebarState();
+  syncSidebarState(false);
 }
 
-function syncSidebarState() {
+function syncSidebarState(animateBar = true) {
   if (!sidebarBuilt) return buildSidebarDOM();
   const side = document.getElementById("sidebar");
   side.querySelectorAll("[data-page]").forEach((btn) => {
@@ -332,45 +378,7 @@ function syncSidebarState() {
     const tray = side.querySelector(`[data-tray="${btn.dataset.cat}"]`);
     tray?.classList.toggle("is-open", open);
   });
-  requestAnimationFrame(() => updateGlowBar(true));
-}
-
-function updateGlowBar(stretch = false) {
-  const bar = document.getElementById("glow-bar");
-  const nav = document.getElementById("side-nav");
-  const active = nav.querySelector(".nav-item.is-active");
-  if (!active) {
-    bar.style.opacity = "0";
-    prevGlowY = null;
-    return;
-  }
-  const tray = active.closest(".cat-tray");
-  if (tray && !tray.classList.contains("is-open")) {
-    bar.style.opacity = "0";
-    return;
-  }
-  const navRect = nav.getBoundingClientRect();
-  const r = active.getBoundingClientRect();
-  if (r.height < 8) { bar.style.opacity = "0"; return; }
-  const y = r.top - navRect.top + nav.scrollTop + (r.height - 18) * 0.5;
-
-  // Rubber-band vertical stretch between old active item & new active item (`sidebar.py` GlowBar!)
-  if (stretch && prevGlowY !== null && Math.abs(y - prevGlowY) > 12 && state.settings.animations !== false) {
-    const dist = Math.min(34, Math.abs(y - prevGlowY) * 0.32);
-    const midY = y > prevGlowY ? y - dist * 0.45 : y - dist * 0.15;
-    bar.style.height = `${Math.round(18 + dist)}px`;
-    bar.style.transform = `translateY(${Math.round(midY)}px)`;
-    clearTimeout(glowStretchTimer);
-    glowStretchTimer = setTimeout(() => {
-      bar.style.height = "18px";
-      bar.style.transform = `translateY(${Math.round(y)}px)`;
-    }, 115);
-  } else {
-    bar.style.height = "18px";
-    bar.style.transform = `translateY(${Math.round(y)}px)`;
-  }
-  bar.style.opacity = "1";
-  prevGlowY = y;
+  requestAnimationFrame(() => glowBar?.sync(animateBar));
 }
 
 /* --------------------------------------------------------------------------
@@ -433,14 +441,16 @@ function navigate(pageId) {
   const shouldMorph = changed && state.settings.animations !== false && state.settings.morph !== false;
   const oldSnap = shouldMorph ? captureMorph(ws) : null;
 
+  closeAllSelectMenus(false);
   state.activePage = pageId;
   if (def.cat && def.cat !== "top") state.openCat = def.cat;
-  syncSidebarState();
+  syncSidebarState(changed);
   ws.scrollTop = 0;
+  wsScrollbar?.resetTop?.();
   renderPage(false);
 
   if (oldSnap) {
-    const dur = Number(state.settings.morph_ms) || 540;
+    const dur = Math.max(300, Math.min(1500, Number(state.settings.morph_ms) || 540));
     playMorph(oldSnap, ws, dur);
   }
   if (pageId === "settings" && !state.ffmpeg) loadFfmpegStatus(false);
@@ -620,6 +630,8 @@ function renderSettings(ws) {
   const curP = s.particles ? (s.particle_style || "stars") : "off";
   const fontSz = Number(s.font_size) || 10;
   const isUfuk = Boolean(s.ufuk) && !s.uwu;
+  const morphOn = s.animations !== false && s.morph !== false;
+  const morphMs = Math.max(300, Math.min(1500, Number(s.morph_ms) || 540));
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
@@ -717,25 +729,20 @@ function renderSettings(ws) {
                 <span class="muted-text mono" id="set-vizv" style="font-size:11.8px">${s.viz_sensitivity ?? 70}%</span>
               </div>
             </div>`
-            : `
-            <div style="margin-top:16px">
-              <span class="field-label">Quick theme swatches</span>
-              <div class="theme-grid">
-                ${state.themes.map((th) => `
-                  <button type="button" class="theme-swatch" data-theme="${th.id}" aria-pressed="${(s.uwu ? "uwu" : s.theme) === th.id}">
-                    <span class="swatch-dots">
-                      <i style="background:${th.bg}"></i><i style="background:${th.accent}"></i><i style="background:${th.accent2}"></i>
-                    </span>
-                    <span>${esc(t(`theme.${th.id}`))}</span>
-                  </button>`).join("")}
-              </div>
-            </div>`
+            : ""
         }
 
         <div class="v3-toggle-stack" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--side-line)">
           ${toggleRowHtml("sw-calm", t("set.calm"), Boolean(s.calm))}
           ${toggleRowHtml("sw-anim", t("set.animations"), s.animations !== false)}
-          ${toggleRowHtml("sw-morph", "Magic Move page morph transitions (flying letters & gliding cards)", s.morph !== false)}
+          <div class="row-inline" style="gap:16px;flex-wrap:wrap">
+            ${toggleRowHtml("sw-morph", "Magic Move page morph transitions", s.morph !== false)}
+            <div class="morph-speed-ctrl ${morphOn ? "" : "is-dim"}" id="morph-speed-wrap" title="Morph transition speed (300–1500 ms)">
+              <span class="muted-text" style="font-size:12px">Speed</span>
+              <input type="range" id="set-morphms" class="range-slider" min="300" max="1500" step="20" value="${morphMs}" ${morphOn ? "" : "disabled"} style="width:118px" />
+              <span class="muted-text mono" id="set-morphv" style="font-size:11.8px;min-width:52px">${morphMs} ms</span>
+            </div>
+          </div>
           <div class="row-inline" style="gap:14px">
             ${toggleRowHtml("sw-snd", "UI sounds", s.ui_sounds !== false)}
             <select id="set-sstyle" class="line-select" style="min-width:96px">
@@ -797,7 +804,7 @@ function renderSettings(ws) {
   document.getElementById("set-donate")?.addEventListener("click", () => openExternal("https://buymeacoffee.com/Amara032"));
   document.getElementById("set-gh")?.addEventListener("click", () => openExternal("https://github.com/AmarA032/Amara-Suite"));
   document.getElementById("set-lang")?.addEventListener("change", (e) => patchSettings({ language: e.target.value }));
-  document.getElementById("set-theme")?.addEventListener("change", (e) => patchSettings({ theme: e.target.value, uwu: e.target.value === "uwu" }));
+  document.getElementById("set-theme")?.addEventListener("change", (e) => patchSettings({ theme: e.target.value, uwu: e.target.value === "uwu", ufuk: false }));
   document.getElementById("set-font")?.addEventListener("change", (e) => patchSettings({ font_family: e.target.value }));
   ws.querySelectorAll("[data-fsz]").forEach((b) => b.addEventListener("click", () => { sounds.click(); patchSettings({ font_size: Number(b.dataset.fsz) }); }));
   document.getElementById("set-pstyle")?.addEventListener("change", (e) => {
@@ -819,18 +826,24 @@ function renderSettings(ws) {
   });
   document.getElementById("set-vizs")?.addEventListener("change", (e) => patchSettings({ viz_sensitivity: Number(e.target.value) }));
   document.getElementById("sw-calm")?.addEventListener("click", () => { sounds.toggle(!s.calm); patchSettings({ calm: !s.calm }); });
-  document.getElementById("sw-anim")?.addEventListener("click", () => patchSettings({ animations: s.animations === false }));
-  document.getElementById("sw-morph")?.addEventListener("click", () => patchSettings({ morph: s.morph === false }));
+  document.getElementById("sw-anim")?.addEventListener("click", () => { const next = s.animations === false; sounds.toggle(next); patchSettings({ animations: next }); });
+  document.getElementById("sw-morph")?.addEventListener("click", () => { const next = s.morph === false; sounds.toggle(next); patchSettings({ morph: next }); });
+  document.getElementById("set-morphms")?.addEventListener("input", (e) => {
+    const v = Math.max(300, Math.min(1500, Number(e.target.value) || 540));
+    const lbl = document.getElementById("set-morphv");
+    if (lbl) lbl.textContent = `${v} ms`;
+    state.settings.morph_ms = v;
+  });
+  document.getElementById("set-morphms")?.addEventListener("change", (e) => {
+    const v = Math.max(300, Math.min(1500, Number(e.target.value) || 540));
+    patchSettings({ morph_ms: v });
+  });
   document.getElementById("sw-snd")?.addEventListener("click", () => { const next = s.ui_sounds === false; patchSettings({ ui_sounds: next }); if (next) sounds.toggle(true); });
   document.getElementById("set-sstyle")?.addEventListener("change", (e) => { patchSettings({ sound_style: e.target.value }); sounds.click(); });
   document.getElementById("set-svol")?.addEventListener("change", (e) => { patchSettings({ ui_volume: Number(e.target.value) }); sounds.click(); });
   document.getElementById("sw-uwu")?.addEventListener("click", () => { sounds.toggle(!s.uwu); patchSettings({ uwu: !s.uwu }); });
   document.getElementById("sw-openafter")?.addEventListener("click", () => { sounds.toggle(!s.open_folder_after); patchSettings({ open_folder_after: !s.open_folder_after }); });
   document.getElementById("sw-tray")?.addEventListener("click", () => { sounds.toggle(!s.close_to_tray); patchSettings({ close_to_tray: !s.close_to_tray }); });
-
-  ws.querySelectorAll("[data-theme]").forEach((b) => {
-    b.addEventListener("click", () => { sounds.click(); patchSettings({ theme: b.dataset.theme, uwu: b.dataset.theme === "uwu" }); });
-  });
 
   document.getElementById("btn-pick-out")?.addEventListener("click", async () => {
     const dir = await pickFolder({ title: t("set.output") });
@@ -848,6 +861,7 @@ function renderSettings(ws) {
 }
 
 function renderPage() {
+  closeAllSelectMenus(false);
   const ws = document.getElementById("workspace");
   switch (state.activePage) {
     case "home": renderHome(ws); break;
@@ -886,10 +900,14 @@ function renderPage() {
   const glassTarget = ws.querySelector("[data-glass-box='1']");
   ufuk.setGlassTarget(glassTarget || null, { lens: 1.0, boost: 0.0 });
 
-  // Mount live procedural vector demos, gliding Segmented underlines & filled slider tracks
+  // Mount live procedural vector demos, custom glass dropdowns, Segmented underlines & slider fills
   mountDemos(ws);
+  upgradeSelects(ws);
   syncAllRanges(ws);
-  requestAnimationFrame(() => syncSegmentedBars(ws));
+  requestAnimationFrame(() => {
+    syncSegmentedBars(ws);
+    refreshScrollbars();
+  });
 }
 
 /* --------------------------------------------------------------------------
@@ -972,21 +990,25 @@ function bindChrome() {
 
   const ws = document.getElementById("workspace");
   const nav = document.getElementById("side-nav");
+  const side = document.getElementById("sidebar");
+  glowBar = createGlowBarPhysics(document.getElementById("glow-bar-canvas"), side, nav);
   bindGlobalFeel();
   bindFocusRing();
-  bindSmoothScroll(ws);
-  bindSmoothScroll(nav);
+  wsScrollbar = bindSmoothScroll(ws);
+  navScrollbar = bindSmoothScroll(nav);
   bindCardRimLight(ws);
 
   document.addEventListener("click", (e) => {
     if (state.settings.uwu && e.clientX > 0 && e.clientY > 0) spawnUwuBubble(e.clientX, e.clientY);
   });
 
-  nav.addEventListener("scroll", () => updateGlowBar(false), { passive: true });
+  nav.addEventListener("scroll", () => glowBar?.follow(), { passive: true });
   window.addEventListener("resize", () => {
     requestAnimationFrame(() => {
-      updateGlowBar(false);
+      glowBar?.resize();
+      glowBar?.sync(false);
       syncSegmentedBars(ws);
+      refreshScrollbars();
     });
   }, { passive: true });
 

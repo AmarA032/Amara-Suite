@@ -33,7 +33,7 @@
     <aside class="sidebar" id="sidebar" aria-label="Sidebar">
       <div class="brand-mark" id="brand-home" title="Amara Suite v4.0 (Rust)">
         <span class="brand-title">AMARA</span>
-        <span class="brand-sub">SUITE</span>
+        <span class="brand-sub" id="brand-sub">SUITE</span>
       </div>
 
       <button type="button" class="side-search-btn" id="open-palette">
@@ -43,9 +43,9 @@
       </button>
 
       <nav class="side-scroll" id="side-nav" aria-label="Tools">
-        <div class="glow-bar" id="glow-bar" aria-hidden="true"></div>
         <div id="side-items"></div>
       </nav>
+      <canvas class="glow-bar-canvas" id="glow-bar-canvas" aria-hidden="true"></canvas>
 
       <div class="side-footer">
         <button type="button" class="nav-item" id="nav-settings" data-page="settings">

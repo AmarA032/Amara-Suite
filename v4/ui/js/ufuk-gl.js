@@ -431,8 +431,13 @@ export class UfukEngine {
     if (enabled !== undefined) {
       this.enabled = Boolean(enabled);
       this.canvas.hidden = !this.enabled;
-      if (this.enabled) this.start();
-      else this.stop();
+      this.canvas.style.display = this.enabled ? "block" : "none";
+      if (this.enabled) {
+        this.renderFrame(0.016);
+        this.start();
+      } else {
+        this.stop();
+      }
     }
     if (shape && shape !== this.shape) {
       this.shape = shape;

@@ -204,6 +204,8 @@ class ParticleEngine {
     const spd = this.calm ? 0.35 : 1.0;
     const t = now * 0.001;
 
+    const isLight = document.body.classList.contains("theme-light");
+
     if (this.style === "network") {
       for (const p of this.items) {
         p.x += p.vx * dt * spd;
@@ -211,7 +213,7 @@ class ParticleEngine {
         if (p.x < 0 || p.x > this.w) p.vx *= -1;
         if (p.y < 0 || p.y > this.h) p.vy *= -1;
       }
-      ctx.strokeStyle = "rgba(245, 245, 247, 0.09)";
+      ctx.strokeStyle = isLight ? "rgba(96, 52, 82, 0.14)" : "rgba(245, 245, 247, 0.09)";
       ctx.lineWidth = 1;
       for (let i = 0; i < this.items.length; i++) {
         const a = this.items[i];
@@ -229,7 +231,7 @@ class ParticleEngine {
           ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(this.mx, this.my); ctx.stroke();
         }
       }
-      ctx.fillStyle = "rgba(245, 245, 247, 0.38)";
+      ctx.fillStyle = isLight ? "rgba(120, 62, 98, 0.42)" : "rgba(245, 245, 247, 0.38)";
       for (const p of this.items) {
         ctx.globalAlpha = p.alpha;
         ctx.beginPath(); ctx.arc(p.x, p.y, 1.8, 0, Math.PI * 2); ctx.fill();
@@ -243,7 +245,7 @@ class ParticleEngine {
         p.x = (p.x + 2.5 * dt * spd + this.w) % this.w;
         p.y = (p.y - 1.5 * dt * spd + this.h) % this.h;
         ctx.globalAlpha = p.alpha * (0.4 + 0.6 * Math.sin(t * 1.4 + p.phase));
-        ctx.fillStyle = "#f5f3ee";
+        ctx.fillStyle = isLight ? "#c76c98" : "#f5f3ee";
         ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
       } else {
         p.x += (p.vx + Math.sin(t * 1.1 + p.phase) * 14) * dt * spd;
@@ -398,23 +400,157 @@ export function syncSegmentedBars(root) {
 }
 
 /* --------------------------------------------------------------------------
-   Smooth Wheel Scroll (`feel._SmoothScroll`, 260ms ease-out) + ScrollFade
+   Smooth Wheel Scroll (`feel._SmoothScroll`, 260ms) + Auto-Hiding Overlay
+   Scrollbar (`feel._ScrollFade`: 170ms fade-in, 500ms hold, 480ms fade-out)
    -------------------------------------------------------------------------- */
+const overlayScrollbars = [];
+
+export function refreshScrollbars() {
+  for (const sb of overlayScrollbars) sb.sync(false);
+}
+
+function bindOverlayScrollbar(el) {
+  const track = document.createElement("div");
+  track.className = "v3-scrollbar";
+  track.setAttribute("aria-hidden", "true");
+  const thumb = document.createElement("div");
+  thumb.className = "v3-scrollbar-thumb";
+  track.appendChild(thumb);
+  document.body.appendChild(track);
+
+  let holdTimer = 0;
+  let edgeHover = false;
+  let dragging = false;
+  let dragStartY = 0;
+  let dragStartScroll = 0;
+  let lastTop = el.scrollTop;
+  let trackPadTop = el.id === "workspace" ? 38 : 4;
+  let trackPadBot = 8;
+
+  const scheduleHide = () => {
+    clearTimeout(holdTimer);
+    if (edgeHover || dragging) return;
+    holdTimer = setTimeout(() => {
+      if (!edgeHover && !dragging) track.classList.remove("is-vis");
+    }, 500);
+  };
+
+  const sync = (reveal = false) => {
+    const max = el.scrollHeight - el.clientHeight;
+    if (max <= 1 || !el.isConnected) {
+      track.classList.remove("is-vis");
+      track.style.display = "none";
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    if (r.height < 24 || r.width < 24) {
+      track.style.display = "none";
+      return;
+    }
+    track.style.display = "block";
+    const rtl = document.documentElement.dir === "rtl";
+    const topY = r.top + trackPadTop;
+    const availH = Math.max(24, r.height - trackPadTop - trackPadBot);
+    track.style.top = `${topY.toFixed(1)}px`;
+    track.style.height = `${availH.toFixed(1)}px`;
+    track.style.left = rtl ? `${r.left.toFixed(1)}px` : `${(r.right - 14).toFixed(1)}px`;
+
+    const ratio = el.clientHeight / Math.max(1, el.scrollHeight);
+    const thumbH = Math.max(28, Math.min(availH - 4, availH * ratio));
+    const maxY = Math.max(0, availH - thumbH);
+    const thumbY = (el.scrollTop / max) * maxY;
+    thumb.style.height = `${thumbH.toFixed(1)}px`;
+    thumb.style.transform = `translate3d(0, ${thumbY.toFixed(1)}px, 0)`;
+
+    if (reveal) {
+      track.classList.add("is-vis");
+      scheduleHide();
+    }
+  };
+
+  el.addEventListener("scroll", () => {
+    const moved = Math.abs(el.scrollTop - lastTop) > 0.5;
+    lastTop = el.scrollTop;
+    sync(moved);
+  }, { passive: true });
+
+  window.addEventListener("pointermove", (e) => {
+    if (dragging) return;
+    const max = el.scrollHeight - el.clientHeight;
+    if (max <= 1) { edgeHover = false; return; }
+    const r = el.getBoundingClientRect();
+    const rtl = document.documentElement.dir === "rtl";
+    const inY = e.clientY >= r.top + trackPadTop && e.clientY <= r.bottom - trackPadBot;
+    const nearEdge = rtl
+      ? e.clientX >= r.left && e.clientX <= r.left + 15
+      : e.clientX <= r.right && e.clientX >= r.right - 15;
+    const nowHover = inY && nearEdge;
+    if (nowHover && !edgeHover) {
+      edgeHover = true;
+      sync(true);
+    } else if (!nowHover && edgeHover) {
+      edgeHover = false;
+      scheduleHide();
+    }
+  }, { passive: true });
+
+  thumb.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    dragging = true;
+    dragStartY = e.clientY;
+    dragStartScroll = el.scrollTop;
+    track.classList.add("is-vis", "is-drag");
+    clearTimeout(holdTimer);
+    thumb.setPointerCapture?.(e.pointerId);
+  });
+
+  window.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    const max = el.scrollHeight - el.clientHeight;
+    if (max <= 0) return;
+    const tr = track.getBoundingClientRect();
+    const thumbH = thumb.getBoundingClientRect().height;
+    const span = Math.max(1, tr.height - thumbH);
+    const dy = e.clientY - dragStartY;
+    el.scrollTop = Math.max(0, Math.min(max, dragStartScroll + (dy / span) * max));
+    lastTop = el.scrollTop;
+    sync(false);
+  }, { passive: true });
+
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    track.classList.remove("is-drag");
+    scheduleHide();
+  };
+  window.addEventListener("pointerup", endDrag, { passive: true });
+  window.addEventListener("pointercancel", endDrag, { passive: true });
+
+  if (typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver(() => sync(false));
+    ro.observe(el);
+  }
+  window.addEventListener("resize", () => sync(false), { passive: true });
+
+  const api = {
+    sync,
+    poke() { sync(true); },
+    resetTop() { lastTop = el.scrollTop; sync(false); },
+  };
+  overlayScrollbars.push(api);
+  requestAnimationFrame(() => sync(false));
+  return api;
+}
+
 export function bindSmoothScroll(el) {
-  if (!el) return;
+  if (!el) return null;
   let target = null;
   let from = 0;
   let startTs = 0;
   let raf = 0;
-  let fadeTimer = 0;
   const DUR = 260;
-
-  const pokeScrollbar = () => {
-    el.classList.add("is-scrolling");
-    clearTimeout(fadeTimer);
-    fadeTimer = setTimeout(() => el.classList.remove("is-scrolling"), 560);
-  };
-  el.addEventListener("scroll", pokeScrollbar, { passive: true });
+  const sb = bindOverlayScrollbar(el);
 
   const step = (now) => {
     raf = 0;
@@ -427,14 +563,14 @@ export function bindSmoothScroll(el) {
   };
 
   el.addEventListener("wheel", (ev) => {
-    if (document.body.classList.contains("no-anim")) return;
-    if (ev.ctrlKey || ev.shiftKey || ev.altKey || ev.metaKey) return;
-    if (ev.target.closest?.("textarea, select, pre.log-box, .palette-list")) return;
-    if (ev.deltaMode === 0 && Math.abs(ev.deltaY) < 48) return; // smooth touchpad gestures stay native
+    if (ev.target.closest?.("textarea, select, pre.log-box, .palette-list, .v3-select-menu")) return;
     const max = el.scrollHeight - el.clientHeight;
     if (max <= 0) return;
+    sb.poke();
+    if (document.body.classList.contains("no-anim")) return;
+    if (ev.ctrlKey || ev.shiftKey || ev.altKey || ev.metaKey) return;
+    if (ev.deltaMode === 0 && Math.abs(ev.deltaY) < 48) return; // smooth touchpad gestures stay native
     ev.preventDefault();
-    pokeScrollbar();
     const delta = ev.deltaMode === 1 ? ev.deltaY * 36 : ev.deltaY * 1.15;
     const base = target !== null ? target : el.scrollTop;
     target = Math.max(0, Math.min(max, base + delta));
@@ -442,6 +578,8 @@ export function bindSmoothScroll(el) {
     startTs = performance.now();
     if (!raf) raf = requestAnimationFrame(step);
   }, { passive: false });
+
+  return sb;
 }
 
 /* --------------------------------------------------------------------------
@@ -672,6 +810,739 @@ export function spawnUwuBubble(x, y) {
   el.style.top = `${y}px`;
   document.body.appendChild(el);
   setTimeout(() => el.remove(), 750);
+}
+
+/* --------------------------------------------------------------------------
+   Custom Themed Glass Dropdown (`upgradeSelects`) — replaces ugly flat grey
+   native OS <select> menus across all 29 pages while keeping hidden <select>
+   100% synchronized with every existing `change` event listener.
+   -------------------------------------------------------------------------- */
+let activeSelectMenu = null;
+let selectGlobalsBound = false;
+
+export function closeAllSelectMenus(returnFocus = false) {
+  if (!activeSelectMenu) return;
+  const { menu, trigger } = activeSelectMenu;
+  activeSelectMenu = null;
+  trigger.classList.remove("is-open");
+  trigger.setAttribute("aria-expanded", "false");
+  menu.classList.remove("is-open");
+  const dead = menu;
+  setTimeout(() => dead.remove(), 170);
+  if (returnFocus && trigger.isConnected) trigger.focus();
+}
+
+function bindSelectGlobals() {
+  if (selectGlobalsBound) return;
+  selectGlobalsBound = true;
+
+  document.addEventListener("pointerdown", (e) => {
+    if (!activeSelectMenu) return;
+    if (activeSelectMenu.menu.contains(e.target) || activeSelectMenu.trigger.contains(e.target)) return;
+    closeAllSelectMenus(false);
+  }, true);
+
+  window.addEventListener("keydown", (e) => {
+    if (!activeSelectMenu) return;
+    const { menu, opts, select, syncLabel } = activeSelectMenu;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeAllSelectMenus(true);
+      return;
+    }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      const enabledIdx = opts.map((o, i) => (o.disabled ? -1 : i)).filter((i) => i >= 0);
+      if (!enabledIdx.length) return;
+      let cur = enabledIdx.indexOf(activeSelectMenu.hi);
+      if (e.key === "ArrowDown") cur = (cur + 1) % enabledIdx.length;
+      else if (e.key === "ArrowUp") cur = (cur - 1 + enabledIdx.length) % enabledIdx.length;
+      else if (e.key === "Home") cur = 0;
+      else cur = enabledIdx.length - 1;
+      activeSelectMenu.hi = enabledIdx[cur];
+      opts.forEach((b, i) => b.classList.toggle("is-hi", i === activeSelectMenu.hi));
+      opts[activeSelectMenu.hi]?.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      const pick = opts[activeSelectMenu.hi];
+      if (pick && !pick.disabled) {
+        const prev = select.value;
+        select.value = pick.dataset.val;
+        syncLabel();
+        sounds.click();
+        closeAllSelectMenus(true);
+        if (select.value !== prev) select.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      return;
+    }
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const ch = e.key.toLowerCase();
+      const found = opts.findIndex((b) => !b.disabled && b.textContent.trim().toLowerCase().startsWith(ch));
+      if (found >= 0) {
+        activeSelectMenu.hi = found;
+        opts.forEach((b, i) => b.classList.toggle("is-hi", i === found));
+        opts[found]?.scrollIntoView({ block: "nearest" });
+      }
+    }
+    void menu;
+  }, true);
+
+  window.addEventListener("resize", () => closeAllSelectMenus(false), { passive: true });
+  window.addEventListener("scroll", (e) => {
+    if (!activeSelectMenu) return;
+    if (activeSelectMenu.menu.contains(e.target)) return;
+    closeAllSelectMenus(false);
+  }, true);
+}
+
+export function upgradeSelects(root) {
+  if (!root) return;
+  bindSelectGlobals();
+
+  root.querySelectorAll("select.line-select").forEach((select) => {
+    if (select.dataset.v3Upgraded === "1") return;
+    select.dataset.v3Upgraded = "1";
+
+    const wrap = document.createElement("div");
+    wrap.className = "v3-select";
+    if (select.style.width) wrap.style.width = select.style.width;
+    if (select.style.minWidth) wrap.style.minWidth = select.style.minWidth;
+    if (select.style.maxWidth) wrap.style.maxWidth = select.style.maxWidth;
+    if (select.style.flex) wrap.style.flex = select.style.flex;
+    if (select.style.margin) wrap.style.margin = select.style.margin;
+
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "v3-select-trigger";
+    trigger.setAttribute("aria-haspopup", "listbox");
+    trigger.setAttribute("aria-expanded", "false");
+    if (select.id) trigger.dataset.forSelect = select.id;
+    trigger.disabled = select.disabled;
+
+    const valSpan = document.createElement("span");
+    valSpan.className = "v3-select-val";
+    trigger.appendChild(valSpan);
+    trigger.insertAdjacentHTML(
+      "beforeend",
+      `<svg class="v3-select-chev" viewBox="0 0 12 8" aria-hidden="true"><path d="M1.5 1.5L6 6l4.5-4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+    );
+
+    const syncLabel = () => {
+      const opt = select.options[select.selectedIndex] || select.options[0];
+      valSpan.textContent = opt ? opt.textContent : "";
+      trigger.disabled = select.disabled;
+    };
+    syncLabel();
+
+    select.classList.add("v3-select-native");
+    select.tabIndex = -1;
+    select.setAttribute("aria-hidden", "true");
+    select.parentNode.insertBefore(wrap, select);
+    wrap.appendChild(select);
+    wrap.appendChild(trigger);
+
+    select.addEventListener("change", syncLabel);
+
+    if (select.id) {
+      const lbl = root.querySelector(`label[for="${CSS.escape(select.id)}"]`);
+      if (lbl && !lbl.dataset.v3LblBound) {
+        lbl.dataset.v3LblBound = "1";
+        lbl.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          if (!trigger.disabled) { trigger.focus(); trigger.click(); }
+        });
+      }
+    }
+
+    const openMenu = () => {
+      if (trigger.disabled) return;
+      if (activeSelectMenu?.trigger === trigger) {
+        closeAllSelectMenus(true);
+        return;
+      }
+      closeAllSelectMenus(false);
+      sounds.click();
+
+      const menu = document.createElement("div");
+      menu.className = "v3-select-menu";
+      menu.setAttribute("role", "listbox");
+      if (select.id) menu.dataset.forSelect = select.id;
+
+      const opts = [];
+      let hi = Math.max(0, select.selectedIndex);
+      Array.from(select.options).forEach((o, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "v3-select-opt";
+        btn.setAttribute("role", "option");
+        btn.dataset.val = o.value;
+        btn.disabled = o.disabled;
+        const isSel = idx === select.selectedIndex;
+        if (isSel) {
+          btn.classList.add("is-selected", "is-hi");
+          btn.setAttribute("aria-selected", "true");
+        } else {
+          btn.setAttribute("aria-selected", "false");
+        }
+        const lbl = document.createElement("span");
+        lbl.className = "v3-select-opt-lbl";
+        lbl.textContent = o.textContent;
+        btn.appendChild(lbl);
+        btn.insertAdjacentHTML(
+          "beforeend",
+          `<svg class="v3-select-chk" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.6 7.4L5.6 10.4L11.4 3.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+        );
+        btn.addEventListener("pointerenter", () => {
+          if (!activeSelectMenu) return;
+          activeSelectMenu.hi = idx;
+          opts.forEach((x, j) => x.classList.toggle("is-hi", j === idx));
+        });
+        btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          if (o.disabled) return;
+          const prev = select.value;
+          select.value = o.value;
+          syncLabel();
+          sounds.click();
+          closeAllSelectMenus(true);
+          if (select.value !== prev) select.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        menu.appendChild(btn);
+        opts.push(btn);
+      });
+
+      document.body.appendChild(menu);
+
+      // Measure & position cleanly with smart upward flip
+      const tr = trigger.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const w = Math.max(tr.width, 168);
+      menu.style.width = `${Math.min(w, vw - 20).toFixed(1)}px`;
+
+      const spaceBelow = vh - tr.bottom - 12;
+      const spaceAbove = tr.top - 12;
+      const maxH = Math.min(310, Math.max(spaceBelow, spaceAbove, 120));
+      menu.style.maxHeight = `${maxH.toFixed(0)}px`;
+      const mh = Math.min(menu.scrollHeight + 12, maxH);
+
+      const flipUp = spaceBelow < mh && spaceAbove > spaceBelow;
+      let upGap = 6;
+      if (flipUp) {
+        const prevLbl = wrap.previousElementSibling;
+        if (prevLbl && prevLbl.classList.contains("field-label")) {
+          const lr = prevLbl.getBoundingClientRect();
+          if (lr.height > 0 && tr.top - lr.top < 44 && lr.top - mh - 6 >= 8) {
+            upGap = (tr.top - lr.top) + 6;
+          }
+        }
+      }
+      const top = flipUp ? Math.max(8, tr.top - mh - upGap) : Math.min(vh - mh - 8, tr.bottom + 6);
+      const rtl = document.documentElement.dir === "rtl";
+      let left = rtl ? tr.right - Math.min(w, vw - 20) : tr.left;
+      left = Math.max(8, Math.min(vw - Math.min(w, vw - 20) - 8, left));
+
+      menu.style.left = `${left.toFixed(1)}px`;
+      menu.style.top = `${top.toFixed(1)}px`;
+      if (flipUp) menu.classList.add("is-up");
+
+      trigger.classList.add("is-open");
+      trigger.setAttribute("aria-expanded", "true");
+      activeSelectMenu = { menu, trigger, select, opts, hi, syncLabel };
+
+      requestAnimationFrame(() => {
+        menu.classList.add("is-open");
+        opts[hi]?.scrollIntoView({ block: "nearest" });
+      });
+    };
+
+    trigger.addEventListener("click", openMenu);
+    trigger.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openMenu();
+      }
+    });
+  });
+}
+
+/* --------------------------------------------------------------------------
+   Physics-Based Sidebar GlowBar (`amara/widgets/sidebar.py` GlowBar + organic
+   outward curved whip/recoil spring, volume-conserving squash & stretch,
+   velocity sparks trail & arrival burst fan, 0% idle CPU when settled!)
+   -------------------------------------------------------------------------- */
+function parseCssColor(str, fallback = [245, 245, 247]) {
+  const s = (str || "").trim();
+  if (s.startsWith("#")) {
+    const h = s.slice(1);
+    if (h.length === 3) {
+      return [parseInt(h[0] + h[0], 16), parseInt(h[1] + h[1], 16), parseInt(h[2] + h[2], 16)];
+    }
+    if (h.length >= 6) {
+      return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+    }
+  }
+  const m = s.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
+  if (m) return [Number(m[1]), Number(m[2]), Number(m[3])];
+  return fallback;
+}
+
+function rgbMix(a, b, f) {
+  const k = Math.max(0, Math.min(1, f));
+  return [
+    Math.round(a[0] + (b[0] - a[0]) * k),
+    Math.round(a[1] + (b[1] - a[1]) * k),
+    Math.round(a[2] + (b[2] - a[2]) * k),
+  ];
+}
+
+export function createGlowBarPhysics(canvas, sidebar, nav) {
+  if (!canvas || !sidebar || !nav) {
+    return { sync() {}, follow() {}, setIdle() {}, resize() {}, watch() {} };
+  }
+  const ctx = canvas.getContext("2d");
+  const BAR_W = 3.0;
+  const LEAD = [640.0, 0.48];   // fast snappy leading edge — overshoots & rebounds
+  const TRAIL = [175.0, 0.49];  // elastic trailing edge — dramatic liquid stretch & juicy landing squash
+  const SIDE = [360.0, 0.62];   // horizontal glide between top-level and indented child items
+  const BOW = [265.0, 0.42];    // outward horizontal arc recoil — swings outside the straight line!
+  const MAX_SPARKS = 88;
+  const WHITE = [255, 246, 242];
+
+  const mkSpring = (x = 0) => ({ x, v: 0 });
+  const stepSpring = (s, target, k, zeta, dt) => {
+    s.v += (k * (target - s.x) - 2.0 * zeta * Math.sqrt(k) * s.v) * dt;
+    s.x += s.v * dt;
+  };
+
+  const topS = mkSpring();
+  const botS = mkSpring();
+  const xS = mkSpring();
+  const bowS = mkSpring();
+
+  let w = 220, h = 700, dpr = 1;
+  let alpha = 0;
+  let activeWidget = null;
+  let prevWidget = null;
+  let targetRect = null;
+  let baseLen = 18;
+  let leadDir = 1;
+  let traveling = false;
+  let burstPending = false;
+  let idleFx = false;
+  let watchLeft = 0;
+  let moteIn = 0.45;
+  let time = 0;
+  let sparks = [];
+  let raf = 0;
+  let lastTs = 0;
+
+  const isAnimated = () => !document.body.classList.contains("no-anim");
+  const isRtl = () => document.documentElement.dir === "rtl";
+
+  const resize = () => {
+    const r = sidebar.getBoundingClientRect();
+    w = Math.max(1, r.width);
+    h = Math.max(1, r.height);
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    draw();
+  };
+
+  const pickWidget = () => {
+    const active = sidebar.querySelector(".nav-item.is-active");
+    if (!active) return null;
+    const tray = active.closest(".cat-tray");
+    if (tray && !tray.classList.contains("is-open")) {
+      const catBtn = tray.closest(".cat-group")?.querySelector(".cat-btn");
+      return catBtn || null;
+    }
+    return active;
+  };
+
+  const rectFor = (el) => {
+    if (!el || !el.isConnected) return null;
+    const sr = sidebar.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    if (r.height < 6 || r.width < 10) return null;
+    const isChild = el.classList.contains("child");
+    const inset = isChild ? 18 : 4;
+    const left = isRtl()
+      ? (r.right - sr.left) - inset - BAR_W
+      : (r.left - sr.left) + inset;
+    const len = 18;
+    const top = (r.top - sr.top) + (r.height - len) * 0.5;
+    return { left, top, bot: top + len, len, inFooter: Boolean(el.closest(".side-footer")) };
+  };
+
+  const snap = (r) => {
+    topS.x = r.top; botS.x = r.bot; xS.x = r.left; bowS.x = 0;
+    topS.v = botS.v = xS.v = bowS.v = 0;
+    traveling = false;
+    burstPending = false;
+    if (!isAnimated()) alpha = 1;
+  };
+
+  const shift = (dx, dy) => {
+    if (!dx && !dy) return;
+    topS.x += dy;
+    botS.x += dy;
+    xS.x += dx;
+    for (const s of sparks) { s.x += dx; s.y += dy; }
+  };
+
+  const explode = (x, y) => {
+    if (!isAnimated()) return;
+    const dir = isRtl() ? -1 : 1;
+    const base = leadDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+    for (let i = 0; i < 10; i++) {
+      const a = base + (Math.random() - 0.5) * 2.5;
+      const sp = 42 + Math.random() * 135;
+      sparks.push({
+        x, y,
+        vx: -Math.abs(Math.cos(a)) * sp * dir,
+        vy: Math.sin(a) * sp,
+        life: 0,
+        maxLife: 0.24 + Math.random() * 0.30,
+        size: 0.8 + Math.random() * 1.15,
+        flt: false,
+      });
+    }
+    if (sparks.length > MAX_SPARKS) sparks.splice(0, sparks.length - MAX_SPARKS);
+  };
+
+  const spawnTrail = (dt, speed) => {
+    let n = 130.0 * Math.min(1, speed / 880) * dt;
+    n = Math.floor(n) + (Math.random() < n - Math.floor(n) ? 1 : 0);
+    const dir = isRtl() ? -1 : 1;
+    const leadS = leadDir > 0 ? botS : topS;
+    const top = Math.min(topS.x, botS.x);
+    const bot = Math.max(topS.x, botS.x);
+    const span = Math.max(1, bot - top);
+    for (let i = 0; i < n && sparks.length < MAX_SPARKS; i++) {
+      const u = Math.random();
+      const y = top + u * span;
+      // Place spark directly on the curved quadratic spine!
+      const curveOff = 2 * u * (1 - u) * bowS.x;
+      const cx = xS.x + BAR_W * 0.5 + curveOff;
+      sparks.push({
+        x: cx + (Math.random() - 0.5) * 2,
+        y,
+        vx: dir * (-62 + Math.random() * 82),
+        vy: leadS.v * (Math.random() * 0.12) + (Math.random() - 0.5) * 44,
+        life: 0,
+        maxLife: 0.26 + Math.random() * 0.44,
+        size: 0.7 + Math.random() * 1.1,
+        flt: false,
+      });
+    }
+  };
+
+  const draw = () => {
+    if (!ctx) return;
+    ctx.clearRect(0, 0, w, h);
+    if (alpha <= 0.005 && !sparks.length) return;
+
+    const cs = getComputedStyle(document.documentElement);
+    const acc = parseCssColor(cs.getPropertyValue("--accent"));
+    const dark = !document.body.classList.contains("theme-light");
+
+    const sr = sidebar.getBoundingClientRect();
+    const nr = nav.getBoundingClientRect();
+    const clipTop = Math.max(0, nr.top - sr.top - 4);
+    const crossingFooter =
+      targetRect?.inFooter ||
+      prevWidget?.closest?.(".side-footer") ||
+      (traveling && Math.max(topS.x, botS.x) > nr.bottom - sr.top);
+    const clipBot = crossingFooter ? h : (nr.bottom - sr.top + 4);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, clipTop, w, Math.max(0, clipBot - clipTop));
+    ctx.clip();
+
+    const top = Math.min(topS.x, botS.x);
+    const bot = Math.max(topS.x, botS.x);
+    const length = Math.max(2, bot - top);
+    const speed = Math.max(Math.abs(topS.v), Math.abs(botS.v));
+    const boost = Math.min(1, speed / 1200);
+    const breathe = idleFx ? 0.5 + 0.5 * Math.sin(time * 1.7) : 0.5;
+
+    // Volume-conserving squash & stretch (`sidebar.py`: thins when stretched, puffs wide on compression!)
+    const barW = BAR_W * Math.max(0.54, Math.min(1.85, Math.sqrt(baseLen / length)));
+    const baseCx = xS.x + BAR_W * 0.5;
+    const midY = (top + bot) * 0.5;
+    const bow = bowS.x;
+    const midCx = baseCx + bow * 0.5;
+
+    // Soft elongated radial bloom halo
+    if (alpha > 0.01) {
+      const glowA = Math.min(1, alpha * (0.32 + 0.30 * boost + 0.08 * breathe) * (dark ? 1.0 : 0.58));
+      const rx = 12 + 10 * boost + Math.abs(bow) * 0.45;
+      const ry = length * 0.5 + 13;
+      ctx.save();
+      ctx.translate(midCx, midY);
+      ctx.scale(rx, ry);
+      const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      grad.addColorStop(0, `rgba(${acc[0]},${acc[1]},${acc[2]},${glowA.toFixed(3)})`);
+      grad.addColorStop(0.45, `rgba(${acc[0]},${acc[1]},${acc[2]},${(glowA * 0.34).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(${acc[0]},${acc[1]},${acc[2]},0)`);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, 1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Main luminous capsule — curves outward organically via quadratic spine while bowing!
+      const capR = barW * 0.5;
+      const y0 = top + Math.min(capR, length * 0.35);
+      const y1 = bot - Math.min(capR, length * 0.35);
+
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = `rgba(${acc[0]},${acc[1]},${acc[2]},${alpha.toFixed(3)})`;
+      ctx.lineWidth = barW;
+      ctx.beginPath();
+      ctx.moveTo(baseCx, y0);
+      if (Math.abs(bow) > 0.12) {
+        ctx.quadraticCurveTo(baseCx + bow, midY, baseCx, y1);
+      } else {
+        ctx.lineTo(baseCx, y1);
+      }
+      ctx.stroke();
+
+      // Hot luminous pearl inner core
+      if (length > 5) {
+        const hot = rgbMix(acc, WHITE, dark ? 0.65 : 0.38);
+        const hotA = alpha * (0.58 + 0.42 * boost);
+        const iy0 = top + Math.min(capR + 1.5, length * 0.42);
+        const iy1 = bot - Math.min(capR + 1.5, length * 0.42);
+        ctx.strokeStyle = `rgba(${hot[0]},${hot[1]},${hot[2]},${hotA.toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.85, barW * 0.38);
+        ctx.beginPath();
+        ctx.moveTo(baseCx, iy0);
+        if (Math.abs(bow) > 0.12) {
+          ctx.quadraticCurveTo(baseCx + bow, midY, baseCx, iy1);
+        } else {
+          ctx.lineTo(baseCx, iy1);
+        }
+        ctx.stroke();
+      }
+    }
+
+    // Sparks trail + arrival burst + gentle idle floating motes
+    for (const s of sparks) {
+      const p = s.life / s.maxLife;
+      const k = s.flt ? Math.sin(Math.PI * p) * 0.72 : 1 - p;
+      const col = rgbMix(acc, WHITE, k * (dark ? 0.85 : 0.42));
+      const sa = Math.max(0, Math.min(1, k * (dark ? 0.92 : 0.78)));
+      const rad = s.size * (0.55 + 0.45 * k);
+      ctx.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},${sa.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+    canvas.dataset.state = traveling ? "traveling" : "resting";
+    canvas.dataset.y = midY.toFixed(1);
+    canvas.dataset.len = length.toFixed(1);
+    canvas.dataset.bow = bow.toFixed(2);
+    canvas.dataset.w = barW.toFixed(2);
+  };
+
+  const advance = (dt) => {
+    time += dt;
+    watchLeft = Math.max(0, watchLeft - dt);
+    const r = rectFor(activeWidget);
+    if (r && targetRect && !traveling) {
+      shift(r.left - targetRect.left, r.top - targetRect.top);
+    }
+    targetRect = r;
+    const goalA = r ? 1 : 0;
+    alpha += (goalA - alpha) * Math.min(1, dt * 11);
+    if (Math.abs(goalA - alpha) < 0.01) alpha = goalA;
+
+    if (r) {
+      if (traveling && isAnimated()) {
+        const leadS = leadDir > 0 ? botS : topS;
+        const trailS = leadDir > 0 ? topS : botS;
+        const leadT = leadDir > 0 ? r.bot : r.top;
+        const trailT = leadDir > 0 ? r.top : r.bot;
+        const steps = Math.max(1, Math.ceil(dt / 0.004));
+        const sub = dt / steps;
+        const minLen = baseLen * 0.42;
+        const over = baseLen * 0.65;
+        let speed = 0;
+
+        for (let i = 0; i < steps; i++) {
+          stepSpring(leadS, leadT, LEAD[0], LEAD[1], sub);
+          stepSpring(trailS, trailT, TRAIL[0], TRAIL[1], sub);
+          stepSpring(xS, r.left, SIDE[0], SIDE[1], sub);
+          stepSpring(bowS, 0, BOW[0], BOW[1], sub);
+
+          if ((leadS.x - leadT) * leadDir > over) {
+            leadS.x = leadT + over * leadDir;
+            leadS.v *= -0.32;
+            // Subtle crisp side bounce when leading edge slaps overshoot stop!
+            const outDir = isRtl() ? 1 : -1;
+            bowS.v += outDir * -85;
+          }
+          if (botS.x - topS.x < minLen) {
+            if (leadDir > 0) topS.x = botS.x - minLen;
+            else botS.x = topS.x + minLen;
+            trailS.v = leadS.v + (trailS.v - leadS.v) * -0.38;
+          }
+          speed = Math.max(Math.abs(topS.v), Math.abs(botS.v));
+        }
+
+        if (burstPending && Math.abs(leadS.x - leadT) < 3.0) {
+          burstPending = false;
+          explode(xS.x + BAR_W * 0.5, leadS.x);
+        }
+        if (speed > 55) spawnTrail(dt, speed);
+
+        const settled =
+          Math.abs(topS.x - r.top) < 0.35 &&
+          Math.abs(botS.x - r.bot) < 0.35 &&
+          Math.abs(xS.x - r.left) < 0.35 &&
+          Math.abs(bowS.x) < 0.25 &&
+          Math.max(Math.abs(topS.v), Math.abs(botS.v), Math.abs(xS.v), Math.abs(bowS.v)) < 8;
+        if (settled) {
+          topS.x = r.top; botS.x = r.bot; xS.x = r.left; bowS.x = 0;
+          topS.v = botS.v = xS.v = bowS.v = 0;
+          traveling = false;
+          prevWidget = activeWidget;
+        }
+      } else {
+        snap(r);
+        prevWidget = activeWidget;
+      }
+    }
+
+    if (idleFx && targetRect && !traveling && alpha > 0.5 && isAnimated()) {
+      moteIn -= dt;
+      if (moteIn <= 0) {
+        moteIn = 0.38 + Math.random() * 0.55;
+        const dir = isRtl() ? -1 : 1;
+        sparks.push({
+          x: xS.x + BAR_W * 0.5,
+          y: topS.x + 2 + Math.random() * Math.max(1, botS.x - topS.x - 4),
+          vx: -dir * Math.random() * 7,
+          vy: -(7 + Math.random() * 11),
+          life: 0,
+          maxLife: 1.1 + Math.random() * 0.85,
+          size: 0.6 + Math.random() * 0.65,
+          flt: true,
+        });
+      }
+    }
+
+    if (sparks.length) {
+      const drag = Math.exp(-3.2 * dt);
+      const alive = [];
+      for (const s of sparks) {
+        s.life += dt;
+        if (s.life >= s.maxLife) continue;
+        s.vx *= drag;
+        s.vy = s.vy * drag - (s.flt ? 24 : 14) * dt;
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        alive.push(s);
+      }
+      sparks = alive;
+    }
+  };
+
+  const needsLoop = () =>
+    traveling ||
+    watchLeft > 0 ||
+    (alpha > 0.01 && alpha < 0.99) ||
+    sparks.length > 0 ||
+    (idleFx && targetRect !== null && isAnimated());
+
+  const wake = () => {
+    if (raf || document.hidden) return;
+    if (!needsLoop()) { draw(); return; }
+    lastTs = performance.now();
+    const tick = (now) => {
+      raf = 0;
+      if (document.hidden) return;
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      advance(dt);
+      draw();
+      if (needsLoop()) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+  };
+
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => resize()).observe(sidebar);
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) wake();
+  });
+  resize();
+
+  return {
+    sync(animate = true) {
+      const next = pickWidget();
+      const r = rectFor(next);
+      const moving = animate && isAnimated();
+      if (r && (!moving || alpha < 0.05 || !targetRect)) {
+        snap(r);
+        alpha = 1;
+        prevWidget = next;
+      } else if (r && next !== activeWidget) {
+        const prevMid = (topS.x + botS.x) * 0.5;
+        const nextMid = (r.top + r.bot) * 0.5;
+        const dist = Math.abs(nextMid - prevMid);
+        leadDir = nextMid >= prevMid ? 1 : -1;
+        traveling = true;
+        burstPending = dist > 14;
+        prevWidget = activeWidget;
+        // Launch an outward arc velocity proportional to jump distance (curves gracefully outside the line!)
+        const outDir = isRtl() ? 1 : -1;
+        const arcStrength = Math.min(1.0, Math.sqrt(dist / 220));
+        bowS.v = outDir * (140 + 210 * arcStrength);
+        // Subtle sideways kick on x as well when hopping straight vertically so it feels buoyant
+        if (Math.abs(r.left - xS.x) < 2 && dist > 18) {
+          xS.v += outDir * (28 + 38 * arcStrength);
+        }
+      }
+      activeWidget = next;
+      targetRect = r;
+      if (r) baseLen = r.len;
+      if (!moving) sparks = [];
+      watchLeft = 0.45;
+      canvas.dataset.target = next?.dataset?.page || next?.dataset?.cat || "";
+      wake();
+    },
+    follow() {
+      const r = rectFor(activeWidget);
+      if (r && targetRect) {
+        shift(r.left - targetRect.left, r.top - targetRect.top);
+        targetRect = r;
+      }
+      draw();
+    },
+    watch(sec = 0.36) {
+      watchLeft = Math.max(watchLeft, sec);
+      wake();
+    },
+    setIdle(on) {
+      idleFx = Boolean(on);
+      if (!idleFx) sparks = sparks.filter((s) => !s.flt);
+      wake();
+    },
+    resize,
+  };
 }
 
 export const sounds = new SoundEngine();
