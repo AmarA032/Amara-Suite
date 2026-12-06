@@ -255,6 +255,13 @@ async fn run_ffmpeg_pass(
     total_passes: u8,
     cancel: Arc<AtomicBool>,
 ) -> Result<(), String> {
+    let pass_started = Instant::now();
+    let pass_tag = if total_passes > 1 {
+        format!("[Pass {pass_idx}/{total_passes}] ")
+    } else {
+        String::new()
+    };
+    emit_log(app, job_id, format!("{pass_tag}$ {}", crate::media_jobs::format_cmd_for_log("ffmpeg", &args)));
     let mut cmd = Command::new(ffmpeg_bin);
     cmd.args(&args)
         .stdin(Stdio::null())
@@ -295,6 +302,8 @@ async fn run_ffmpeg_pass(
     let mut speed = String::new();
     let mut fps = String::new();
     let mut last_emit = Instant::now() - Duration::from_secs(1);
+    let mut last_log_pct: i32 = -1;
+    let mut last_log_ts = Instant::now();
     let pass_base = if total_passes == 2 { (pass_idx - 1) as f64 * 50.0 } else { 0.0 };
     let pass_span = if total_passes == 2 { 50.0 } else { 100.0 };
 
@@ -342,6 +351,22 @@ async fn run_ffmpeg_pass(
                                         pass: pass_idx,
                                     },
                                 );
+                                let bucket = ((frac * 100.0) as i32 / 20) * 20;
+                                if !done_pass
+                                    && ((bucket >= 20 && bucket > last_log_pct)
+                                        || (last_log_ts.elapsed() >= Duration::from_secs(6) && out_us > 0.0))
+                                {
+                                    last_log_pct = bucket.max(last_log_pct);
+                                    last_log_ts = Instant::now();
+                                    let pct_i = (frac * 100.0).round() as i32;
+                                    let sp_s = if speed.is_empty() { String::new() } else { format!(" · speed {speed}") };
+                                    let fps_s = if fps.is_empty() || fps == "0.0" { String::new() } else { format!(" · {fps} fps") };
+                                    emit_log(
+                                        app,
+                                        job_id,
+                                        format!("{pass_tag}{pct_i}% · t={}{sp_s}{fps_s}", crate::media_jobs::fmt_clock(out_us / 1_000_000.0)),
+                                    );
+                                }
                                 last_emit = Instant::now();
                             }
                         }
@@ -370,6 +395,11 @@ async fn run_ffmpeg_pass(
             err_tail
         });
     }
+    emit_log(
+        app,
+        job_id,
+        format!("{pass_tag}Pass finished in {:.1}s", pass_started.elapsed().as_secs_f64()),
+    );
     Ok(())
 }
 

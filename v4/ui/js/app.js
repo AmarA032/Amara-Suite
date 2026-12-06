@@ -27,6 +27,7 @@ import {
   syncAllRanges,
   syncSegmentedBars,
   upgradeSelects,
+  upgradeSmoothDetails,
 } from "./feel.js";
 import { captureMorph, flashCurtain, playMorph, playWriteLabel } from "./morph.js";
 import { mountDemos, refreshDemoThemes } from "./demos.js";
@@ -37,12 +38,14 @@ import {
   IMG_EXTS,
   PAGES,
   VIDEO_EXTS,
+  appendJobLog,
   esc,
   fileChipHtml,
   fmtBytes,
   fmtDur,
   hooks,
   iconSpan,
+  logFileLoaded,
   pageHeaderHtml,
   pageWrapClass,
   showToast,
@@ -208,9 +211,12 @@ function applyTheme() {
   r.setProperty("--glow-2", g[1] ? hexRgba(g[1], dark ? 0.40 : 0.68) : "transparent");
   r.setProperty("--glow-3", g[2] ? hexRgba(g[2], dark ? 0.32 : 0.60) : "transparent");
 
-  // Optional body font & scale
+  // Optional body font & scale (all CSS & inline sizes use `rem` relative to 13.5px baseline;
+  // default Normal=10 maps to 14.5px for cleaner, airier readability matching v3 10pt on Windows)
   const fsz = Number(s.font_size) || 10;
-  document.documentElement.style.fontSize = fsz === 9 ? "12.5px" : fsz === 11 ? "14.5px" : fsz === 12 ? "15.5px" : "13.5px";
+  const rootPx = fsz <= 9 ? 12.6 : fsz === 11 ? 16.0 : fsz >= 12 ? 17.6 : 14.5;
+  document.documentElement.style.fontSize = `${rootPx}px`;
+  r.setProperty("--fs-scale", (rootPx / 13.5).toFixed(4));
   const ff = s.font_family || "auto";
   r.setProperty(
     "--f-body",
@@ -221,6 +227,7 @@ function applyTheme() {
         : '"Montserrat", "Segoe UI", system-ui, sans-serif'
   );
 
+  document.body.classList.toggle("ufuk-on", isUfuk);
   document.body.classList.toggle("ufuk-glass-on", isUfuk && Boolean(s.glass_box));
   document.body.classList.toggle("theme-light", !dark);
   document.body.classList.toggle("theme-uwu", isUwu);
@@ -242,7 +249,7 @@ function applyTheme() {
     glassBox: Boolean(s.glass_box),
     calm: Boolean(s.calm),
     rtl: Boolean(state.locale.rtl),
-    sidebarWidth: 220,
+    sidebarWidth: 236,
     visualizer: s.visualizer !== false,
     vizSensitivity: s.viz_sensitivity ?? 70,
   });
@@ -616,9 +623,8 @@ function navigate(pageId) {
     invoke("save_settings", { patch: { last_page: pageId } }).catch(() => {});
   }
   syncSidebarState(changed);
-  ws.scrollTop = 0;
-  wsScrollbar?.resetTop?.();
-  renderPage(false);
+  wsScrollbar?.setTop ? wsScrollbar.setTop(0) : (ws.scrollTop = 0);
+  renderPage(changed);
 
   if (oldSnap) {
     const dur = Math.max(300, Math.min(1500, Number(state.settings.morph_ms) || 540));
@@ -654,15 +660,15 @@ async function handleDroppedPaths(paths, clientX, clientY) {
   try {
     const info = await invoke("cmd_probe_media", { path: paths[0] });
     const p = state.activePage;
-    if (p === "compress" && (info.kind === "video" || info.image_compressible)) { state.compress.file = info; renderPage(false); return; }
-    if (p === "convert" && (info.kind === "video" || info.kind === "audio")) { state.convert.file = info; renderPage(false); return; }
-    if (p === "cut" && (info.kind === "video" || info.kind === "audio")) { loadFileIntoCut(info); return; }
-    if (p === "speed" && (info.kind === "video" || info.kind === "audio")) { state.speed.file = info; renderPage(false); return; }
-    if (p === "vertical" && info.kind === "video") { state.vertical.file = info; renderPage(false); return; }
-    if (p === "gif" && info.kind === "video") { state.gif.file = info; state.gif.start = 0; state.gif.end = Math.min(10, Number((info.duration || 0).toFixed(1))); renderPage(false); return; }
-    if (p === "normalize" && (info.kind === "video" || info.kind === "audio")) { state.normalize.file = info; renderPage(false); return; }
-    if (p === "lut" && (info.kind === "video" || info.kind === "image")) { if (state.lut) state.lut.file = info; renderPage(false); return; }
-    if (loadFileIntoAi(p, info)) { renderPage(false); return; }
+    if (p === "compress" && (info.kind === "video" || info.image_compressible)) { state.compress.file = info; logFileLoaded("compress", info); renderPage(false); return; }
+    if (p === "convert" && (info.kind === "video" || info.kind === "audio")) { state.convert.file = info; logFileLoaded("convert", info); renderPage(false); return; }
+    if (p === "cut" && (info.kind === "video" || info.kind === "audio")) { logFileLoaded("cut", info); loadFileIntoCut(info); return; }
+    if (p === "speed" && (info.kind === "video" || info.kind === "audio")) { state.speed.file = info; logFileLoaded("speed", info); renderPage(false); return; }
+    if (p === "vertical" && info.kind === "video") { state.vertical.file = info; logFileLoaded("vertical", info); renderPage(false); return; }
+    if (p === "gif" && info.kind === "video") { state.gif.file = info; state.gif.start = 0; state.gif.end = Math.min(10, Number((info.duration || 0).toFixed(1))); logFileLoaded("gif", info); renderPage(false); return; }
+    if (p === "normalize" && (info.kind === "video" || info.kind === "audio")) { state.normalize.file = info; logFileLoaded("normalize", info); renderPage(false); return; }
+    if (p === "lut" && (info.kind === "video" || info.kind === "image")) { if (state.lut) state.lut.file = info; logFileLoaded("lut", info); renderPage(false); return; }
+    if (loadFileIntoAi(p, info)) { logFileLoaded(p, info); renderPage(false); return; }
 
     state.homeFile = info;
     if (p !== "home") navigate("home");
@@ -892,7 +898,7 @@ function renderSettings(ws) {
           isUfuk
             ? `
             <div class="row-inline" style="gap:14px;margin:14px 0 12px">
-              <span class="muted-text" style="font-size:12.6px">${esc(t("set.ufuk_shape"))}</span>
+              <span class="muted-text" style="font-size:0.9333rem">${esc(t("set.ufuk_shape"))}</span>
               <select id="set-shape" class="line-select" style="min-width:128px">
                 <option value="sphere" ${(s.ufuk_shape || "sphere") === "sphere" ? "selected" : ""}>Sphere</option>
                 <option value="planet" ${s.ufuk_shape === "planet" ? "selected" : ""}>Planet</option>
@@ -905,7 +911,7 @@ function renderSettings(ws) {
                 ${toggleRowHtml("sw-viz", tOr("set.visualizer", "Music visualizer").split(/[（(]/)[0].trim(), s.visualizer !== false)}
                 <div class="morph-speed-ctrl ${s.visualizer !== false ? "" : "is-dim"}" id="viz-sens-wrap" title="${esc(tOr("set.viz_sens", "Visualizer sensitivity"))}">
                   <input type="range" id="set-vizs" class="range-slider" min="0" max="100" value="${s.viz_sensitivity ?? 70}" ${s.visualizer !== false ? "" : "disabled"} style="width:118px" />
-                  <span class="muted-text mono" id="set-vizv" style="font-size:11.8px;min-width:36px">${s.viz_sensitivity ?? 70}%</span>
+                  <span class="muted-text mono" id="set-vizv" style="font-size:0.8741rem;min-width:36px">${s.viz_sensitivity ?? 70}%</span>
                 </div>
               </div>
             </div>`
@@ -918,9 +924,9 @@ function renderSettings(ws) {
           <div class="row-inline" style="gap:16px;flex-wrap:wrap">
             ${toggleRowHtml("sw-morph", tOr("set.morph", "Morph between pages"), s.morph !== false)}
             <div class="morph-speed-ctrl ${morphOn ? "" : "is-dim"}" id="morph-speed-wrap" title="${esc(tOr("set.morph_speed", "Morph duration"))} (300–1500 ms)">
-              <span class="muted-text" style="font-size:12px">${esc(tOr("set.morph_speed", "Speed"))}</span>
+              <span class="muted-text" style="font-size:0.8889rem">${esc(tOr("set.morph_speed", "Speed"))}</span>
               <input type="range" id="set-morphms" class="range-slider" min="300" max="1500" step="20" value="${morphMs}" ${morphOn ? "" : "disabled"} style="width:118px" />
-              <span class="muted-text mono" id="set-morphv" style="font-size:11.8px;min-width:52px">${morphMs} ms</span>
+              <span class="muted-text mono" id="set-morphv" style="font-size:0.8741rem;min-width:52px">${morphMs} ms</span>
             </div>
           </div>
           <div class="row-inline" style="gap:14px">
@@ -939,8 +945,8 @@ function renderSettings(ws) {
         <h2 class="section-title">${esc(t("set.output"))}</h2>
         <div class="row-inline" style="justify-content:space-between;margin-bottom:14px">
           <div>
-            <div class="mono" style="font-size:12.8px">${esc(curOut)}</div>
-            <div class="muted-text" style="font-size:12px">${esc(t("set.output_now", { path: curOut }))}</div>
+            <div class="mono" style="font-size:0.9481rem">${esc(curOut)}</div>
+            <div class="muted-text" style="font-size:0.8889rem">${esc(t("set.output_now", { path: curOut }))}</div>
           </div>
           <div class="row-inline">
             <button type="button" class="btn-outline" id="btn-pick-out">${esc(t("drop.pick_folder"))}</button>
@@ -960,10 +966,10 @@ function renderSettings(ws) {
           !ff
             ? `<p class="muted-text">${esc(t("common.reading"))}</p>`
             : ff.found
-              ? `<p class="status-ok" style="margin:0 0 4px;font-size:12.8px">${esc(t("set.ff_found", { path: ff.path }))}</p>
+              ? `<p class="status-ok" style="margin:0 0 4px;font-size:0.9481rem">${esc(t("set.ff_found", { path: ff.path }))}</p>
                  <p class="muted-text mono" style="margin:0 0 8px">${esc(ff.version)} · GPU: ${esc(ff.hw_label)}</p>
-                 ${ff.nvenc_driver_warning ? `<p class="status-warn" style="font-size:12px;margin:0 0 10px">${esc(t("set.ff_nvenc_old", { need: "610+" }))}</p>` : ""}`
-              : `<p class="status-err" style="margin:0 0 10px;font-size:12.8px">${esc(t("set.ff_missing"))}</p>`
+                 ${ff.nvenc_driver_warning ? `<p class="status-warn" style="font-size:0.8889rem;margin:0 0 10px">${esc(t("set.ff_nvenc_old", { need: "610+" }))}</p>` : ""}`
+              : `<p class="status-err" style="margin:0 0 10px;font-size:0.9481rem">${esc(t("set.ff_missing"))}</p>`
         }
         <div class="row-inline" style="margin-top:8px">
           <button type="button" class="btn-outline" id="btn-pick-ff">${esc(t("set.ff_pick"))}</button>
@@ -978,7 +984,7 @@ function renderSettings(ws) {
           Amara Suite <span class="mono">v${esc(state.version)}</span> · Pure Rust + Tauri 2 ·
           ${PAGES.length} / ${PAGES.length} pages live · Core boot <span class="mono">${state.bootMs} ms</span> · GNU GPL v3.0
         </p>
-        <p class="muted-text mono" style="margin:6px 0 0;font-size:11.5px">${esc(state.dataDir)} (settings_v4.json)</p>
+        <p class="muted-text mono" style="margin:6px 0 0;font-size:0.8519rem">${esc(state.dataDir)} (settings_v4.json)</p>
       </div>
 
       <div class="set-hw-foot" id="set-hw-foot" aria-label="System telemetry">
@@ -1062,9 +1068,16 @@ function renderSettings(ws) {
   });
 }
 
-function renderPage() {
+function renderPage(isNavigation = false) {
   closeAllSelectMenus(false);
   const ws = document.getElementById("workspace");
+  // On in-page updates, preserve scroll offset and open `<details>` boxes (prevents blink + jump-to-top!)
+  const savedScroll = isNavigation ? 0 : ws.scrollTop;
+  const openDetailsIds = new Set();
+  if (!isNavigation) {
+    wsScrollbar?.cancel?.();
+    ws.querySelectorAll("details[id][open]").forEach((d) => openDetailsIds.add(d.id));
+  }
   switch (state.activePage) {
     case "home": renderHome(ws); break;
     case "download": renderDownload(ws); break;
@@ -1101,15 +1114,40 @@ function renderPage() {
     default: renderHome(ws); break;
   }
 
-  // Bind real WebGL2 8-wavelength optical glass bevel to Home OR any empty tool DropZone!
-  const glassTarget = ws.querySelector("[data-glass-box='1']");
-  ufuk.setGlassTarget(glassTarget || null, { lens: 1.0, boost: 0.0 });
+  // Skip page-entry fade/slide animation on in-page re-renders so clicking controls never flashes/reloads
+  const wrap = ws.querySelector(".page-wrap");
+  if (wrap && !isNavigation) {
+    wrap.classList.add("no-enter");
+  }
+  if (!isNavigation && openDetailsIds.size > 0) {
+    for (const id of openDetailsIds) {
+      const det = document.getElementById(id);
+      if (det && det.tagName === "DETAILS") det.open = true;
+    }
+  }
 
-  // Mount live procedural vector demos, custom glass dropdowns, Segmented underlines & slider fills
+  // Mount live procedural vector demos, custom glass dropdowns, smooth disclosures, Segmented underlines & sliders
   mountDemos(ws);
   upgradeSelects(ws);
+  upgradeSmoothDetails(ws);
   syncAllRanges(ws);
+
+  // Restore exact scroll position synchronously (before browser paints) & re-clamp after layout
+  if (!isNavigation && savedScroll > 0) {
+    ws.scrollTop = savedScroll;
+  }
+
+  // Bind real WebGL2 8-wavelength optical glass bevel (glide ONLY when switching pages; snap 1:1 on in-page updates!)
+  const glassTarget = ws.querySelector("[data-glass-box='1']");
+  ufuk.setGlassTarget(glassTarget || null, { lens: 1.0, boost: 0.0, glide: isNavigation });
+  if (!isNavigation) ufuk.snapGlass();
+
   requestAnimationFrame(() => {
+    if (!isNavigation && savedScroll > 0) {
+      ws.scrollTop = Math.min(savedScroll, Math.max(0, ws.scrollHeight - ws.clientHeight));
+      wsScrollbar?.resetTop?.();
+      ufuk.snapGlass();
+    }
     syncSegmentedBars(ws);
     refreshScrollbars();
   });
@@ -1213,6 +1251,7 @@ function bindChrome() {
   });
 
   nav.addEventListener("scroll", () => glowBar?.follow(), { passive: true });
+  ws.addEventListener("scroll", () => ufuk.snapGlass(), { passive: true });
   window.addEventListener("resize", () => {
     requestAnimationFrame(() => {
       glowBar?.resize();
@@ -1249,11 +1288,19 @@ function bindChrome() {
     if (!e.target.closest?.("input, textarea, select")) {
       if (handleSnakeKey(e.key)) { e.preventDefault(); return; }
       if (handleCalcKey(e.key)) { e.preventDefault(); return; }
-      // Cut & Trim Studio shortcuts (`S` = split, `Delete` = remove)
+      // Cut & Trim Studio shortcuts (1:1 v3 `cut.py`: S, Del, Space, ↑/↓ cuts, ←/→ ±1s/5s, ,/. ±1 frame, Home/End)
       if (state.activePage === "cut" && state.cut.file) {
         if (e.key.toLowerCase() === "s") { document.getElementById("cut-split")?.click(); e.preventDefault(); return; }
         if (e.key === "Delete") { document.getElementById("cut-toggle")?.click(); e.preventDefault(); return; }
         if (e.key === " ") { document.getElementById("cut-play")?.click(); e.preventDefault(); return; }
+        if (e.key === "ArrowUp" && hooks.cutAction?.("prev")) { e.preventDefault(); return; }
+        if (e.key === "ArrowDown" && hooks.cutAction?.("next")) { e.preventDefault(); return; }
+        if (e.key === "," && hooks.cutAction?.("fback")) { e.preventDefault(); return; }
+        if (e.key === "." && hooks.cutAction?.("ffwd")) { e.preventDefault(); return; }
+        if (e.key === "Home" && hooks.cutAction?.("home")) { e.preventDefault(); return; }
+        if (e.key === "End" && hooks.cutAction?.("end")) { e.preventDefault(); return; }
+        if (e.key === "ArrowLeft" && hooks.cutAction?.(e.shiftKey ? "left5" : "left")) { e.preventDefault(); return; }
+        if (e.key === "ArrowRight" && hooks.cutAction?.(e.shiftKey ? "right5" : "right")) { e.preventDefault(); return; }
       }
     }
   });
@@ -1467,10 +1514,7 @@ async function boot() {
   await listen("job-log", (ev) => {
     for (const [toolId, slot] of Object.entries(state.jobs)) {
       if (slot.jobId !== ev.job_id) continue;
-      slot.logs.push(ev.line);
-      if (slot.logs.length > 300) slot.logs.shift();
-      const box = document.getElementById(`plog-${toolId}`);
-      if (box) { box.textContent = slot.logs.join("\n"); box.scrollTop = box.scrollHeight; }
+      appendJobLog(toolId, ev.line);
     }
   });
 

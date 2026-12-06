@@ -9,7 +9,7 @@
  *  - GIF Studio (`08_gif.png`)
  *  - Audio Normalize (`12_normalize.png`)
  */
-import { asBytes, fileToUrl, invoke, isTauri, openExternal, pickFile } from "../ipc.js";
+import { asBytes, fileToUrl, invoke, isTauri, openExternal, pickFile, pickFiles } from "../ipc.js";
 import { audioCardSlotHtml, mountAudioCard } from "../waveform.js";
 import { COMPRESS_PRESETS, CONVERT_PRESETS, bindEncodePanel, encodePanelHtml, ensureAdvState } from "../encode_panel.js";
 import { shakeError, sounds } from "../feel.js";
@@ -24,10 +24,12 @@ import {
   esc,
   executeToolJob,
   fileChipHtml,
+  fmtBytes,
   fmtDur,
   fmtDurPrecise,
   hooks,
   iconSpan,
+  logFileLoaded,
   pageHeaderHtml,
   pageWrapClass,
   primaryLabel,
@@ -99,7 +101,7 @@ export function renderDownload(ws) {
             : !d.url.trim()
               ? `<div class="dl-demo-stage"><canvas data-demo="download" data-w="224" data-h="104" style="border-radius:10px" aria-hidden="true"></canvas></div>`
               : `<div class="row-inline" style="margin:-8px 0 14px;justify-content:space-between">
-                   <span class="muted-text" style="font-size:12px">${d.fetching ? esc(t("common.reading")) : esc(tOr("dl.ready_check", "Press Enter or click Check to inspect metadata"))}</span>
+                   <span class="muted-text" style="font-size:0.8889rem">${d.fetching ? esc(t("common.reading")) : esc(tOr("dl.ready_check", "Press Enter or click Check to inspect metadata"))}</span>
                    <button type="button" class="btn-ghost" id="dl-check" ${d.fetching ? "disabled" : ""}>${esc(tOr("dl.check", "Check"))}</button>
                  </div>`
         }
@@ -239,13 +241,13 @@ export function renderDownload(ws) {
             </div>
           </div>
           <div class="row-inline" style="justify-content:space-between;gap:10px">
-            <button type="button" class="btn-ghost" id="dl-adv-rst" style="font-size:11.6px">${iconSpan("rotate-ccw", "xs")}<span>${esc(tOr("dl.reset", "Reset advanced"))}</span></button>
+            <button type="button" class="btn-ghost" id="dl-adv-rst" style="font-size:0.8593rem">${iconSpan("rotate-ccw", "xs")}<span>${esc(tOr("dl.reset", "Reset advanced"))}</span></button>
             ${
               yt
                 ? yt.found
-                  ? `<span class="muted-text mono" style="font-size:11.2px">yt-dlp ${esc(yt.version)}</span>`
-                  : `<button type="button" class="btn-ghost" id="dl-get-yt" style="color:var(--warning);font-size:12px">yt-dlp missing — download</button>`
-                : `<span class="muted-text" style="font-size:11.2px">Checking yt-dlp…</span>`
+                  ? `<span class="muted-text mono" style="font-size:0.8296rem">yt-dlp ${esc(yt.version)}</span>`
+                  : `<button type="button" class="btn-ghost" id="dl-get-yt" style="color:var(--warning);font-size:0.8889rem">yt-dlp missing — download</button>`
+                : `<span class="muted-text" style="font-size:0.8296rem">Checking yt-dlp…</span>`
             }
           </div>`,
           Boolean(d.advOpen)
@@ -476,7 +478,7 @@ export function renderConvert(ws) {
         ${
           !isAudioOnly && c.format !== "mkv_copy" && c.format !== "prores"
             ? `<div class="row-inline" style="gap:24px;margin-top:22px">
-                 <span class="muted-text mono" id="conv-crfv" style="min-width:60px;font-size:12.4px">CRF ${c.crf}</span>
+                 <span class="muted-text mono" id="conv-crfv" style="min-width:60px;font-size:0.9185rem">CRF ${c.crf}</span>
                  <input type="range" id="conv-crf" class="range-slider" min="14" max="36" value="${c.crf}" style="flex:1" />
                </div>`
             : ""
@@ -494,7 +496,24 @@ export function renderConvert(ws) {
   `;
 
   ws.querySelectorAll("[data-cmode]").forEach((b) => {
-    b.addEventListener("click", () => { c.uiMode = b.dataset.cmode; sounds.click(); hooks.renderPage(); });
+    b.addEventListener("click", () => {
+      if (c.uiMode === b.dataset.cmode) return;
+      const oldCard = ws.querySelector(".card");
+      const oldH = oldCard ? oldCard.offsetHeight : 0;
+      c.uiMode = b.dataset.cmode;
+      sounds.click();
+      hooks.renderPage();
+      const nc = ws.querySelector(".card");
+      if (nc && oldH > 20 && !document.body.classList.contains("no-anim") && typeof nc.animate === "function") {
+        const newH = nc.offsetHeight;
+        nc.style.overflow = "hidden";
+        const a = nc.animate(
+          [{ height: `${oldH}px`, opacity: 0.72 }, { height: `${newH}px`, opacity: 1 }],
+          { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+        );
+        a.onfinish = () => { nc.style.overflow = ""; };
+      }
+    });
   });
   const dropEl = document.getElementById("conv-drop");
   dropEl.addEventListener("click", async () => {
@@ -599,7 +618,7 @@ export function renderCompress(ws) {
           </div>
         </div>
         <div class="row-inline" style="gap:16px;margin-bottom:12px">
-          <span class="mono muted-text" id="cimg-qv" style="min-width:120px;font-size:12px">${esc(tOr("img.o.quality", "Quality"))}: ${c.imgQuality ?? 82}</span>
+          <span class="mono muted-text" id="cimg-qv" style="min-width:120px;font-size:0.8889rem">${esc(tOr("img.o.quality", "Quality"))}: ${c.imgQuality ?? 82}</span>
           <input type="range" id="cimg-q" class="range-slider" min="10" max="100" value="${c.imgQuality ?? 82}" style="flex:1" />
         </div>
         <div style="max-width:220px">
@@ -620,9 +639,9 @@ export function renderCompress(ws) {
         ${
           c.mode === "target"
             ? `<div class="row-inline" style="gap:12px;margin-bottom:16px">
-                 <span class="muted-text" style="font-size:12.5px">${esc(tOr("comp.target_mb", "Target size (MB)"))}</span>
+                 <span class="muted-text" style="font-size:0.9259rem">${esc(tOr("comp.target_mb", "Target size (MB)"))}</span>
                  <input type="number" id="comp-mb" class="line-input mono" min="1" max="4000" step="0.5" value="${c.targetMb}" style="width:92px" />
-                 ${[8, 10, 25, 50, 100].map((v) => `<button type="button" class="btn-ghost mono" data-mb="${v}" style="font-size:11.5px">${v} MB</button>`).join("")}
+                 ${[8, 10, 25, 50, 100].map((v) => `<button type="button" class="btn-ghost mono" data-mb="${v}" style="font-size:0.8519rem">${v} MB</button>`).join("")}
                </div>`
             : ""
         }
@@ -650,7 +669,24 @@ export function renderCompress(ws) {
   `;
 
   ws.querySelectorAll("[data-pmode]").forEach((b) => {
-    b.addEventListener("click", () => { c.uiMode = b.dataset.pmode; sounds.click(); hooks.renderPage(); });
+    b.addEventListener("click", () => {
+      if (c.uiMode === b.dataset.pmode) return;
+      const oldCard = ws.querySelector(".card");
+      const oldH = oldCard ? oldCard.offsetHeight : 0;
+      c.uiMode = b.dataset.pmode;
+      sounds.click();
+      hooks.renderPage();
+      const nc = ws.querySelector(".card");
+      if (nc && oldH > 20 && !document.body.classList.contains("no-anim") && typeof nc.animate === "function") {
+        const newH = nc.offsetHeight;
+        nc.style.overflow = "hidden";
+        const a = nc.animate(
+          [{ height: `${oldH}px`, opacity: 0.72 }, { height: `${newH}px`, opacity: 1 }],
+          { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+        );
+        a.onfinish = () => { nc.style.overflow = ""; };
+      }
+    });
   });
   const dropEl = document.getElementById("comp-drop");
   dropEl.addEventListener("click", async () => {
@@ -813,7 +849,7 @@ export function renderCut(ws) {
   const keptSegs = c.segments.filter((s) => s.kept);
 
   ws.innerHTML = `
-    <div class="${pageWrapClass()}">
+    <div class="${pageWrapClass("cut-wrap")}">
       ${pageHeaderHtml("cut", { presets: true })}
 
       ${dropZoneHtml({ id: "cut-drop", demo: "cut", exts: "MP4, MKV, MOV, WEBM, AVI +6", slim: Boolean(f) })}
@@ -825,16 +861,20 @@ export function renderCut(ws) {
         <div class="card">
           ${
             mediaUrl && f.has_video
-              ? `<video id="cut-player" class="video-stage" src="${esc(mediaUrl)}" crossorigin="anonymous" preload="metadata" style="max-height:300px;width:100%;object-fit:contain;background:#07080b;border-radius:10px;margin-bottom:14px"></video>`
+              ? `<video id="cut-player" class="video-stage" src="${esc(mediaUrl)}" crossorigin="anonymous" preload="metadata" style="max-height:340px;width:100%;object-fit:contain;background:#07080b;border-radius:10px;margin-bottom:14px"></video>`
               : mediaUrl
                 ? `<audio id="cut-player" src="${esc(mediaUrl)}" crossorigin="anonymous" preload="metadata"></audio>`
                 : ""
           }
 
-          <div class="row-inline" style="justify-content:space-between;margin-bottom:8px">
-            <div class="row-inline" style="gap:12px">
+          <div class="row-inline" style="justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:10px">
+            <div class="row-inline" style="gap:8px;flex-wrap:wrap">
               <button type="button" class="btn-tool" id="cut-play" style="min-width:86px">${iconSpan("play", "sm")}<span>${esc(tOr("cut.play", "Play"))}</span></button>
-              <span class="mono muted-text" id="cut-time" style="font-size:12.4px">${esc(fmtDurPrecise(c.playhead))} / ${esc(fmtDurPrecise(f.duration))}</span>
+              <button type="button" class="btn-tool" id="cut-prev" title="${esc(tOr("cut.h.prev_cut", "Previous cut (↑)"))}" aria-label="Previous cut" style="padding:0 10px">${iconSpan("chevrons-left", "sm")}</button>
+              <button type="button" class="btn-tool" id="cut-fback" title="${esc(tOr("cut.h.frame_back", "Previous frame (,)"))}" aria-label="Previous frame" style="padding:0 9px">${iconSpan("chevron-left", "sm")}</button>
+              <button type="button" class="btn-tool" id="cut-ffwd" title="${esc(tOr("cut.h.frame_fwd", "Next frame (.)"))}" aria-label="Next frame" style="padding:0 9px">${iconSpan("chevron-right", "sm")}</button>
+              <button type="button" class="btn-tool" id="cut-next" title="${esc(tOr("cut.h.next_cut", "Next cut (↓)"))}" aria-label="Next cut" style="padding:0 10px">${iconSpan("chevrons-right", "sm")}</button>
+              <span class="mono muted-text" id="cut-time" style="font-size:0.9185rem;margin-left:6px">${esc(fmtDurPrecise(c.playhead))} / ${esc(fmtDurPrecise(f.duration))}</span>
             </div>
             <div class="row-inline" style="gap:8px">
               <button type="button" class="icon-btn xs" id="cut-vol-btn" aria-label="Mute">${iconSpan(c.muted ? "volume-x" : "volume-2", "sm")}</button>
@@ -850,35 +890,37 @@ export function renderCut(ws) {
             <canvas id="cut-timeline" class="cut-timeline-cv"></canvas>
           </div>
 
-          <div class="row-inline" style="justify-content:space-between;margin-top:8px">
-            <div class="row-inline" style="gap:8px">
-              <button type="button" class="btn-tool" id="cut-split">${iconSpan("scissors", "sm")}<span>${esc(tOr("cut.split", "Split"))}</span></button>
-              <button type="button" class="btn-tool" id="cut-toggle">${iconSpan("ban", "sm")}<span>${esc(tOr("cut.remove", "Remove"))}</span></button>
+          <div class="row-inline" style="justify-content:space-between;margin-top:10px;flex-wrap:wrap;gap:8px">
+            <div class="row-inline" style="gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn-tool" id="cut-split" title="Split at playhead (S)">${iconSpan("scissors", "sm")}<span>${esc(tOr("cut.split", "Split"))}</span></button>
+              <button type="button" class="btn-tool" id="cut-toggle" title="Drop or restore selected segment (Delete)">${iconSpan("ban", "sm")}<span id="cut-tog-lbl">${esc(c.segments[c.selectedIdx]?.kept === false ? tOr("cut.keep", "Keep") : tOr("cut.remove", "Remove"))}</span></button>
               <button type="button" class="btn-tool" id="cut-trim-s">${iconSpan("arrow-left-to-line", "sm")}<span>${esc(tOr("cut.trim_start", "Trim start"))}</span></button>
               <button type="button" class="btn-tool" id="cut-trim-e">${iconSpan("arrow-right-to-line", "sm")}<span>${esc(tOr("cut.trim_end", "Trim end"))}</span></button>
             </div>
             <div class="row-inline" style="gap:6px">
-              <button type="button" class="btn-tool" id="cut-undo" ${!c.undoStack.length ? "disabled" : ""} aria-label="Undo">${iconSpan("undo-2", "sm")}</button>
-              <button type="button" class="btn-tool" id="cut-redo" ${!c.redoStack.length ? "disabled" : ""} aria-label="Redo">${iconSpan("redo-2", "sm")}</button>
+              <button type="button" class="btn-tool" id="cut-undo" ${!c.undoStack.length ? "disabled" : ""} aria-label="Undo" title="${esc(t("common.undo"))}">${iconSpan("undo-2", "sm")}</button>
+              <button type="button" class="btn-tool" id="cut-redo" ${!c.redoStack.length ? "disabled" : ""} aria-label="Redo" title="${esc(tOr("common.redo", "Redo"))}">${iconSpan("redo-2", "sm")}</button>
             </div>
           </div>
 
-          <div class="row-inline" style="justify-content:space-between;margin-top:12px">
-            <span class="muted-text" style="font-size:11.8px">${
+          <div class="row-inline" style="justify-content:space-between;margin-top:12px;gap:12px">
+            <span class="muted-text" id="cut-summary" style="font-size:0.8741rem">${
               c.segments.length === 1 && c.segments[0].start === 0 && Math.abs(c.segments[0].end - f.duration) < 0.1
-                ? esc(tOr("cut.hint", "Nothing cut yet. Go to a spot, press S to split, then Del to drop a part."))
+                ? esc(tOr("cut.hint", "Nothing cut yet. Go to a spot, press S to split, then Del to drop a part. (↑/↓ jump cuts · ←/→ ±1s · ,/. ±1 frame)"))
                 : `${keptSegs.length} kept · ${fmtDurPrecise(keptSegs.reduce((a, s) => a + (s.end - s.start), 0))}`
             }</span>
-            <button type="button" class="btn-ghost" id="cut-reset" style="font-size:12px">${iconSpan("rotate-ccw", "xs")}<span>${esc(tOr("cut.reset", "Reset cuts"))}</span></button>
+            <button type="button" class="btn-ghost" id="cut-reset" style="font-size:0.8889rem">${iconSpan("rotate-ccw", "xs")}<span>${esc(tOr("cut.reset", "Reset cuts"))}</span></button>
           </div>
 
           ${advDetailsHtml(
             tOr("cut.more", "More options"),
-            `<div class="row-inline" style="gap:24px">
+            `<div class="row-inline" style="gap:24px;flex-wrap:wrap">
                ${toggleRowHtml("cut-lossless", "Fast lossless stream copy (keyframe snap)", c.lossless)}
                ${toggleRowHtml("cut-fade", "Soft audio/video fade on cuts", c.fade)}
                ${toggleRowHtml("cut-mute", "Remove audio track", c.mute)}
-             </div>`
+             </div>
+             <p class="muted-text" style="margin:10px 0 0;font-size:0.81rem;opacity:0.75">↑ / ↓: ${esc(tOr("cut.h.prev_cut", "Previous / next cut"))} · ← / →: ±1s (Shift ±5s) · , / .: ±1 frame · Home / End · S: split · Del: remove</p>`,
+            { open: Boolean(c.moreOpen) }
           )}
         </div>`
           : ""
@@ -896,7 +938,7 @@ export function renderCut(ws) {
   const dropEl = document.getElementById("cut-drop");
   dropEl.addEventListener("click", async () => {
     const info = await pickSingleMedia([...VIDEO_EXTS, ...AUDIO_EXTS]);
-    if (info) { sounds.drop(); loadFileIntoCut(info); }
+    if (info) { logFileLoaded("cut", info); sounds.drop(); loadFileIntoCut(info); }
   });
   document.getElementById("cut-clr")?.addEventListener("click", () => { c.file = null; c.segments = []; c.thumbs = []; hooks.renderPage(); });
 
@@ -1021,11 +1063,96 @@ export function renderCut(ws) {
     cv.addEventListener("pointerup", () => { scrubbing = false; });
     cv.addEventListener("pointerleave", () => { if (hoverBox) hoverBox.hidden = true; });
 
+    // Keep player mounted & update Cut toolbar/timeline completely in-place (0 blink, 0 scroll jump!)
+    const syncCutUi = () => {
+      const kept = c.segments.filter((s) => s.kept);
+      const sumEl = document.getElementById("cut-summary");
+      if (sumEl) {
+        sumEl.textContent =
+          c.segments.length === 1 && c.segments[0].start === 0 && Math.abs(c.segments[0].end - dur) < 0.1
+            ? tOr("cut.hint", "Nothing cut yet. Go to a spot, press S to split, then Del to drop a part.")
+            : `${kept.length} kept · ${fmtDurPrecise(kept.reduce((a, s) => a + (s.end - s.start), 0))}`;
+      }
+      const undoB = document.getElementById("cut-undo");
+      const redoB = document.getElementById("cut-redo");
+      if (undoB) undoB.disabled = !c.undoStack.length;
+      if (redoB) redoB.disabled = !c.redoStack.length;
+      const togLbl = document.getElementById("cut-tog-lbl");
+      const curSeg = c.segments[c.selectedIdx];
+      if (togLbl && curSeg) togLbl.textContent = curSeg.kept ? tOr("cut.remove", "Remove") : tOr("cut.keep", "Keep");
+      const swL = document.getElementById("cut-lossless");
+      const swF = document.getElementById("cut-fade");
+      const swM = document.getElementById("cut-mute");
+      if (swL) swL.setAttribute("aria-checked", String(Boolean(c.lossless)));
+      if (swF) swF.setAttribute("aria-checked", String(Boolean(c.fade)));
+      if (swM) swM.setAttribute("aria-checked", String(Boolean(c.mute)));
+      drawTimeline();
+    };
+
+    const cutEdges = () => {
+      const set = new Set([0, dur]);
+      for (const s of c.segments) { set.add(s.start); set.add(s.end); }
+      return Array.from(set).sort((a, b) => a - b);
+    };
+    const jumpCut = (dir) => {
+      const edges = cutEdges();
+      const eps = 0.025;
+      if (dir < 0) {
+        const prev = edges.filter((t) => t < c.playhead - eps);
+        seekTo(prev.length ? prev[prev.length - 1] : 0);
+      } else {
+        const nxt = edges.find((t) => t > c.playhead + eps);
+        seekTo(nxt != null ? nxt : dur);
+      }
+      syncCutUi();
+      sounds.click();
+    };
+    const stepFrame = (dir) => {
+      const fps = f.fps > 1 ? f.fps : 30;
+      seekTo(Math.max(0, Math.min(dur, c.playhead + dir / fps)));
+      syncCutUi();
+    };
+    const nudgeSec = (delta) => {
+      seekTo(Math.max(0, Math.min(dur, c.playhead + delta)));
+      syncCutUi();
+    };
+    hooks.cutAction = (act) => {
+      if (state.activePage !== "cut" || !c.file) return false;
+      if (act === "prev") { jumpCut(-1); return true; }
+      if (act === "next") { jumpCut(1); return true; }
+      if (act === "fback") { stepFrame(-1); return true; }
+      if (act === "ffwd") { stepFrame(1); return true; }
+      if (act === "home") { seekTo(0); syncCutUi(); return true; }
+      if (act === "end") { seekTo(dur); syncCutUi(); return true; }
+      if (act === "left") { nudgeSec(-1); return true; }
+      if (act === "right") { nudgeSec(1); return true; }
+      if (act === "left5") { nudgeSec(-5); return true; }
+      if (act === "right5") { nudgeSec(5); return true; }
+      return false;
+    };
+
     player?.addEventListener("timeupdate", () => {
       if (!scrubbing) {
-        c.playhead = player.currentTime || 0;
+        const curT = player.currentTime || 0;
+        // Skip over dropped segments automatically during playback (exact v3 `cut.py`)
+        if (!player.paused && c.segments.length > 1) {
+          const hit = c.segments.find((s) => curT >= s.start && curT < s.end - 0.04);
+          if (hit && !hit.kept) {
+            const nxtKept = c.segments.find((s) => s.kept && s.start >= hit.end - 0.02);
+            if (nxtKept) { player.currentTime = nxtKept.start; c.playhead = nxtKept.start; }
+            else { player.pause(); }
+          } else {
+            c.playhead = curT;
+          }
+        } else {
+          c.playhead = curT;
+        }
+        const si = c.segments.findIndex((s) => c.playhead >= s.start && c.playhead <= s.end);
+        if (si >= 0) c.selectedIdx = si;
         const tEl = document.getElementById("cut-time");
         if (tEl) tEl.textContent = `${fmtDurPrecise(c.playhead)} / ${fmtDurPrecise(dur)}`;
+        const togLbl = document.getElementById("cut-tog-lbl");
+        if (togLbl && c.segments[c.selectedIdx]) togLbl.textContent = c.segments[c.selectedIdx].kept ? tOr("cut.remove", "Remove") : tOr("cut.keep", "Keep");
         drawTimeline();
       }
     });
@@ -1039,6 +1166,11 @@ export function renderCut(ws) {
       if (b) b.innerHTML = `${iconSpan("play", "sm")}<span>${esc(tOr("cut.play", "Play"))}</span>`;
     });
 
+    document.getElementById("cut-prev")?.addEventListener("click", () => jumpCut(-1));
+    document.getElementById("cut-next")?.addEventListener("click", () => jumpCut(1));
+    document.getElementById("cut-fback")?.addEventListener("click", () => stepFrame(-1));
+    document.getElementById("cut-ffwd")?.addEventListener("click", () => stepFrame(1));
+
     document.getElementById("cut-play").addEventListener("click", () => {
       if (!player) return;
       if (player.paused) {
@@ -1050,11 +1182,16 @@ export function renderCut(ws) {
       c.volume = Number(e.target.value) / 100;
       c.muted = c.volume === 0;
       if (player) { player.volume = c.volume; player.muted = c.muted; }
+      const vb = document.getElementById("cut-vol-btn");
+      if (vb) vb.innerHTML = iconSpan(c.muted ? "volume-x" : "volume-2", "sm");
     });
     document.getElementById("cut-vol-btn").addEventListener("click", () => {
       c.muted = !c.muted;
       if (player) player.muted = c.muted;
-      hooks.renderPage();
+      const vb = document.getElementById("cut-vol-btn");
+      if (vb) vb.innerHTML = iconSpan(c.muted ? "volume-x" : "volume-2", "sm");
+      const vr = document.getElementById("cut-vol");
+      if (vr) vr.value = String(Math.round((c.muted ? 0 : c.volume) * 100));
     });
 
     document.getElementById("cut-split").addEventListener("click", () => {
@@ -1065,7 +1202,7 @@ export function renderCut(ws) {
       c.segments.splice(idx, 1, { start: s.start, end: c.playhead, kept: s.kept }, { start: c.playhead, end: s.end, kept: s.kept });
       c.selectedIdx = idx + 1;
       sounds.click();
-      hooks.renderPage();
+      syncCutUi();
     });
     document.getElementById("cut-toggle").addEventListener("click", () => {
       const s = c.segments[c.selectedIdx];
@@ -1073,32 +1210,33 @@ export function renderCut(ws) {
       pushUndo();
       s.kept = !s.kept;
       sounds.click();
-      hooks.renderPage();
+      syncCutUi();
     });
     document.getElementById("cut-trim-s").addEventListener("click", () => {
       const s = c.segments[c.selectedIdx];
       if (!s || c.playhead >= s.end - 0.08 || c.playhead <= s.start) return;
-      pushUndo(); s.start = c.playhead; sounds.click(); hooks.renderPage();
+      pushUndo(); s.start = c.playhead; sounds.click(); syncCutUi();
     });
     document.getElementById("cut-trim-e").addEventListener("click", () => {
       const s = c.segments[c.selectedIdx];
       if (!s || c.playhead <= s.start + 0.08 || c.playhead >= s.end) return;
-      pushUndo(); s.end = c.playhead; sounds.click(); hooks.renderPage();
+      pushUndo(); s.end = c.playhead; sounds.click(); syncCutUi();
     });
     document.getElementById("cut-undo")?.addEventListener("click", () => {
       const prev = c.undoStack.pop();
-      if (prev) { c.redoStack.push(c.segments.map((x) => ({ ...x }))); c.segments = prev; c.selectedIdx = Math.min(c.selectedIdx, prev.length - 1); hooks.renderPage(); }
+      if (prev) { c.redoStack.push(c.segments.map((x) => ({ ...x }))); c.segments = prev; c.selectedIdx = Math.min(c.selectedIdx, prev.length - 1); sounds.click(); syncCutUi(); }
     });
     document.getElementById("cut-redo")?.addEventListener("click", () => {
       const nxt = c.redoStack.pop();
-      if (nxt) { c.undoStack.push(c.segments.map((x) => ({ ...x }))); c.segments = nxt; c.selectedIdx = Math.min(c.selectedIdx, nxt.length - 1); hooks.renderPage(); }
+      if (nxt) { c.undoStack.push(c.segments.map((x) => ({ ...x }))); c.segments = nxt; c.selectedIdx = Math.min(c.selectedIdx, nxt.length - 1); sounds.click(); syncCutUi(); }
     });
     document.getElementById("cut-reset")?.addEventListener("click", () => {
-      pushUndo(); c.segments = [{ start: 0, end: dur, kept: true }]; c.selectedIdx = 0; hooks.renderPage();
+      pushUndo(); c.segments = [{ start: 0, end: dur, kept: true }]; c.selectedIdx = 0; sounds.click(); syncCutUi();
     });
-    document.getElementById("cut-lossless")?.addEventListener("click", () => { c.lossless = !c.lossless; sounds.toggle(c.lossless); hooks.renderPage(); });
-    document.getElementById("cut-fade")?.addEventListener("click", () => { c.fade = !c.fade; if (c.fade) c.lossless = false; sounds.toggle(c.fade); hooks.renderPage(); });
-    document.getElementById("cut-mute")?.addEventListener("click", () => { c.mute = !c.mute; sounds.toggle(c.mute); hooks.renderPage(); });
+    ws.querySelector("details.adv-details")?.addEventListener("toggle", (e) => { c.moreOpen = e.target.open; });
+    document.getElementById("cut-lossless")?.addEventListener("click", () => { c.lossless = !c.lossless; sounds.toggle(c.lossless); syncCutUi(); });
+    document.getElementById("cut-fade")?.addEventListener("click", () => { c.fade = !c.fade; if (c.fade) c.lossless = false; sounds.toggle(c.fade); syncCutUi(); });
+    document.getElementById("cut-mute")?.addEventListener("click", () => { c.mute = !c.mute; sounds.toggle(c.mute); syncCutUi(); });
 
     requestAnimationFrame(drawTimeline);
   }
@@ -1226,18 +1364,30 @@ export function renderVertical(ws) {
         <div class="segmented" data-seg-key="vt-m">
           ${modes.map(([k, lbl]) => `<button type="button" class="seg-btn" data-vm="${k}" aria-pressed="${v.mode === k}">${esc(lbl)}</button>`).join("")}
         </div>
-        <p class="muted-text" style="margin:0;font-size:12.2px">${esc(hints[v.mode] || hints.auto)}</p>
+        <p class="muted-text" style="margin:0;font-size:0.9037rem">${esc(hints[v.mode] || hints.auto)}</p>
 
         ${
           v.mode === "manual"
             ? `<div class="row-inline" style="gap:18px;margin-top:18px">
-                 <span class="muted-text" style="font-size:12px">Position</span>
+                 <span class="muted-text" style="font-size:0.8889rem">Position</span>
                  <input type="range" id="vt-pan" class="range-slider" min="-100" max="100" value="${Math.round(v.pan * 100)}" style="flex:1" />
-                 <span class="mono muted-text" id="vt-panv" style="min-width:44px;text-align:right;font-size:12px">${Math.round(v.pan * 100)}%</span>
+                 <span class="mono muted-text" id="vt-panv" style="min-width:44px;text-align:right;font-size:0.8889rem">${Math.round(v.pan * 100)}%</span>
                </div>`
             : ""
         }
       </div>
+
+      ${f ? `
+        <div class="card" id="vt-pv-card">
+          <div class="row-inline" style="justify-content:space-between;margin-bottom:12px">
+            <span class="field-label" style="margin:0">${esc(tOr("common.preview", "Preview"))}</span>
+            <span class="muted-text mono" style="font-size:0.82rem">${f.width && f.height ? `${f.width}×${f.height} → ${Math.round((v.height || 1920) * 9 / 16)}×${v.height || 1920}` : "9:16"}</span>
+          </div>
+          <div class="reframe-pv-grid">
+            <div class="reframe-pv-box"><canvas id="vt-pv-src"></canvas></div>
+            <div class="reframe-pv-box"><canvas id="vt-pv-out"></canvas></div>
+          </div>
+        </div>` : ""}
 
       <div class="page-primary-row" data-morph="primary">
         <button type="button" class="btn-primary" id="vt-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("vert.start", "Make vertical")))}</button>
@@ -1248,16 +1398,87 @@ export function renderVertical(ws) {
     </div>
   `;
 
+  const drawVerticalPreview = () => {
+    const img = v._pvImg;
+    const cSrc = document.getElementById("vt-pv-src");
+    const cOut = document.getElementById("vt-pv-out");
+    if (!img || !cSrc || !cOut) return;
+    const iw = img.naturalWidth || 1280;
+    const ih = img.naturalHeight || 720;
+    const targetAr = 9 / 16;
+
+    // Left: source frame + 9:16 crop overlay
+    const sH = 212;
+    const sW = Math.max(120, Math.min(480, Math.round(sH * (iw / ih))));
+    cSrc.width = sW; cSrc.height = sH;
+    const sx = cSrc.getContext("2d");
+    sx.drawImage(img, 0, 0, sW, sH);
+
+    const cropW = Math.min(iw, ih * targetAr);
+    const cropH = Math.min(ih, iw / targetAr);
+    const pan = v.mode === "manual" ? v.pan : 0;
+    const cx0 = Math.max(0, Math.min(iw - cropW, (iw - cropW) * (0.5 + pan * 0.5)));
+    const cy0 = (ih - cropH) * 0.5;
+
+    if (v.mode !== "fit") {
+      const rx = (cx0 / iw) * sW;
+      const ry = (cy0 / ih) * sH;
+      const rw = (cropW / iw) * sW;
+      const rh = (cropH / ih) * sH;
+      sx.fillStyle = "rgba(0, 0, 0, 0.56)";
+      sx.fillRect(0, 0, rx, sH);
+      sx.fillRect(rx + rw, 0, sW - (rx + rw), sH);
+      sx.strokeStyle = v.mode === "auto" ? "#4D8CFF" : "#FFFFFF";
+      sx.lineWidth = 2;
+      sx.strokeRect(rx + 1, ry + 1, Math.max(2, rw - 2), Math.max(2, rh - 2));
+    }
+
+    // Right: resulting 9:16 frame
+    const oH = 212;
+    const oW = Math.round(oH * targetAr);
+    cOut.width = oW; cOut.height = oH;
+    const ox = cOut.getContext("2d");
+    ox.fillStyle = "#090a0e";
+    ox.fillRect(0, 0, oW, oH);
+    if (v.mode === "fit") {
+      ox.save();
+      ox.filter = "blur(12px) brightness(0.58)";
+      ox.drawImage(img, cx0, cy0, cropW, cropH, -12, -12, oW + 24, oH + 24);
+      ox.restore();
+      const fh = Math.round(oW * (ih / iw));
+      ox.drawImage(img, 0, (oH - fh) * 0.5, oW, fh);
+    } else {
+      ox.drawImage(img, cx0, cy0, cropW, cropH, 0, 0, oW, oH);
+    }
+  };
+
+  if (f) {
+    if (v._pvPath === f.path && v._pvImg) {
+      requestAnimationFrame(drawVerticalPreview);
+    } else {
+      v._pvPath = f.path;
+      v._pvImg = null;
+      const ts = (f.duration || 0) * 0.3;
+      invoke("cmd_grab_frame", { path: f.path, timeSec: ts, maxW: 720 }).then((url) => {
+        if (v.file?.path !== f.path || !url) return;
+        const img = new Image();
+        img.onload = () => { v._pvImg = img; drawVerticalPreview(); };
+        img.src = url;
+      }).catch(() => {});
+    }
+  }
+
   const dropEl = document.getElementById("vt-drop");
   dropEl.addEventListener("click", async () => {
     const info = await pickSingleMedia(VIDEO_EXTS);
-    if (info) { v.file = info; sounds.drop(); hooks.renderPage(); }
+    if (info) { v.file = info; v._pvImg = null; v._pvPath = ""; logFileLoaded("vertical", info); sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("vt-clr")?.addEventListener("click", () => { v.file = null; hooks.renderPage(); });
+  document.getElementById("vt-clr")?.addEventListener("click", () => { v.file = null; v._pvImg = null; v._pvPath = ""; hooks.renderPage(); });
   ws.querySelectorAll("[data-vm]").forEach((b) => b.addEventListener("click", () => { v.mode = b.dataset.vm; sounds.click(); hooks.renderPage(); }));
   document.getElementById("vt-pan")?.addEventListener("input", (e) => {
     v.pan = Number(e.target.value) / 100;
     document.getElementById("vt-panv").textContent = `${e.target.value}%`;
+    drawVerticalPreview();
   });
 
   document.getElementById("vt-go").addEventListener("click", () => {
@@ -1278,50 +1499,160 @@ export function renderGif(ws) {
   const g = state.gif;
   const slot = state.jobs.gif;
   const f = g.file;
+  const photos = Array.isArray(g.photos) ? g.photos : [];
+  const isPhotos = photos.length > 0 && !f;
+  const colors = g.colors || 256;
+  const loopMode = g.loopMode || "forever";
+  const speed = g.speed || 1.0;
+  const outFmt = g.format || "gif";
+  const statsMode = g.statsMode || "diff";
+  const perPhoto = g.perPhotoSec || 1.0;
+  const dur = f?.duration || 0;
+  const endVal = g.end > g.start + 0.05 ? Math.min(g.end, dur || g.end) : Math.min(15, dur || 10);
+  const clipDur = Math.max(0.2, endVal - (g.start || 0));
+  const mediaUrl = f && isTauri() ? fileToUrl(f.path) : "";
+
+  const estBytes = () => {
+    const effW = g.discord ? Math.min(g.width, 480) : g.width;
+    const effFps = g.discord ? Math.min(g.fps, 15) : g.fps;
+    const ar = f?.width && f?.height ? f.height / f.width : 9 / 16;
+    const h = Math.max(80, effW * ar);
+    const mult = (loopMode === "boomerang" ? 2 : 1) / Math.max(0.25, speed);
+    const bpp = outFmt === "webp" ? 0.045 : (0.14 * (colors / 256) * (g.dither === "none" ? 0.72 : 1.0));
+    const nFrames = isPhotos ? photos.length : Math.min(g.discord ? 20 : 120, clipDur) * mult * effFps;
+    return Math.round(effW * h * bpp * Math.max(1, nFrames));
+  };
+  const estMb = estBytes() / 1_048_576;
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
       ${pageHeaderHtml("gif", { presets: true })}
 
-      ${dropZoneHtml({ id: "gif-drop", demo: "gif", multiple: true, exts: "MP4, MKV, MOV, WEBM, AVI +19", slim: Boolean(f) })}
-      ${f ? fileChipHtml(f, "gif-clr", slot.running) : ""}
+      ${dropZoneHtml({ id: "gif-drop", demo: "gif", multiple: true, exts: "MP4, MKV, MOV, WEBM, AVI + PNG, JPG", slim: Boolean(f || isPhotos) })}
+      ${f ? fileChipHtml(f, "gif-clr", slot.running) : isPhotos ? `
+        <div class="file-chip">
+          <div class="file-chip-meta">
+            <span class="file-chip-name">${photos.length} ${esc(tOr("gif.photos_loaded", "photo(s) selected"))}</span>
+            <span class="file-chip-sub">${esc(photos[0].split(/[\\/]/).pop() || "")}${photos.length > 1 ? ` + ${photos.length - 1}` : ""}</span>
+          </div>
+          <button type="button" class="icon-btn xs" id="gif-clr" aria-label="Clear">${iconSpan("x", "xs")}</button>
+        </div>` : ""}
+
+      ${f ? `
+        <div class="card" id="gif-pv-card">
+          ${mediaUrl ? `<video id="gif-player" src="${esc(mediaUrl)}" muted playsinline loop preload="metadata" style="width:100%;max-height:270px;object-fit:contain;background:#07080b;border-radius:10px;display:block"></video>` : ""}
+          ${dur > 0.2 ? `
+            <div class="gif-range-bar" id="gif-rbar">
+              ${(g._strip || []).map((u) => `<img src="${esc(u)}" alt="" />`).join("")}
+              <div class="gif-range-mask" id="gif-rm-l" style="left:0;width:${((g.start / dur) * 100).toFixed(2)}%"></div>
+              <div class="gif-range-mask" id="gif-rm-r" style="right:0;width:${(((dur - endVal) / dur) * 100).toFixed(2)}%"></div>
+              <div class="gif-range-win" id="gif-rwin" style="left:${((g.start / dur) * 100).toFixed(2)}%;width:${(((endVal - g.start) / dur) * 100).toFixed(2)}%">
+                <span class="gif-range-hdl is-l" data-gh="l"></span>
+                <span class="gif-range-hdl is-r" data-gh="r"></span>
+              </div>
+            </div>` : ""}
+          <div class="row-inline" style="justify-content:space-between;align-items:flex-end;gap:14px;margin-top:14px;flex-wrap:wrap">
+            <div class="row-inline" style="gap:14px;align-items:flex-end">
+              <div>
+                <label class="field-label" for="gif-s">${esc(tOr("gif.start_s", "Start (s)"))}</label>
+                <input type="number" id="gif-s" class="line-input mono" min="0" max="${dur || 60}" step="0.1" value="${Number(g.start || 0).toFixed(1)}" style="width:96px" />
+              </div>
+              <div>
+                <label class="field-label" for="gif-e">${esc(tOr("gif.end_s", "End (s)"))}</label>
+                <input type="number" id="gif-e" class="line-input mono" min="0.1" max="${dur || 60}" step="0.1" value="${Number(endVal).toFixed(1)}" style="width:96px" />
+              </div>
+            </div>
+            <div class="row-inline" style="gap:6px;flex-wrap:wrap">
+              ${[2, 3, 5].map((sec) => `<button type="button" class="btn-tool" data-gdur="${sec}" style="height:30px;padding:0 10px;font-size:0.82rem">${sec} s</button>`).join("")}
+              <button type="button" class="btn-outline" id="gif-fit" style="height:30px;padding:0 11px;font-size:0.82rem">${esc(tOr("gif.fit", "Fit Discord"))}</button>
+            </div>
+          </div>
+          <p class="muted-text mono" id="gif-est" style="margin:10px 0 0;font-size:0.82rem">
+            ${clipDur.toFixed(1)} s · ~${estMb < 1 ? `${Math.round(estMb * 1024)} KB` : `${estMb.toFixed(1)} MB`}${estMb <= 9.8 ? " · Discord OK" : " · > 10 MB"}
+          </p>
+        </div>` : ""}
 
       <div class="card">
         <div class="form-grid-2" style="margin-bottom:16px">
-          <div>
-            <label class="field-label" for="gif-fps">FPS</label>
-            <select id="gif-fps" class="line-select" style="width:100%">
-              ${[10, 12, 15, 20, 24, 30].map((v) => `<option value="${v}" ${g.fps === v ? "selected" : ""}>${v} fps</option>`).join("")}
-            </select>
-          </div>
+          ${!isPhotos ? `
+            <div>
+              <label class="field-label" for="gif-fps">FPS</label>
+              <select id="gif-fps" class="line-select" style="width:100%">
+                ${[10, 12, 15, 20, 24, 30].map((v) => `<option value="${v}" ${g.fps === v ? "selected" : ""}>${v} fps</option>`).join("")}
+              </select>
+            </div>` : `
+            <div>
+              <label class="field-label" for="gif-pp">${esc(tOr("gif.per_photo", "Seconds per photo"))}</label>
+              <input type="number" id="gif-pp" class="line-input mono" min="0.1" max="10" step="0.1" value="${perPhoto}" style="width:100%" />
+            </div>`}
           <div>
             <label class="field-label" for="gif-w">${esc(tOr("gif.width", "Width"))}</label>
             <select id="gif-w" class="line-select" style="width:100%">
-              ${[320, 480, 640, 720, 960].map((v) => `<option value="${v}" ${g.width === v ? "selected" : ""}>${v} px</option>`).join("")}
+              ${[240, 320, 400, 480, 640, 720, 800, 960].map((v) => `<option value="${v}" ${g.width === v ? "selected" : ""}>${v} px</option>`).join("")}
             </select>
           </div>
         </div>
 
-        ${
-          f
-            ? `<div class="form-grid-2" style="margin-bottom:16px">
-                 <div>
-                   <label class="field-label" for="gif-s">Start (sec)</label>
-                   <input type="number" id="gif-s" class="line-input mono" min="0" max="${f.duration || 60}" step="0.1" value="${g.start}" style="width:100%" />
-                 </div>
-                 <div>
-                   <label class="field-label" for="gif-e">End (sec · 0 = full)</label>
-                   <input type="number" id="gif-e" class="line-input mono" min="0" max="${f.duration || 60}" step="0.1" value="${g.end}" style="width:100%" />
-                 </div>
-               </div>`
-            : ""
-        }
+        ${!isPhotos ? toggleRowHtml("gif-disc", tOr("gif.discord", "Discord mode (auto-shrink below 10 MB)"), g.discord) : ""}
 
-        ${toggleRowHtml("gif-disc", tOr("gif.discord", "Discord mode (auto-shrink below 10 MB)"), g.discord)}
+        ${advDetailsHtml(
+          tOr("cut.more", "More options"),
+          `<div class="form-grid-2">
+             <div>
+               <label class="field-label" for="gif-fmt">${esc(tOr("gif.format", "Output format"))}</label>
+               <select id="gif-fmt" class="line-select" style="width:100%">
+                 <option value="gif" ${outFmt === "gif" ? "selected" : ""}>GIF (universal)</option>
+                 <option value="webp" ${outFmt === "webp" ? "selected" : ""}>Animated WebP (smaller, 24-bit color)</option>
+               </select>
+             </div>
+             <div>
+               <label class="field-label" for="gif-loop">${esc(tOr("gif.loop", "Loop mode"))}</label>
+               <select id="gif-loop" class="line-select" style="width:100%">
+                 <option value="forever" ${loopMode === "forever" ? "selected" : ""}>${esc(tOr("gif.l.forever", "Loop forever"))}</option>
+                 <option value="once" ${loopMode === "once" ? "selected" : ""}>${esc(tOr("gif.l.once", "Play once"))}</option>
+                 ${!isPhotos ? `<option value="boomerang" ${loopMode === "boomerang" ? "selected" : ""}>${esc(tOr("gif.l.boom", "Boomerang (forward + reverse)"))}</option>` : ""}
+               </select>
+             </div>
+             ${outFmt === "gif" ? `
+               <div>
+                 <label class="field-label" for="gif-dith">${esc(tOr("gif.dither", "Dithering"))}</label>
+                 <select id="gif-dith" class="line-select" style="width:100%">
+                   <option value="floyd_steinberg" ${(g.dither || "floyd_steinberg") === "floyd_steinberg" ? "selected" : ""}>Floyd-Steinberg (smooth gradients)</option>
+                   <option value="sierra2_4a" ${g.dither === "sierra2_4a" ? "selected" : ""}>Sierra 2-4A (balanced)</option>
+                   <option value="bayer" ${g.dither === "bayer" ? "selected" : ""}>Bayer (crisp, smaller file)</option>
+                   <option value="none" ${g.dither === "none" ? "selected" : ""}>None (flat graphics / smallest)</option>
+                 </select>
+               </div>
+               <div>
+                 <label class="field-label" for="gif-col">${esc(tOr("gif.colors", "Palette colors"))}</label>
+                 <select id="gif-col" class="line-select" style="width:100%">
+                   <option value="256" ${colors === 256 ? "selected" : ""}>256 (best quality)</option>
+                   <option value="128" ${colors === 128 ? "selected" : ""}>128 (balanced)</option>
+                   <option value="64" ${colors === 64 ? "selected" : ""}>64 (tiny file)</option>
+                 </select>
+               </div>
+               <div>
+                 <label class="field-label" for="gif-sm">${esc(tOr("gif.stats", "Palette strategy"))}</label>
+                 <select id="gif-sm" class="line-select" style="width:100%">
+                   <option value="diff" ${statsMode === "diff" ? "selected" : ""}>Diff (best for motion)</option>
+                   <option value="full" ${statsMode === "full" ? "selected" : ""}>Full frame (best for slides / text)</option>
+                 </select>
+               </div>` : ""}
+             ${!isPhotos ? `
+               <div>
+                 <div class="row-inline" style="justify-content:space-between;margin-bottom:4px">
+                   <span class="field-label" style="margin:0">${esc(tOr("gif.speed", "Playback speed"))}</span>
+                   <span class="mono muted-text" id="gif-spdv" style="font-size:0.84rem">${speed.toFixed(2).replace(/\.00$/, "")}×</span>
+                 </div>
+                 <input type="range" id="gif-spd" class="range-slider" min="50" max="200" step="10" value="${Math.round(speed * 100)}" style="width:100%" />
+               </div>` : ""}
+           </div>`,
+          Boolean(g.advOpen)
+        )}
       </div>
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="gif-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("gif.start", "Create GIF")))}</button>
+        <button type="button" class="btn-primary" id="gif-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(outFmt === "webp" ? tOr("gif.start_webp", "Create WebP") : tOr("gif.start", "Create GIF")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-gif">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -1329,34 +1660,172 @@ export function renderGif(ws) {
     </div>
   `;
 
+  const updateGifEst = () => {
+    const el = document.getElementById("gif-est");
+    if (!el || !f) return;
+    const ev = g.end > g.start + 0.05 ? Math.min(g.end, dur || g.end) : (dur || 10);
+    const cd = Math.max(0.2, ev - (g.start || 0));
+    const effW = g.discord ? Math.min(g.width, 480) : g.width;
+    const effFps = g.discord ? Math.min(g.fps, 15) : g.fps;
+    const ar = f.width && f.height ? f.height / f.width : 9 / 16;
+    const h = Math.max(80, effW * ar);
+    const mult = ((g.loopMode || "forever") === "boomerang" ? 2 : 1) / Math.max(0.25, g.speed || 1);
+    const bpp = (g.format || "gif") === "webp" ? 0.045 : (0.14 * ((g.colors || 256) / 256) * (g.dither === "none" ? 0.72 : 1));
+    const mb = (effW * h * bpp * Math.max(1, Math.min(g.discord ? 20 : 120, cd) * mult * effFps)) / 1_048_576;
+    el.textContent = `${cd.toFixed(1)} s · ~${mb < 1 ? `${Math.round(mb * 1024)} KB` : `${mb.toFixed(1)} MB`}${mb <= 9.8 ? " · Discord OK" : " · > 10 MB"}`;
+  };
+
+  if (f && dur > 0.2) {
+    if (g._stripPath !== f.path) {
+      g._stripPath = f.path;
+      g._strip = [];
+      invoke("cmd_grab_filmstrip", { path: f.path, count: 12, thumbW: 112 }).then((arr) => {
+        if (g.file?.path === f.path && Array.isArray(arr) && arr.length) {
+          g._strip = arr;
+          if (state.activePage === "gif") hooks.renderPage();
+        }
+      }).catch(() => {});
+    }
+    const vid = document.getElementById("gif-player");
+    if (vid) {
+      vid.playbackRate = Math.max(0.25, Math.min(4, g.speed || 1));
+      vid.addEventListener("loadedmetadata", () => {
+        vid.currentTime = g.start || 0;
+        vid.play().catch(() => {});
+      });
+      vid.addEventListener("timeupdate", () => {
+        const hi = g.end > g.start + 0.05 ? g.end : dur;
+        if (vid.currentTime >= hi || vid.currentTime < (g.start || 0) - 0.15) {
+          vid.currentTime = g.start || 0;
+        }
+      });
+    }
+    const rbar = document.getElementById("gif-rbar");
+    if (rbar) {
+      let mode = ""; let sx = 0; let s0 = 0; let e0 = 0;
+      const syncBar = () => {
+        const lo = Math.max(0, Math.min(dur - 0.2, g.start || 0));
+        const hi = Math.max(lo + 0.2, Math.min(dur, g.end > lo ? g.end : dur));
+        const ml = document.getElementById("gif-rm-l");
+        const mr = document.getElementById("gif-rm-r");
+        const rw = document.getElementById("gif-rwin");
+        if (ml) ml.style.width = `${(lo / dur * 100).toFixed(2)}%`;
+        if (mr) mr.style.width = `${((dur - hi) / dur * 100).toFixed(2)}%`;
+        if (rw) { rw.style.left = `${(lo / dur * 100).toFixed(2)}%`; rw.style.width = `${((hi - lo) / dur * 100).toFixed(2)}%`; }
+        const si = document.getElementById("gif-s"); const ei = document.getElementById("gif-e");
+        if (si) si.value = lo.toFixed(1);
+        if (ei) ei.value = hi.toFixed(1);
+        updateGifEst();
+      };
+      rbar.addEventListener("pointerdown", (e) => {
+        const hdl = e.target.closest?.("[data-gh]");
+        mode = hdl ? hdl.dataset.gh : e.target.closest?.("#gif-rwin") ? "m" : "";
+        if (!mode) return;
+        sx = e.clientX; s0 = g.start || 0; e0 = g.end > s0 ? g.end : dur;
+        rbar.setPointerCapture?.(e.pointerId);
+      });
+      rbar.addEventListener("pointermove", (e) => {
+        if (!mode) return;
+        const w = Math.max(1, rbar.clientWidth);
+        const dt = ((e.clientX - sx) / w) * dur;
+        if (mode === "l") g.start = Number(Math.max(0, Math.min(e0 - 0.2, s0 + dt)).toFixed(1));
+        else if (mode === "r") g.end = Number(Math.max(s0 + 0.2, Math.min(dur, e0 + dt)).toFixed(1));
+        else {
+          const span = e0 - s0;
+          const ns = Math.max(0, Math.min(dur - span, s0 + dt));
+          g.start = Number(ns.toFixed(1));
+          g.end = Number((ns + span).toFixed(1));
+        }
+        syncBar();
+      });
+      rbar.addEventListener("pointerup", () => {
+        if (mode && vid) vid.currentTime = g.start || 0;
+        mode = "";
+      });
+    }
+  }
+
   const dropEl = document.getElementById("gif-drop");
   dropEl.addEventListener("click", async () => {
-    const info = await pickSingleMedia(VIDEO_EXTS);
-    if (info) { g.file = info; g.start = 0; g.end = Math.min(10, Number((info.duration || 0).toFixed(1))); sounds.drop(); hooks.renderPage(); }
+    const paths = await pickFiles({ title: t("drop.choose"), filters: [{ name: t("drop.supported"), extensions: [...VIDEO_EXTS, ...IMG_EXTS] }] });
+    if (!paths.length) { if (!isTauri()) showToast("Desktop file dialog active in native Tauri app."); return; }
+    const imgOnly = paths.every((p) => IMG_EXTS.includes((p.split(".").pop() || "").toLowerCase()));
+    if (imgOnly) {
+      g.file = null; g.photos = paths; g._strip = []; g._stripPath = "";
+      logFileLoaded("gif", paths.map((p) => p.split(/[\\/]/).pop()));
+    } else {
+      const info = await invoke("cmd_probe_media", { path: paths[0] });
+      g.photos = []; g.file = info; g._strip = []; g._stripPath = "";
+      g.start = 0; g.end = Math.min(10, Number((info.duration || 0).toFixed(1)));
+      logFileLoaded("gif", info);
+    }
+    sounds.drop();
+    hooks.renderPage();
   });
-  document.getElementById("gif-clr")?.addEventListener("click", () => { g.file = null; hooks.renderPage(); });
-  document.getElementById("gif-fps").addEventListener("change", (e) => { g.fps = Number(e.target.value); });
-  document.getElementById("gif-w").addEventListener("change", (e) => { g.width = Number(e.target.value); });
-  document.getElementById("gif-s")?.addEventListener("input", (e) => { g.start = Math.max(0, Number(e.target.value) || 0); });
-  document.getElementById("gif-e")?.addEventListener("input", (e) => { g.end = Math.max(0, Number(e.target.value) || 0); });
-  document.getElementById("gif-disc").addEventListener("click", () => { g.discord = !g.discord; sounds.toggle(g.discord); hooks.renderPage(); });
+  document.getElementById("gif-clr")?.addEventListener("click", () => { g.file = null; g.photos = []; g._strip = []; g._stripPath = ""; hooks.renderPage(); });
+  ws.querySelectorAll("[data-gdur]").forEach((b) => b.addEventListener("click", () => {
+    const len = Number(b.dataset.gdur);
+    g.end = Number(Math.min(dur || (g.start + len), (g.start || 0) + len).toFixed(1));
+    sounds.click();
+    hooks.renderPage();
+  }));
+  document.getElementById("gif-fit")?.addEventListener("click", () => {
+    if (!f) return;
+    const effW = Math.min(g.width, 480);
+    const effFps = Math.min(g.fps, 15);
+    const ar = f.width && f.height ? f.height / f.width : 9 / 16;
+    const bpp = (g.format || "gif") === "webp" ? 0.045 : 0.14 * ((g.colors || 256) / 256);
+    const maxSec = Math.max(1, Math.min(20, (9.2 * 1_048_576) / Math.max(1, effW * (effW * ar) * bpp * effFps)));
+    g.width = effW; g.fps = effFps; g.discord = true;
+    g.end = Number(Math.min(dur || maxSec, (g.start || 0) + maxSec).toFixed(1));
+    sounds.click();
+    showToast(`Fit Discord: ${(g.end - (g.start || 0)).toFixed(1)}s · ${effW}px · ${effFps} fps`);
+    hooks.renderPage();
+  });
+  document.getElementById("gif-fps")?.addEventListener("change", (e) => { g.fps = Number(e.target.value); updateGifEst(); });
+  document.getElementById("gif-pp")?.addEventListener("input", (e) => { g.perPhotoSec = Math.max(0.1, Number(e.target.value) || 1); });
+  document.getElementById("gif-w").addEventListener("change", (e) => { g.width = Number(e.target.value); updateGifEst(); });
+  document.getElementById("gif-s")?.addEventListener("input", (e) => { g.start = Math.max(0, Number(e.target.value) || 0); updateGifEst(); });
+  document.getElementById("gif-e")?.addEventListener("input", (e) => { g.end = Math.max(0, Number(e.target.value) || 0); updateGifEst(); });
+  document.getElementById("gif-disc")?.addEventListener("click", () => { g.discord = !g.discord; sounds.toggle(g.discord); hooks.renderPage(); });
+  ws.querySelector("details.adv-details")?.addEventListener("toggle", (e) => { g.advOpen = e.target.open; });
+  document.getElementById("gif-fmt")?.addEventListener("change", (e) => { g.format = e.target.value; g.advOpen = true; hooks.renderPage(); });
+  document.getElementById("gif-loop")?.addEventListener("change", (e) => { g.loopMode = e.target.value; updateGifEst(); });
+  document.getElementById("gif-dith")?.addEventListener("change", (e) => { g.dither = e.target.value; updateGifEst(); });
+  document.getElementById("gif-col")?.addEventListener("change", (e) => { g.colors = Number(e.target.value); updateGifEst(); });
+  document.getElementById("gif-sm")?.addEventListener("change", (e) => { g.statsMode = e.target.value; });
+  document.getElementById("gif-spd")?.addEventListener("input", (e) => {
+    g.speed = Number(e.target.value) / 100;
+    const el = document.getElementById("gif-spdv"); if (el) el.textContent = `${g.speed.toFixed(2).replace(/\.00$/, "")}×`;
+    const vid = document.getElementById("gif-player"); if (vid) vid.playbackRate = g.speed;
+    updateGifEst();
+  });
 
   document.getElementById("gif-go").addEventListener("click", () => {
-    if (!g.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
-    executeToolJob("gif", g.file.name, "start_gif", (jid) => ({
+    if (!g.file && !isPhotos) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    const title = isPhotos ? `${photos.length} photos` : g.file.name;
+    executeToolJob("gif", title, "start_gif", (jid) => ({
       req: {
         job_id: jid,
-        path: g.file.path,
-        start: g.start,
-        end: g.end,
-        fps: g.discord ? Math.min(g.fps, 15) : g.fps,
-        width: g.discord ? Math.min(g.width, 480) : g.width,
+        path: isPhotos ? photos[0] : g.file.path,
+        start: g.start || 0,
+        end: g.end || 0,
+        fps: g.fps,
+        width: g.width,
         dither: g.dither || "floyd_steinberg",
+        colors: g.colors || 256,
+        loop_mode: g.loopMode || "forever",
+        speed: g.speed || 1.0,
+        format: g.format || "gif",
+        discord: Boolean(g.discord && !isPhotos),
+        stats_mode: g.statsMode || "diff",
+        photos: isPhotos ? photos : null,
+        per_photo_sec: isPhotos ? (g.perPhotoSec || 1.0) : null,
       },
     }));
   });
 
-  bindPresetMenu(ws, "gif", () => ({ fps: g.fps, width: g.width, discord: g.discord }), (x) => Object.assign(g, x));
+  bindPresetMenu(ws, "gif", () => ({ fps: g.fps, width: g.width, discord: g.discord, dither: g.dither, colors: g.colors, loopMode: g.loopMode, speed: g.speed, format: g.format }), (x) => Object.assign(g, x));
   bindJobFooter(ws, "gif");
 }
 

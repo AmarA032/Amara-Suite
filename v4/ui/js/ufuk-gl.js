@@ -295,6 +295,7 @@ export class UfukEngine {
     this.glassLens = 1.0;
     this.glassBoost = 0.0;
     this._boxCur = { x: 0, y: 0, hw: 0, hh: 0, a: 0, init: false };
+    this._boxGlideUntil = 0;
     this._drop = { x: 0, y: 0, r: 0, a: 0 };
     this.jobActive = false;
 
@@ -600,10 +601,32 @@ export class UfukEngine {
     if (rawBass === 0 && this._musicBoost < 0.001) this._musicBoost = 0.0;
   }
 
-  setGlassTarget(el, { lens = 1.0, boost = 0.0 } = {}) {
+  setGlassTarget(el, { lens = 1.0, boost = 0.0, glide = false } = {}) {
+    const changed = el !== this.glassEl;
     this.glassEl = el || null;
     this.glassLens = lens;
     this.glassBoost = boost;
+    if (glide && changed && el && this._boxCur.init && this._boxCur.a > 0.08) {
+      this._boxGlideUntil = performance.now() + 340;
+    } else if (!glide) {
+      this._boxGlideUntil = 0;
+    }
+  }
+
+  /** Lock optical glass bevel 1:1 to DOM rect immediately (prevents scroll lag). */
+  snapGlass() {
+    this._boxGlideUntil = 0;
+    if (!this.glassBox || !this.glassEl || !this.glassEl.isConnected) return;
+    const rect = this.glassEl.getBoundingClientRect();
+    const dpr = this.dpr || 1;
+    const h = this.h || window.innerHeight || 1;
+    if (rect.width > 10 && rect.height > 10) {
+      this._boxCur.x = (rect.left + rect.width * 0.5) * dpr;
+      this._boxCur.y = (h - (rect.top + rect.height * 0.5)) * dpr;
+      this._boxCur.hw = rect.width * 0.5 * dpr;
+      this._boxCur.hh = rect.height * 0.5 * dpr;
+      this._boxCur.init = true;
+    }
   }
 
   /** Hold or release the optical glass DropZone bevel alpha (0 during dark Ufuk startup ignition, 1 once UI emerges). */
@@ -836,20 +859,24 @@ export class UfukEngine {
     }
     const bc = this._boxCur;
     const smoothGlass = !document.body.classList.contains("no-anim");
+    const isGliding = smoothGlass && this._boxGlideUntil > 0 && performance.now() < this._boxGlideUntil;
     if (ta > 0.5) {
-      if (!bc.init || bc.a < 0.05 || !smoothGlass) {
+      if (!bc.init || bc.a < 0.05 || !isGliding) {
+        // Lock 1:1 to the DOM rect during scroll, resize, and in-page updates (0 ms lag!)
         bc.x = tx; bc.y = ty; bc.hw = thw; bc.hh = thh; bc.init = true;
+        this._boxGlideUntil = 0;
       } else {
-        const kb = 1 - Math.exp(-dt * 15.0);
+        const kb = 1 - Math.exp(-dt * 16.0);
         bc.x += (tx - bc.x) * kb;
         bc.y += (ty - bc.y) * kb;
         bc.hw += (thw - bc.hw) * kb;
         bc.hh += (thh - bc.hh) * kb;
       }
-      bc.a += (1.0 - bc.a) * (smoothGlass ? Math.min(1, dt * 11.0) : 1.0);
+      bc.a += (1.0 - bc.a) * (smoothGlass ? Math.min(1, dt * 14.0) : 1.0);
     } else {
-      bc.a *= smoothGlass ? Math.exp(-dt * 14.0) : 0.0;
+      bc.a *= smoothGlass ? Math.exp(-dt * 16.0) : 0.0;
       if (bc.a < 0.004) bc.a = 0;
+      this._boxGlideUntil = 0;
     }
     const bx = bc.x, by = bc.y, bhw = bc.hw, bhh = bc.hh, ba = bc.a * this._glassReveal;
 

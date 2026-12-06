@@ -563,7 +563,7 @@ export function bindSmoothScroll(el) {
   };
 
   el.addEventListener("wheel", (ev) => {
-    if (ev.target.closest?.("textarea, select, pre.log-box, .palette-list, .v3-select-menu")) return;
+    if (ev.target.closest?.("textarea, select, pre.log-box, .palette-list, .v3-select-menu, .cmp-wrap")) return;
     const max = el.scrollHeight - el.clientHeight;
     if (max <= 0) return;
     sb.poke();
@@ -579,7 +579,19 @@ export function bindSmoothScroll(el) {
     if (!raf) raf = requestAnimationFrame(step);
   }, { passive: false });
 
-  return sb;
+  return {
+    ...sb,
+    cancel() {
+      target = null;
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    },
+    setTop(y) {
+      target = null;
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      el.scrollTop = Math.max(0, y);
+      sb.resetTop();
+    },
+  };
 }
 
 /* --------------------------------------------------------------------------
@@ -791,14 +803,221 @@ export function shakeError(el) {
   setTimeout(() => el.classList.remove("is-error-flash"), 650);
 }
 
+/* --------------------------------------------------------------------------
+   Exact v3 Ufuk Prismatic Edge Rim Glow (`amara/widgets/ufuk.py` paint_rim +
+   `basic.py` Card / DropZone / HomePage.Stage + `focusring.py`)
+   -------------------------------------------------------------------------- */
 export function bindCardRimLight(root) {
-  root.addEventListener("pointermove", (e) => {
-    const card = e.target.closest?.(".card, .suggest-card");
-    if (!card) return;
-    const r = card.getBoundingClientRect();
-    card.style.setProperty("--mx", `${(e.clientX - r.left).toFixed(0)}px`);
-    card.style.setProperty("--my", `${(e.clientY - r.top).toFixed(0)}px`);
+  let mx = -9999;
+  let my = -9999;
+  let prevMx = null;
+  let prevMy = null;
+  let speed = 0;
+  let inside = false;
+  let raf = 0;
+  let lastTs = performance.now();
+  let t = 0;
+  const mem = new WeakMap();
+
+  const adiff = (a, b) => ((((a - b + 180) % 360) + 360) % 360) - 180;
+
+  window.addEventListener("pointermove", (e) => {
+    const now = performance.now();
+    const dt = Math.max(0.008, (now - lastTs) / 1000);
+    if (prevMx !== null) {
+      speed = Math.min(2000, Math.hypot(e.clientX - prevMx, e.clientY - prevMy) / dt);
+    }
+    prevMx = mx = e.clientX;
+    prevMy = my = e.clientY;
+    inside = true;
+    const card = e.target?.closest?.(".card, .suggest-card");
+    if (card) {
+      const r = card.getBoundingClientRect();
+      card.style.setProperty("--mx", `${(e.clientX - r.left).toFixed(0)}px`);
+      card.style.setProperty("--my", `${(e.clientY - r.top).toFixed(0)}px`);
+    }
   }, { passive: true });
+
+  document.addEventListener("pointerleave", () => {
+    inside = false;
+    prevMx = prevMy = null;
+  });
+
+  const tick = (now) => {
+    raf = requestAnimationFrame(tick);
+    if (document.hidden || !document.body.classList.contains("ufuk-on")) return;
+    const dt = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
+    lastTs = now;
+    const calm = document.body.classList.contains("is-calm");
+    const noAnim = document.body.classList.contains("no-anim");
+    t += dt * (calm ? 0.45 : 1.0);
+    speed *= Math.exp(-dt * 8.0);
+
+    // Subtle window-edge rim angle
+    const shell = document.getElementById("shell");
+    if (shell) {
+      const wAng = inside
+        ? ((Math.atan2(my - window.innerHeight * 0.5, mx - window.innerWidth * 0.5) * 180) / Math.PI + 90 + 360) % 360
+        : (180 + Math.sin(t * 0.35) * 28 + 360) % 360;
+      shell.style.setProperty("--win-rim-ang", `${wAng.toFixed(1)}deg`);
+      shell.style.setProperty("--win-rim-op", inside ? (calm ? "0.26" : "0.42") : "0.18");
+    }
+
+    // Oscillating Ufuk FocusRing angle (`focusring.py:115`)
+    const fRing = document.querySelector(".focus-ring.is-on");
+    if (fRing) {
+      const fa = (0 + Math.sin(t * 0.9) * 22 + 360) % 360;
+      fRing.style.setProperty("--rim-ang", `${fa.toFixed(1)}deg`);
+    }
+
+    const vh = window.innerHeight || 900;
+    const els = root.querySelectorAll(".card, .drop-zone, .glass-stage, .suggest-card, .result-card");
+    const kAng = noAnim ? 1 : 1 - Math.exp(-dt / 0.22);
+    const kFade = noAnim ? 1 : Math.min(1, dt / 0.16);
+    const sway = (noAnim ? 0 : (calm ? 2.5 : 6.0)) * Math.sin(t * 0.9);
+
+    for (const el of els) {
+      const r = el.getBoundingClientRect();
+      if (r.width < 20 || r.height < 16 || r.bottom < -90 || r.top > vh + 90) continue;
+      let st = mem.get(el);
+      const isStage = el.classList.contains("drop-zone") || el.classList.contains("glass-stage");
+      if (!st) {
+        st = { ang: isStage ? 180 : 20, alpha: isStage ? 0.65 : 0.16, heat: 0.42 };
+        mem.set(el, st);
+      }
+      const cx = r.left + r.width * 0.5;
+      const cy = r.top + r.height * 0.5;
+
+      // Signed outside distance to rect (0 when cursor is inside box)
+      const dx = Math.max(r.left - mx, 0, mx - r.right);
+      const dy = Math.max(r.top - my, 0, my - r.bottom);
+      const out = inside ? Math.hypot(dx, dy) : 9999;
+
+      // Nearest distance to box perimeter (for heat swell)
+      const edgeDist = inside
+        ? (out > 0
+            ? out
+            : Math.min(mx - r.left, r.right - mx, my - r.top, r.bottom - my))
+        : 9999;
+
+      if (inside && (isStage || out < 180)) {
+        // CSS conic-gradient 0deg is top (12 o'clock), clockwise
+        const targetAng = ((Math.atan2(my - cy, mx - cx) * 180) / Math.PI + 90 + 360) % 360;
+        st.ang = (st.ang + adiff(targetAng, st.ang) * kAng + 360) % 360;
+      } else if (!noAnim) {
+        st.ang = (st.ang + (isStage ? 6.0 : 3.2) * dt * (calm ? 0.4 : 1.0)) % 360;
+      }
+
+      const proxHeat = Math.max(0, 1 - edgeDist / 140);
+      const targetHeat = inside
+        ? Math.min(isStage ? 1.15 : 0.72, 0.30 + 0.55 * proxHeat + 0.18 * Math.min(1, speed / 1600))
+        : 0.36;
+      st.heat += (targetHeat - st.heat) * Math.min(1, dt / (targetHeat > st.heat ? 0.12 : 0.7));
+
+      // v3: DropZone/Stage stays glowing softly; Card flares up when within 85px + subtle resting tint
+      const proxCard = Math.max(0, 1 - out / 95);
+      const rest = isStage ? (calm ? 0.46 : 0.68) : (calm ? 0.12 : 0.20);
+      const peak = isStage ? 1.0 : (calm ? 0.48 : 0.76);
+      const targetA = rest + (peak - rest) * (isStage ? Math.max(0, 1 - out / 260) : proxCard);
+      st.alpha += (targetA - st.alpha) * kFade;
+
+      const shownAng = (st.ang + sway + 360) % 360;
+      const e = Math.min(1.15, Math.max(0, (st.heat - 0.30) / 0.55));
+      const arc = (28 + 26 * e).toFixed(1);
+      el.style.setProperty("--rim-ang", `${shownAng.toFixed(1)}deg`);
+      el.style.setProperty("--rim-op", st.alpha.toFixed(3));
+      el.style.setProperty("--rim-arc", `${arc}deg`);
+    }
+  };
+  raf = requestAnimationFrame(tick);
+  return () => { if (raf) cancelAnimationFrame(raf); };
+}
+
+/* --------------------------------------------------------------------------
+   Smooth expand / collapse for `<details class="v3-details">` (Advanced / Logs)
+   Uses Web Animations API so menus glide open & closed instead of popping.
+   -------------------------------------------------------------------------- */
+export function upgradeSmoothDetails(root = document) {
+  root.querySelectorAll("details.v3-details").forEach((det) => {
+    if (det.dataset.smoothBound === "1") return;
+    const sum = det.querySelector(":scope > summary");
+    const body = det.querySelector(":scope > .v3-details-body, :scope > .log-box, :scope > pre");
+    if (!sum || !body) return;
+    det.dataset.smoothBound = "1";
+
+    let anim = null;
+    let bodyAnim = null;
+    let stateMode = ""; // "opening" | "closing" | ""
+
+    const cleanup = () => {
+      anim = null;
+      bodyAnim = null;
+      stateMode = "";
+      det.style.height = "";
+      det.style.overflow = "";
+      det.classList.remove("is-anim-open", "is-anim-close");
+    };
+
+    sum.addEventListener("click", (e) => {
+      if (document.body.classList.contains("no-anim") || typeof det.animate !== "function") return;
+      e.preventDefault();
+      if (anim) { anim.cancel(); anim = null; }
+      if (bodyAnim) { bodyAnim.cancel(); bodyAnim = null; }
+
+      const shouldOpen = !det.open || stateMode === "closing";
+      det.style.overflow = "hidden";
+
+      if (shouldOpen) {
+        stateMode = "opening";
+        det.classList.remove("is-anim-close");
+        det.classList.add("is-anim-open");
+        const startH = det.offsetHeight;
+        det.open = true;
+        // Measure natural full height including margins/padding
+        const endH = det.scrollHeight;
+        det.style.height = `${startH}px`;
+        anim = det.animate(
+          [{ height: `${startH}px` }, { height: `${endH}px` }],
+          { duration: 250, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+        );
+        bodyAnim = body.animate(
+          [
+            { opacity: 0, transform: "translateY(-6px)" },
+            { opacity: 1, transform: "translateY(0)" },
+          ],
+          { duration: 230, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+        );
+        anim.onfinish = () => {
+          cleanup();
+          // Auto-scroll log box to bottom when opened
+          if (body.classList.contains("log-box")) body.scrollTop = body.scrollHeight;
+          refreshScrollbars();
+        };
+      } else {
+        stateMode = "closing";
+        det.classList.remove("is-anim-open");
+        det.classList.add("is-anim-close");
+        const startH = det.offsetHeight;
+        const endH = sum.offsetHeight;
+        anim = det.animate(
+          [{ height: `${startH}px` }, { height: `${endH}px` }],
+          { duration: 200, easing: "cubic-bezier(0.4, 0, 0.2, 1)" }
+        );
+        bodyAnim = body.animate(
+          [
+            { opacity: 1, transform: "translateY(0)" },
+            { opacity: 0, transform: "translateY(-4px)" },
+          ],
+          { duration: 150, easing: "ease-out" }
+        );
+        anim.onfinish = () => {
+          det.open = false;
+          cleanup();
+          refreshScrollbars();
+        };
+      }
+    });
+  });
 }
 
 export function spawnUwuBubble(x, y) {

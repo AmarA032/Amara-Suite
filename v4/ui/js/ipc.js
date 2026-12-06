@@ -362,6 +362,31 @@ async function mockInvoke(cmd, args) {
   if (cmd === "cmd_set_audio_tap") {
     return null;
   }
+  if (cmd === "cmd_delete_all_models") {
+    return 128_000_000;
+  }
+  if (cmd === "cmd_remove_rife") {
+    return true;
+  }
+  if (cmd === "cmd_caption_fonts") {
+    return ["Montserrat Black", "Montserrat ExtraBold", "Montserrat Bold", "Amara Display Bold", "Impact", "Arial Black"];
+  }
+  if (cmd === "cmd_preview_caption" || cmd === "cmd_grab_frame") {
+    return "data:image/svg+xml;utf8," + encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="405" height="720"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1b2436"/><stop offset="100%" stop-color="#0e1018"/></linearGradient></defs><rect width="405" height="720" fill="url(#g)"/><text x="202" y="510" text-anchor="middle" font-family="Montserrat,sans-serif" font-weight="900" font-size="34" fill="#FFE14D" stroke="#000" stroke-width="5" paint-order="stroke">PREVIEW</text></svg>`
+    );
+  }
+  if (cmd === "cmd_grab_filmstrip") {
+    const n = args.count || 12;
+    return Array.from({ length: n }, () =>
+      "data:image/svg+xml;utf8," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="96" height="54"><rect width="96" height="54" fill="#1a1d24"/></svg>`)
+    );
+  }
+  if (cmd === "cmd_preview_onnx") {
+    const svgA = "data:image/svg+xml;utf8," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#191c24"/><text x="320" y="188" text-anchor="middle" fill="#8e94a4" font-family="sans-serif" font-size="22">Before</text></svg>`);
+    const svgB = "data:image/svg+xml;utf8," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#21293a"/><text x="320" y="188" text-anchor="middle" fill="#f5f5f7" font-family="sans-serif" font-size="22">After (AI)</text></svg>`);
+    return { before_url: svgA, after_url: svgB, width: 640, height: 360 };
+  }
   if (cmd === "cmd_hw_stats") {
     return {
       cpu_pct: 8.4,

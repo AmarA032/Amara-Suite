@@ -110,7 +110,7 @@ export function renderDedupe(ws) {
         <div class="row-inline" style="justify-content:space-between;gap:12px;margin-bottom:16px">
           <div style="min-width:0;flex:1">
             <span class="field-label" style="margin-bottom:4px">${esc(L("Folder to scan", "Taranacak klasör"))}</span>
-            <div class="mono" style="font-size:12.6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:${d.folder ? "var(--text)" : "var(--muted)"}">
+            <div class="mono" style="font-size:0.9333rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:${d.folder ? "var(--text)" : "var(--muted)"}">
               ${esc(d.folder || L("No folder picked yet", "Henüz klasör seçilmedi"))}
             </div>
           </div>
@@ -145,9 +145,9 @@ export function renderDedupe(ws) {
         </div>
         ${d.includeSimilar ? `
           <div class="row-inline" style="gap:12px;margin-top:12px">
-            <span class="muted-text" style="font-size:12px">${esc(L("Similarity threshold", "Benzerlik eşiği"))}</span>
+            <span class="muted-text" style="font-size:0.8889rem">${esc(L("Similarity threshold", "Benzerlik eşiği"))}</span>
             <input type="range" id="dd-ham" class="range-slider" min="2" max="14" step="1" value="${d.maxHamming}" style="max-width:200px" />
-            <span class="mono muted-text" id="dd-ham-v" style="font-size:11.6px">≥ ${simPctMin}%</span>
+            <span class="mono muted-text" id="dd-ham-v" style="font-size:0.8593rem">≥ ${simPctMin}%</span>
           </div>` : ""}
       </div>
 
@@ -161,7 +161,7 @@ export function renderDedupe(ws) {
 
       ${d.lastTrash ? `
         <div class="card" style="padding:12px 18px;border-color:rgba(120,230,160,0.35)">
-          <span style="font-size:12.6px">${esc(L(
+          <span style="font-size:0.9333rem">${esc(L(
             `Moved ${d.lastTrash.moved} file(s) safely to the Windows Recycle Bin (${fmtBytes(d.lastTrash.freed_bytes)} freed).`,
             `${d.lastTrash.moved} dosya güvenle Windows Geri Dönüşüm Kutusu'na taşındı (${fmtBytes(d.lastTrash.freed_bytes)} açıldı).`
           ))}</span>
@@ -176,7 +176,7 @@ export function renderDedupe(ws) {
             <span class="intel-pill"><strong>${fmtBytes(r.total_wasted_bytes)}</strong> ${esc(L("reclaimable", "kazanılabilir"))}</span>
             <span class="intel-pill"><strong>${r.elapsed_ms} ms</strong> · ${r.threads}T</span>
           </div>
-          ${!allGroups.length ? `<p class="muted-text" style="margin:12px 0 0;font-size:12.8px">${esc(L("No duplicates or similar photos found — folder is spotless!", "Kopya veya benzer fotoğraf bulunamadı — klasör tertemiz!"))}</p>` : ""}
+          ${!allGroups.length ? `<p class="muted-text" style="margin:12px 0 0;font-size:0.9481rem">${esc(L("No duplicates or similar photos found — folder is spotless!", "Kopya veya benzer fotoğraf bulunamadı — klasör tertemiz!"))}</p>` : ""}
         </div>
 
         ${allGroups.slice(0, 60).map((g, gi) => `
@@ -184,9 +184,9 @@ export function renderDedupe(ws) {
             <div class="row-inline" style="justify-content:space-between;margin-bottom:10px">
               <div class="row-inline" style="gap:8px">
                 <span class="intel-pill ${g.kind === "exact" ? "is-ok" : ""}">${esc(g.kind === "exact" ? L("EXACT 100%", "BİREBİR %100") : `${L("SIMILAR", "BENZER")} ~${g.similarity_pct}%`)}</span>
-                <span class="muted-text" style="font-size:12px">${g.files.length} ${esc(L("files", "dosya"))} · ${fmtBytes(g.wasted_bytes)} ${esc(L("extra", "fazla"))}</span>
+                <span class="muted-text" style="font-size:0.8889rem">${g.files.length} ${esc(L("files", "dosya"))} · ${fmtBytes(g.wasted_bytes)} ${esc(L("extra", "fazla"))}</span>
               </div>
-              <span class="mono muted-text" style="font-size:10.5px">#${esc(g.signature)}</span>
+              <span class="mono muted-text" style="font-size:0.7778rem">#${esc(g.signature)}</span>
             </div>
             <div class="dedupe-list">
               ${g.files.map((f, fi) => {
@@ -199,10 +199,10 @@ export function renderDedupe(ws) {
                     ${tUrl ? `<img class="dedupe-thumb" src="${esc(tUrl)}" loading="lazy" alt="" />` : `<div class="dedupe-thumb is-empty">${iconSpan(f.is_image ? "image" : "film", "sm")}</div>`}
                     <div class="dedupe-meta">
                       <div class="row-inline" style="gap:6px">
-                        <strong style="font-size:12.5px">${esc(f.name)}</strong>
+                        <strong style="font-size:0.9259rem">${esc(f.name)}</strong>
                         ${fi === 0 ? `<span class="dedupe-keep">${esc(L("Keep", "Sakla"))}</span>` : ""}
                       </div>
-                      <span class="mono muted-text" style="font-size:10.8px">${esc(f.rel_dir || ".")} · ${fmtBytes(f.size)}${esc(dim)}</span>
+                      <span class="mono muted-text" style="font-size:0.8rem">${esc(f.rel_dir || ".")} · ${fmtBytes(f.size)}${esc(dim)}</span>
                     </div>
                     <button type="button" class="icon-btn xs" data-dd-rev="${esc(f.path)}" title="${esc(L("Show in folder", "Klasörde göster"))}">${iconSpan("folder", "xs")}</button>
                   </div>`;
@@ -340,10 +340,10 @@ export function renderExif(ws) {
       ${ex.files.length ? `
         <div class="card" style="padding:14px 18px">
           <div class="row-inline" style="justify-content:space-between;margin-bottom:8px">
-            <span style="font-size:13px;font-weight:500">${ex.files.length} ${esc(L("file(s) queued — zero re-encode", "dosya sırada — yeniden sıkıştırmasız"))}</span>
+            <span style="font-size:0.963rem;font-weight:500">${ex.files.length} ${esc(L("file(s) queued — zero re-encode", "dosya sırada — yeniden sıkıştırmasız"))}</span>
             <div class="row-inline" style="gap:8px">
-              <button type="button" class="btn-ghost" id="ex-add" style="font-size:12px">+ ${esc(L("Add", "Ekle"))}</button>
-              <button type="button" class="btn-ghost" id="ex-clr" style="font-size:12px">${esc(t("common.clear"))}</button>
+              <button type="button" class="btn-ghost" id="ex-add" style="font-size:0.8889rem">+ ${esc(L("Add", "Ekle"))}</button>
+              <button type="button" class="btn-ghost" id="ex-clr" style="font-size:0.8889rem">${esc(t("common.clear"))}</button>
             </div>
           </div>
           <div style="max-height:148px;overflow-y:auto;display:flex;flex-direction:column;gap:4px">
@@ -354,7 +354,7 @@ export function renderExif(ws) {
                 : "";
               return `
                 <div class="batch-row ${p === active ? "is-active" : ""}" data-ex-sel="${esc(p)}" style="cursor:pointer">
-                  <span class="mono" style="font-size:11.8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${esc(p.split(/[\\/]/).pop())}</span>
+                  <span class="mono" style="font-size:0.8741rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${esc(p.split(/[\\/]/).pop())}</span>
                   ${badge}
                   <button type="button" class="icon-btn xs" data-ex-rm="${i}" aria-label="Remove">${iconSpan("x", "xs")}</button>
                 </div>`;
@@ -365,7 +365,7 @@ export function renderExif(ws) {
       ${info ? `
         <div class="card" style="padding:16px 20px">
           <div class="row-inline" style="justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px">
-            <strong style="font-size:13.2px">${esc(info.name)} <span class="muted-text" style="font-weight:400">(${esc(info.format)} · ${fmtBytes(info.size_bytes)})</span></strong>
+            <strong style="font-size:0.9778rem">${esc(info.name)} <span class="muted-text" style="font-weight:400">(${esc(info.format)} · ${fmtBytes(info.size_bytes)})</span></strong>
             <div class="intel-pills">
               ${info.has_gps ? `<span class="intel-pill is-warn">${esc(L("GPS coordinates found", "GPS konumu var!"))}</span>` : ""}
               ${info.has_exif ? `<span class="intel-pill">EXIF</span>` : ""}
@@ -381,7 +381,7 @@ export function renderExif(ws) {
                   <span class="exif-k">${esc(tg.key)}</span>
                   <span class="mono exif-v">${esc(tg.value)}</span>
                 </div>`).join("")}
-            </div>` : `<p class="muted-text" style="margin:0;font-size:12.4px">${esc(info.removable_bytes > 0 ? L("Binary metadata segments found (will be stripped cleanly).", "İkili üstveri blokları bulundu (temizce silinecek).") : L("No hidden EXIF, GPS, or comment metadata found.", "Gizli EXIF, GPS veya yorum üstverisi bulunamadı."))}</p>`}
+            </div>` : `<p class="muted-text" style="margin:0;font-size:0.9185rem">${esc(info.removable_bytes > 0 ? L("Binary metadata segments found (will be stripped cleanly).", "İkili üstveri blokları bulundu (temizce silinecek).") : L("No hidden EXIF, GPS, or comment metadata found.", "Gizli EXIF, GPS veya yorum üstverisi bulunamadı."))}</p>`}
         </div>` : ""}
 
       <div class="card">
@@ -400,7 +400,7 @@ export function renderExif(ws) {
       ${ex.result ? `
         <div class="card" style="padding:14px 18px;border-color:rgba(120,230,160,0.35)">
           <div class="row-inline" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
-            <span style="font-size:12.8px">${esc(L(
+            <span style="font-size:0.9481rem">${esc(L(
               `Cleaned ${ex.result.ok_count} file(s) in ${ex.result.elapsed_ms} ms · ${fmtBytes(ex.result.saved_bytes)} metadata removed (0% quality loss).`,
               `${ex.result.ok_count} dosya ${ex.result.elapsed_ms} ms içinde temizlendi · ${fmtBytes(ex.result.saved_bytes)} üstveri silindi (%0 kalite kaybı).`
             ))}</span>
@@ -521,10 +521,10 @@ export function renderLut(ws) {
             ${LUT_PRESETS.map(([k, en, tr]) => `<button type="button" class="btn-tool lut-chip ${g.preset === k ? "is-on" : ""}" data-lp="${k}">${esc(L(en, tr))}</button>`).join("")}
           </div>
           <div class="row-inline" style="gap:6px">
-            <button type="button" class="btn-ghost" id="lut-load-cube" style="font-size:11.6px">${iconSpan("upload", "xs")}<span>${esc(lt.cubeTitle ? `${lt.cubeTitle} (${lt.cubeSize}³)` : L("Load .cube", ".cube yükle"))}</span></button>
+            <button type="button" class="btn-ghost" id="lut-load-cube" style="font-size:0.8593rem">${iconSpan("upload", "xs")}<span>${esc(lt.cubeTitle ? `${lt.cubeTitle} (${lt.cubeSize}³)` : L("Load .cube", ".cube yükle"))}</span></button>
             ${lt.cubeData ? `<button type="button" class="icon-btn xs" id="lut-clr-cube" title="Clear .cube">${iconSpan("x", "xs")}</button>` : ""}
-            <button type="button" class="btn-ghost" id="lut-save-cube" style="font-size:11.6px">${iconSpan("save", "xs")}<span>${esc(L("Export .cube", ".cube indir"))}</span></button>
-            <button type="button" class="btn-ghost" id="lut-reset" style="font-size:11.6px">${iconSpan("rotate-ccw", "xs")}<span>${esc(L("Reset", "Sıfırla"))}</span></button>
+            <button type="button" class="btn-ghost" id="lut-save-cube" style="font-size:0.8593rem">${iconSpan("save", "xs")}<span>${esc(L("Export .cube", ".cube indir"))}</span></button>
+            <button type="button" class="btn-ghost" id="lut-reset" style="font-size:0.8593rem">${iconSpan("rotate-ccw", "xs")}<span>${esc(L("Reset", "Sıfırla"))}</span></button>
           </div>
         </div>
       </div>
@@ -534,8 +534,8 @@ export function renderLut(ws) {
           ${LUT_SLIDERS.map(([key, en, tr, min, max, step, fmt]) => `
             <div class="lut-sl-row">
               <div class="row-inline" style="justify-content:space-between;margin-bottom:4px">
-                <span class="muted-text" style="font-size:11.8px">${esc(L(en, tr))}</span>
-                <span class="mono" id="lv-${key}" style="font-size:11.2px">${esc(fmt(g[key] ?? 0))}</span>
+                <span class="muted-text" style="font-size:0.8741rem">${esc(L(en, tr))}</span>
+                <span class="mono" id="lv-${key}" style="font-size:0.8296rem">${esc(fmt(g[key] ?? 0))}</span>
               </div>
               <input type="range" class="range-slider" data-lk="${key}" min="${min}" max="${max}" step="${step}" value="${g[key] ?? 0}" style="width:100%" />
             </div>`).join("")}

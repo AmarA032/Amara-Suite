@@ -5,7 +5,7 @@
  * left-aligned liquid-glass Toggle rows, sleek chevron disclosures,
  * and bar-to-card ResultCard + CheckDraw SVG + Burst!).
  */
-import { invoke } from "./ipc.js";
+import { copyTextSafe, fileToUrl, invoke, isTauri, thumbUrl } from "./ipc.js";
 import { sounds, spawnBurst } from "./feel.js";
 import { playBarToCard } from "./morph.js";
 
@@ -372,7 +372,7 @@ export function bindPresetMenu(ws, pid, getSnapshot, applySnapshot) {
     menu.innerHTML = `
       <div class="preset-save-row">
         <input type="text" class="preset-name-in" id="preset-in-${pid}" placeholder="${esc(tOr("preset.name_ph", "Preset name…"))}" />
-        <button type="button" class="btn-ghost" id="preset-save-${pid}" style="font-size:11.5px;color:var(--text)">${esc(tOr("preset.save", "Save"))}</button>
+        <button type="button" class="btn-ghost" id="preset-save-${pid}" style="font-size:0.8519rem;color:var(--text)">${esc(tOr("preset.save", "Save"))}</button>
       </div>
       ${
         names.length
@@ -386,7 +386,7 @@ export function bindPresetMenu(ws, pid, getSnapshot, applySnapshot) {
               </div>`
               )
               .join("")
-          : `<div class="muted-text" style="font-size:11.5px;padding:8px 10px">${esc(tOr("preset.empty", "No saved settings yet"))}</div>`
+          : `<div class="muted-text" style="font-size:0.8519rem;padding:8px 10px">${esc(tOr("preset.empty", "No saved settings yet"))}</div>`
       }`;
 
     document.getElementById(`preset-save-${pid}`)?.addEventListener("click", async () => {
@@ -557,6 +557,67 @@ export function updateTaskIndicator() {
   hooks.renderDrawer();
 }
 
+export function fmtLogTime() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+function scrubHomePath(text) {
+  return String(text || "")
+    .replace(/[A-Za-z]:\\Users\\[^\\\s"']+/g, "~")
+    .replace(/\/home\/[^/\s"']+/g, "~")
+    .replace(/\/Users\/[^/\s"']+/g, "~");
+}
+
+/** Exact v3 `LogPanel.append()`: `[HH:MM:SS] <msg>`, 600-line cap, live auto-scroll. */
+export function appendJobLog(toolId, rawMsg) {
+  const slot = state.jobs[toolId];
+  if (!slot) return;
+  const text = String(rawMsg ?? "").replace(/\r?\n$/, "");
+  if (!text.trim()) return;
+  const lines = text.split(/\r?\n/);
+  const stamp = fmtLogTime();
+  for (const ln of lines) {
+    const clean = ln.trimEnd();
+    if (!clean) continue;
+    const formatted = /^\[\d{2}:\d{2}:\d{2}\]/.test(clean) ? clean : `[${stamp}] ${clean}`;
+    slot.logs.push(formatted);
+    if (slot.logs.length > 600) slot.logs.shift();
+  }
+  const box = document.getElementById(`plog-${toolId}`);
+  if (box) {
+    box.textContent = slot.logs.join("\n");
+    box.scrollTop = box.scrollHeight;
+  }
+  const cnt = document.getElementById(`plog-cnt-${toolId}`);
+  if (cnt) cnt.textContent = slot.logs.length > 0 ? ` (${slot.logs.length})` : "";
+}
+
+/** Match v3 `pages/base.py`: record dropped/loaded file(s) right into the tool's task log. */
+export function logFileLoaded(toolId, infoOrNames) {
+  if (!state.jobs[toolId] || !infoOrNames) return;
+  if (Array.isArray(infoOrNames)) {
+    if (!infoOrNames.length) return;
+    if (infoOrNames.length === 1) {
+      const n = typeof infoOrNames[0] === "string" ? infoOrNames[0] : infoOrNames[0]?.name;
+      if (n) appendJobLog(toolId, tOr("files.loaded", `File loaded: ${n}`).replace("{name}", n));
+    } else {
+      const msg = tOr("files.count", `${infoOrNames.length} files loaded`).replace("{n}", String(infoOrNames.length));
+      appendJobLog(toolId, msg);
+    }
+    return;
+  }
+  const n = typeof infoOrNames === "string" ? infoOrNames : infoOrNames?.name;
+  if (!n) return;
+  const dims = infoOrNames?.width && infoOrNames?.height ? ` · ${infoOrNames.width}×${infoOrNames.height}` : "";
+  const dur = infoOrNames?.duration > 0 ? ` · ${fmtDur(infoOrNames.duration)}` : "";
+  const sz = infoOrNames?.size_bytes > 0 ? ` · ${fmtBytes(infoOrNames.size_bytes)}` : "";
+  const base = t("files.loaded", { name: n });
+  const label = base === "files.loaded" ? `File loaded: ${n}` : base;
+  appendJobLog(toolId, `${label}${dims}${dur}${sz}`);
+}
+
 export async function executeToolJob(toolId, title, command, buildPayload) {
   const slot = state.jobs[toolId];
   if (slot.running) return;
@@ -570,7 +631,7 @@ export async function executeToolJob(toolId, title, command, buildPayload) {
   slot.justFinished = false;
   slot.statusText = t("job.started");
   slot.etaText = "";
-  slot.logs = [t("job.started")];
+  appendJobLog(toolId, `${t("job.started")}${title ? ` (${title})` : ""}`);
 
   const taskRec = { jobId: jid, tool: toolId, title, pct: 2, status: "running", outputPath: "", summary: "" };
   state.tasks.unshift(taskRec);
@@ -608,6 +669,8 @@ export async function executeToolJob(toolId, title, command, buildPayload) {
       toastMsg = t("img.done", { ok: res.ok_count, fail: res.fail_count || 0 });
       showToast(toastMsg);
     }
+    const doneDetail = [toastMsg || taskRec.summary || title, res?.encoder_used || "", slot.etaText].filter(Boolean).join(" · ");
+    appendJobLog(toolId, `✓ ${doneDetail}`);
     if (state.settings.system_notify !== false && (!document.hasFocus() || document.hidden)) {
       invoke("cmd_notify", {
         title: t("job.done_title", { name: t(`nav.${toolId}`) }),
@@ -626,13 +689,14 @@ export async function executeToolJob(toolId, title, command, buildPayload) {
     if (msg.includes("CANCELLED")) {
       slot.state = "idle";
       slot.statusText = t("job.cancelled");
+      appendJobLog(toolId, `✕ ${t("job.cancelled")}`);
       taskRec.status = "cancelled";
       showToast(t("job.cancelled"));
     } else {
       slot.state = "err";
       slot.error = msg;
       slot.statusText = t("job.fail_title", { name: t(`nav.${toolId}`) });
-      slot.logs.push(`ERROR: ${msg}`);
+      appendJobLog(toolId, `✕ ${msg}`);
       taskRec.status = "error";
       taskRec.summary = msg.slice(0, 80);
       sounds.error();
@@ -669,6 +733,9 @@ export function renderJobFooterHtml(toolId) {
           ? t("comp.result", { before: fmtBytes(r.before_bytes), after: fmtBytes(r.after_bytes), pct: Math.round(r.saved_pct) })
           : `${r.output_name} (${fmtBytes(r.after_bytes)})`;
       const subParts = [r.summary || r.encoder_used || "", r.elapsed_sec != null ? t("job.took", { s: r.elapsed_sec.toFixed(1) }) : ""].filter(Boolean);
+      const canCmp = !["interpolate", "convert", "cut", "enhance", "vocals", "normalize", "subtitles", "download", "exif", "dedupe"].includes(toolId);
+      const outExt = (r.output_path.split(".").pop() || "").toLowerCase();
+      const isMediaCmp = canCmp && [...IMG_EXTS, ...VIDEO_EXTS].includes(outExt);
       resHtml = `
         <div class="result-card" id="rescard-${toolId}">
           <div class="result-card-left">
@@ -678,8 +745,12 @@ export function renderJobFooterHtml(toolId) {
               <p class="result-sub">${esc(subParts.join(" · "))}</p>
             </div>
           </div>
-          <button type="button" class="btn-outline" data-reveal-out="${esc(r.output_path)}">${iconSpan("folder-open", "sm")}<span>${esc(t("job.show"))}</span></button>
-        </div>`;
+          <div class="row-inline" style="gap:8px;flex:0 0 auto">
+            ${isMediaCmp ? `<button type="button" class="btn-ghost" id="rescmp-btn-${toolId}" data-res-out="${esc(r.output_path)}">${iconSpan("scan-eye", "sm")}<span>${esc(tOr("common.preview", "Preview"))}</span></button>` : ""}
+            <button type="button" class="btn-outline" data-reveal-out="${esc(r.output_path)}">${iconSpan("folder-open", "sm")}<span>${esc(t("job.show"))}</span></button>
+          </div>
+        </div>
+        ${isMediaCmp ? `<div id="rescmp-slot-${toolId}" hidden style="margin-top:10px"></div>` : ""}`;
     } else if (r.ok_count != null) {
       resHtml = `
         <div class="result-card" id="rescard-${toolId}">
@@ -695,11 +766,16 @@ export function renderJobFooterHtml(toolId) {
     }
   }
 
-  const errHtml = slot.error ? `<p class="status-err" style="margin-top:12px;font-size:12.5px;white-space:pre-wrap">${esc(slot.error)}</p>` : "";
+  const errHtml = slot.error
+    ? `<div class="job-err-row" style="margin-top:12px">
+         <p class="status-err" style="margin:0;font-size:0.9259rem;white-space:pre-wrap;flex:1">${esc(slot.error)}</p>
+         <button type="button" class="btn-ghost" id="copy-err-${toolId}" style="font-size:0.8519rem;flex:0 0 auto">${iconSpan("copy", "xs")}<span>${esc(tOr("job.copy_error", "Copy error details"))}</span></button>
+       </div>`
+    : "";
   const countSuffix = slot.logs.length > 0 ? ` (${slot.logs.length})` : "";
   const logHtml = `
-    <details class="v3-details log-details" ${slot.logs.length > 1 && slot.state === "err" ? "open" : ""}>
-      <summary><span>${esc(t("log.title"))}${countSuffix}</span>${iconSpan("chevron-down", "xs det-chev")}</summary>
+    <details class="v3-details log-details" id="logdet-${toolId}" ${slot.logs.length > 1 && slot.state === "err" ? "open" : ""}>
+      <summary><span>${esc(t("log.title"))}<span id="plog-cnt-${toolId}">${countSuffix}</span></span>${iconSpan("chevron-down", "xs det-chev")}</summary>
       <pre class="log-box" id="plog-${toolId}">${esc(slot.logs.join("\n") || tOr("log.empty", "No activity yet."))}</pre>
     </details>`;
 
@@ -722,10 +798,62 @@ export function bindJobFooter(ws, toolId) {
       invoke("cmd_reveal_file", { path: btn.dataset.revealOut }).catch((e) => showToast(String(e)));
     });
   });
+  const resCmpBtn = document.getElementById(`rescmp-btn-${toolId}`);
+  const resCmpSlot = document.getElementById(`rescmp-slot-${toolId}`);
+  if (resCmpBtn && resCmpSlot) {
+    resCmpBtn.addEventListener("click", async () => {
+      sounds.click();
+      if (!resCmpSlot.hidden) { resCmpSlot.hidden = true; return; }
+      const outPath = resCmpBtn.dataset.resOut || "";
+      const outExt = (outPath.split(".").pop() || "").toLowerCase();
+      const srcFile =
+        state[toolId]?.file ||
+        state.ai?.[toolId]?.file ||
+        null;
+      const srcPath = srcFile?.path || "";
+      resCmpSlot.hidden = false;
+      resCmpSlot.innerHTML = `<div class="card" style="padding:14px"><span class="muted-text" style="font-size:0.86rem">${esc(tOr("cmp.rendering", "Rendering preview…"))}</span></div>`;
+      try {
+        const { compareViewHtml, bindCompareView } = await import("./compare.js");
+        const isImgOut = IMG_EXTS.includes(outExt);
+        const beforeUrl = srcPath
+          ? (IMG_EXTS.includes((srcPath.split(".").pop() || "").toLowerCase())
+              ? (isTauri() ? (thumbUrl(srcPath, 1400) || fileToUrl(srcPath)) : "")
+              : await invoke("cmd_grab_frame", { path: srcPath, timeSec: Math.max(0, (srcFile?.duration || 2) * 0.25), maxW: 960 }).catch(() => ""))
+          : "";
+        const afterUrl = isImgOut
+          ? (isTauri() ? (outExt === "png" || outExt === "webp" || outExt === "gif" ? fileToUrl(outPath) : (thumbUrl(outPath, 1400) || fileToUrl(outPath))) : "")
+          : await invoke("cmd_grab_frame", { path: outPath, timeSec: Math.max(0, (srcFile?.duration || 2) * 0.25), maxW: 960 }).catch(() => "");
+        if (outExt === "gif" && isTauri()) {
+          resCmpSlot.innerHTML = `<div class="card adv-panel-enter" style="padding:14px;text-align:center"><img src="${esc(fileToUrl(outPath))}" alt="GIF preview" style="max-width:100%;max-height:340px;border-radius:10px" /></div>`;
+        } else {
+          resCmpSlot.innerHTML = `<div class="card adv-panel-enter" style="padding:14px">${compareViewHtml(`rcmp-${toolId}`, { beforeUrl, afterUrl, height: 320, checker: toolId === "bgremove" })}</div>`;
+          bindCompareView(resCmpSlot, `rcmp-${toolId}`);
+        }
+      } catch (e) {
+        resCmpSlot.innerHTML = `<p class="muted-text" style="font-size:0.84rem">${esc(String(e))}</p>`;
+      }
+    });
+  }
+  const logBox = document.getElementById(`plog-${toolId}`);
+  if (logBox) logBox.scrollTop = logBox.scrollHeight;
+  document.getElementById(`copy-err-${toolId}`)?.addEventListener("click", async () => {
+    const tail = (slot.logs || []).filter((l) => l.trim()).slice(-40).join("\n");
+    const report = scrubHomePath(
+      `Amara Suite v${state.version} (Rust + Tauri 2)\n` +
+      `Tool: ${t(`page.${toolId}.title`)}\n` +
+      `Platform: ${navigator.userAgent}\n` +
+      `Error: ${slot.error}\n\n` +
+      `--- Task log (last 40 lines) ---\n${tail}`
+    );
+    const ok = await copyTextSafe(report);
+    sounds.click();
+    showToast(ok ? tOr("common.copied", "Copied!") : "Copy failed");
+  });
   document.getElementById(`cancel-${toolId}`)?.addEventListener("click", async () => {
     if (slot.jobId) {
       await invoke("cancel_job", { jobId: slot.jobId });
-      slot.logs.push(t("job.cancelled"));
+      appendJobLog(toolId, t("job.cancelled"));
     }
   });
 }

@@ -64,16 +64,16 @@ export function renderImages(ws) {
           ? `
           <div class="card" style="padding:14px 20px">
             <div class="row-inline" style="justify-content:space-between;margin-bottom:8px">
-              <span style="font-weight:500;font-size:13px">${im.files.length} image${im.files.length === 1 ? "" : "s"} queued</span>
+              <span style="font-weight:500;font-size:0.963rem">${im.files.length} image${im.files.length === 1 ? "" : "s"} queued</span>
               <div class="row-inline" style="gap:8px">
-                <button type="button" class="btn-ghost" id="im-add-more" style="font-size:12px">+ Add more</button>
-                <button type="button" class="btn-ghost" id="im-clr-all" style="font-size:12px">${esc(t("common.clear"))}</button>
+                <button type="button" class="btn-ghost" id="im-add-more" style="font-size:0.8889rem">+ Add more</button>
+                <button type="button" class="btn-ghost" id="im-clr-all" style="font-size:0.8889rem">${esc(t("common.clear"))}</button>
               </div>
             </div>
             <div style="max-height:140px;overflow-y:auto;display:flex;flex-direction:column;gap:4px">
               ${im.files.slice(0, 40).map((p, i) => `
                 <div class="batch-row">
-                  <span class="mono" style="font-size:11.8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.split(/[\\/]/).pop())}</span>
+                  <span class="mono" style="font-size:0.8741rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.split(/[\\/]/).pop())}</span>
                   <button type="button" class="icon-btn xs" data-im-rm="${i}" aria-label="Remove">${iconSpan("x", "xs")}</button>
                 </div>`).join("")}
             </div>
@@ -109,13 +109,13 @@ export function renderImages(ws) {
         ${
           im.resizeMode !== "none"
             ? `<div class="row-inline" style="gap:12px;margin:-6px 0 18px">
-                 <span class="muted-text" style="font-size:12px">${im.resizeMode === "percent" ? "Scale (%)" : "Pixels"}</span>
+                 <span class="muted-text" style="font-size:0.8889rem">${im.resizeMode === "percent" ? "Scale (%)" : "Pixels"}</span>
                  <input type="number" id="im-rval" class="line-input mono" min="1" max="16000" value="${im.resizeValue}" style="width:100px" />
                </div>`
             : ""
         }
 
-        <h3 class="section-title" style="font-size:13.4px;margin:2px 0 14px">Format settings</h3>
+        <h3 class="section-title" style="font-size:0.9926rem;margin:2px 0 14px">Format settings</h3>
 
         <div class="form-grid-2" style="margin-bottom:18px;align-items:end">
           <div>
@@ -124,9 +124,9 @@ export function renderImages(ws) {
               ${
                 isLosslessPng
                   ? `<input type="range" id="im-comp" class="range-slider" min="1" max="9" value="${im.compression}" style="flex:1" />
-                     <span class="muted-text" id="im-compv" style="font-size:12px;min-width:68px">${esc(compLabel)}</span>`
+                     <span class="muted-text" id="im-compv" style="font-size:0.8889rem;min-width:68px">${esc(compLabel)}</span>`
                   : `<input type="range" id="im-qual" class="range-slider" min="10" max="100" value="${im.quality}" style="flex:1" />
-                     <span class="muted-text mono" id="im-qualv" style="font-size:12px;min-width:40px">${im.quality}%</span>`
+                     <span class="muted-text mono" id="im-qualv" style="font-size:0.8889rem;min-width:40px">${im.quality}%</span>`
               }
             </div>
           </div>

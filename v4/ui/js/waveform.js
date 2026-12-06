@@ -56,8 +56,8 @@ function renderLoaded(host, path, data, opts = {}) {
     <div class="audio-intel-head">
       <div class="row-inline" style="gap:8px;min-width:0">
         ${playUrl ? `<button type="button" class="icon-btn xs wf-play-btn" aria-label="Play preview">${iconSpan("play", "xs")}</button>` : ""}
-        <span class="mono muted-text wf-time" style="font-size:11.2px">0:00 / ${esc(fmtDur(data.duration_sec || 0))}</span>
-        <span class="muted-text" style="font-size:10.6px;opacity:0.75">${esc(data.engine || "Rust DSP")} · ${Number(data.elapsed_ms || 0)} ms</span>
+        <span class="mono muted-text wf-time" style="font-size:0.8296rem">0:00 / ${esc(fmtDur(data.duration_sec || 0))}</span>
+        <span class="muted-text" style="font-size:0.7852rem;opacity:0.75">${esc(data.engine || "Rust DSP")} · ${Number(data.elapsed_ms || 0)} ms</span>
       </div>
       <div class="intel-pills">${pills.join("")}</div>
     </div>
@@ -222,9 +222,9 @@ export function mountAudioCard(hostId, fileInfo, opts = {}) {
   }
 
   host.innerHTML = `
-    <div class="row-inline" style="justify-content:space-between;font-size:11.6px">
+    <div class="row-inline" style="justify-content:space-between;font-size:0.8593rem">
       <span class="muted-text">${esc(tOr("audio.analyzing", "Analyzing waveform · LUFS · BPM · Key…"))}</span>
-      <span class="mono muted-text" style="font-size:10.6px">Rust DSP</span>
+      <span class="mono muted-text" style="font-size:0.7852rem">Rust DSP</span>
     </div>
     <div class="wf-skeleton"></div>
   `;

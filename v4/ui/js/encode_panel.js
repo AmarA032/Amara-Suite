@@ -171,21 +171,21 @@ export function encodePanelHtml(prefix, hostObj, presetIds, fileInfo) {
             </div>
             ${o.rc === "crf" ? `
               <div class="row-inline" style="gap:16px">
-                <span class="mono muted-text" id="${p}-crfv" style="min-width:140px;font-size:12px">CRF ${o.crf} · ${esc(qWord(o.vcodec, o.crf))}</span>
+                <span class="mono muted-text" id="${p}-crfv" style="min-width:140px;font-size:0.8889rem">CRF ${o.crf} · ${esc(qWord(o.vcodec, o.crf))}</span>
                 <input type="range" id="${p}-crf" class="range-slider" min="${crfLo}" max="${crfHi}" value="${o.crf}" style="flex:1" />
               </div>` : ""}
             ${o.rc === "abr" || o.rc === "2pass" ? `
               <div class="row-inline" style="gap:10px">
-                <label class="muted-text" for="${p}-br" style="font-size:12px">${esc(tOr("enc.bitrate", "Bitrate"))}</label>
+                <label class="muted-text" for="${p}-br" style="font-size:0.8889rem">${esc(tOr("enc.bitrate", "Bitrate"))}</label>
                 <input type="number" id="${p}-br" class="line-input mono" min="100" max="200000" step="100" value="${o.bitrate}" style="width:118px" />
-                <span class="muted-text mono" style="font-size:11.5px">kbps</span>
+                <span class="muted-text mono" style="font-size:0.8519rem">kbps</span>
               </div>` : ""}
             ${o.rc === "size" ? `
               <div class="row-inline" style="gap:8px;flex-wrap:wrap">
-                <label class="muted-text" for="${p}-tmb" style="font-size:12px">${esc(tOr("enc.target", "Target size"))}</label>
+                <label class="muted-text" for="${p}-tmb" style="font-size:0.8889rem">${esc(tOr("enc.target", "Target size"))}</label>
                 <input type="number" id="${p}-tmb" class="line-input mono" min="0.5" max="100000" step="0.5" value="${o.target_mb}" style="width:100px" />
-                <span class="muted-text mono" style="font-size:11.5px">MB</span>
-                ${[8, 9.5, 25, 50, 100].map((v) => `<button type="button" class="btn-ghost mono" data-ep-mb="${v}" style="font-size:11px">${v} MB</button>`).join("")}
+                <span class="muted-text mono" style="font-size:0.8519rem">MB</span>
+                ${[8, 9.5, 25, 50, 100].map((v) => `<button type="button" class="btn-ghost mono" data-ep-mb="${v}" style="font-size:0.8148rem">${v} MB</button>`).join("")}
               </div>` : ""}
           </div>
 
@@ -211,12 +211,12 @@ export function encodePanelHtml(prefix, hostObj, presetIds, fileInfo) {
                 <option value="vfr" ${o.fps_mode === "vfr" ? "selected" : ""}>${esc(tOr("enc.vfr", "Variable (VFR)"))}</option>
               </select>
             </div>
-          </div>` : isCopy ? `<p class="muted-text" style="margin:12px 0 0;font-size:12px">${esc(tOr("enc.copy_label", "Stream copy — video passes through untouched (instant, zero quality loss)."))}</p>` : ""}
+          </div>` : isCopy ? `<p class="muted-text" style="margin:12px 0 0;font-size:0.8889rem">${esc(tOr("enc.copy_label", "Stream copy — video passes through untouched (instant, zero quality loss)."))}</p>` : ""}
       `;
     }
 
     if (tab === "picture") {
-      if (isCopy) return `<p class="muted-text" style="margin:4px 0;font-size:12.4px">${esc(tOr("enc.copy_label", "Picture options are disabled in Stream Copy mode."))}</p>`;
+      if (isCopy) return `<p class="muted-text" style="margin:4px 0;font-size:0.9185rem">${esc(tOr("enc.copy_label", "Picture options are disabled in Stream Copy mode."))}</p>`;
       return `
         <div class="form-grid-2">
           <div>
@@ -280,7 +280,7 @@ export function encodePanelHtml(prefix, hostObj, presetIds, fileInfo) {
     }
 
     if (tab === "filters") {
-      if (isCopy) return `<p class="muted-text" style="margin:4px 0;font-size:12.4px">${esc(tOr("enc.copy_label", "Filters are disabled in Stream Copy mode."))}</p>`;
+      if (isCopy) return `<p class="muted-text" style="margin:4px 0;font-size:0.9185rem">${esc(tOr("enc.copy_label", "Filters are disabled in Stream Copy mode."))}</p>`;
       const fmtS = (v) => (v > 0 ? `+${v}` : String(v));
       return `
         <div class="form-grid-2">
@@ -307,8 +307,8 @@ export function encodePanelHtml(prefix, hostObj, presetIds, fileInfo) {
           ${[["brightness", "enc.brightness", "Brightness", -50, 50], ["contrast", "enc.contrast", "Contrast", -50, 50], ["saturation", "enc.saturation", "Saturation", -100, 100]].map(([k, lk, fb, lo, hi]) => `
             <div class="lut-sl-row">
               <div class="row-inline" style="justify-content:space-between;margin-bottom:4px">
-                <span class="muted-text" style="font-size:11.8px">${esc(tOr(lk, fb))}</span>
-                <span class="mono" id="${p}-fv-${k}" style="font-size:11.2px">${fmtS(o[k] || 0)}</span>
+                <span class="muted-text" style="font-size:0.8741rem">${esc(tOr(lk, fb))}</span>
+                <span class="mono" id="${p}-fv-${k}" style="font-size:0.8296rem">${fmtS(o[k] || 0)}</span>
               </div>
               <input type="range" class="range-slider" data-ep-sl="${k}" min="${lo}" max="${hi}" value="${o[k] || 0}" style="width:100%" />
             </div>`).join("")}
@@ -328,7 +328,7 @@ export function encodePanelHtml(prefix, hostObj, presetIds, fileInfo) {
             const parts = [`${tr.index + 1}.`, (tr.lang || "und").toUpperCase(), `${(tr.codec || "?").toUpperCase()} ${chLabel(tr.channels)}`.trim()];
             if (tr.title) parts.push(tr.title);
             return `<label class="ep-track-item"><input type="checkbox" class="dd-chk" data-ep-atr="${tr.index}" ${on ? "checked" : ""} /><span>${esc(parts.join("  ·  "))}</span></label>`;
-          }).join("") : `<span class="muted-text" style="font-size:12px">${esc(fileInfo ? tOr("enc.no_tracks", "No audio tracks found.") : tOr("enc.no_file_tracks", "Drop a video to pick individual tracks (all kept by default)."))}</span>`}
+          }).join("") : `<span class="muted-text" style="font-size:0.8889rem">${esc(fileInfo ? tOr("enc.no_tracks", "No audio tracks found.") : tOr("enc.no_file_tracks", "Drop a video to pick individual tracks (all kept by default)."))}</span>`}
         </div>
         <div class="form-grid-2">
           <div>
@@ -375,7 +375,7 @@ export function encodePanelHtml(prefix, hostObj, presetIds, fileInfo) {
             const parts = [`${tr.index + 1}.`, (tr.lang || "und").toUpperCase(), (tr.codec || "?").toUpperCase()];
             if (tr.title) parts.push(tr.title);
             return `<label class="ep-track-item"><input type="checkbox" class="dd-chk" data-ep-str="${tr.index}" ${on ? "checked" : ""} /><span>${esc(parts.join("  ·  "))}</span></label>`;
-          }).join("") : `<span class="muted-text" style="font-size:12px">${esc(fileInfo ? tOr("enc.no_tracks", "No subtitle tracks in file.") : tOr("enc.no_file_tracks", "Drop a video to choose subtitle tracks."))}</span>`}
+          }).join("") : `<span class="muted-text" style="font-size:0.8889rem">${esc(fileInfo ? tOr("enc.no_tracks", "No subtitle tracks in file.") : tOr("enc.no_file_tracks", "Drop a video to choose subtitle tracks."))}</span>`}
         </div>
         <span class="field-label">${esc(tOr("enc.sub_mode", "Subtitle mode"))}</span>
         <div class="segmented" data-seg-key="${p}-sm" style="margin-bottom:14px">
@@ -384,7 +384,7 @@ export function encodePanelHtml(prefix, hostObj, presetIds, fileInfo) {
         </div>
         <span class="field-label">${esc(tOr("enc.ext_subs", "External subtitle file (.srt / .ass / .vtt)"))}</span>
         <div class="row-inline" style="gap:8px">
-          <input type="text" id="${p}-extsub" class="line-input mono" readonly value="${esc(o.ext_subs || "")}" placeholder="${esc(tOr("enc.ext_none", "None selected"))}" style="flex:1;font-size:11.8px" />
+          <input type="text" id="${p}-extsub" class="line-input mono" readonly value="${esc(o.ext_subs || "")}" placeholder="${esc(tOr("enc.ext_none", "None selected"))}" style="flex:1;font-size:0.8741rem" />
           <button type="button" class="btn-tool" id="${p}-picksub">${iconSpan("plus", "xs")}<span>${esc(tOr("enc.ext_pick", "Add file"))}</span></button>
           ${o.ext_subs ? `<button type="button" class="icon-btn xs" id="${p}-clrsub" aria-label="Clear">${iconSpan("x", "xs")}</button>` : ""}
         </div>
@@ -400,7 +400,7 @@ export function encodePanelHtml(prefix, hostObj, presetIds, fileInfo) {
       </div>
       <div style="margin-bottom:14px">
         <label class="field-label" for="${p}-extra">${esc(tOr("enc.extra", "Extra FFmpeg flags"))}</label>
-        <input type="text" id="${p}-extra" class="line-input mono" value="${esc(o.extra || "")}" placeholder="-x264-params aq-mode=3  -metadata title=&quot;My Video&quot;" style="width:100%;font-size:12px" />
+        <input type="text" id="${p}-extra" class="line-input mono" value="${esc(o.extra || "")}" placeholder="-x264-params aq-mode=3  -metadata title=&quot;My Video&quot;" style="width:100%;font-size:0.8889rem" />
       </div>
       <div class="row-inline" style="gap:8px">
         <button type="button" class="btn-tool" id="${p}-showcmd"><span class="mono" style="opacity:0.75">&gt;_</span><span>${esc(tOr("enc.show_cmd", "Preview FFmpeg command"))}</span></button>
@@ -420,8 +420,8 @@ export function encodePanelHtml(prefix, hostObj, presetIds, fileInfo) {
             ${Object.keys(userPresets).sort().map((nm) => `<option value="user:${esc(nm)}" ${hostObj.advPreset === `user:${nm}` ? "selected" : ""}>★ ${esc(nm)}</option>`).join("")}
           </select>
         </div>
-        <button type="button" class="btn-ghost" id="${p}-psave" style="font-size:12px">${iconSpan("plus", "xs")} ${esc(tOr("enc.preset_save", "Save"))}</button>
-        ${(hostObj.advPreset || "").startsWith("user:") ? `<button type="button" class="btn-ghost" id="${p}-pdel" style="font-size:12px;color:#ff8f8f">${iconSpan("x", "xs")} ${esc(tOr("enc.preset_delete", "Delete"))}</button>` : ""}
+        <button type="button" class="btn-ghost" id="${p}-psave" style="font-size:0.8889rem">${iconSpan("plus", "xs")} ${esc(tOr("enc.preset_save", "Save"))}</button>
+        ${(hostObj.advPreset || "").startsWith("user:") ? `<button type="button" class="btn-ghost" id="${p}-pdel" style="font-size:0.8889rem;color:#ff8f8f">${iconSpan("x", "xs")} ${esc(tOr("enc.preset_delete", "Delete"))}</button>` : ""}
       </div>
 
       <div class="segmented compact-gap" data-seg-key="${p}-tabs" style="margin-bottom:18px">

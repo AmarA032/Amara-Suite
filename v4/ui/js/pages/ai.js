@@ -9,6 +9,7 @@
  *  - Magic Eraser (`17_erase.png` + `09_magic_eraser.webp`) — LaMa + interactive Canvas brush mask
  */
 import { fileToUrl, invoke, isTauri, pickFile, thumbUrl } from "../ipc.js";
+import { bindCompareView, compareViewHtml, computeUpscaleOutSize } from "../compare.js";
 import { audioCardSlotHtml, mountAudioCard } from "../waveform.js";
 import { shakeError, sounds } from "../feel.js";
 import {
@@ -23,8 +24,10 @@ import {
   executeToolJob,
   fileChipHtml,
   fmtBytes,
+  fmtDur,
   hooks,
   iconSpan,
+  logFileLoaded,
   pageHeaderHtml,
   pageWrapClass,
   primaryLabel,
@@ -36,18 +39,37 @@ import {
   toggleRowHtml,
 } from "../core.js";
 
+const CAP_COLORS = ["#FFFFFF", "#FFE14D", "#3DF57A", "#3CD3FF", "#FF5CA8", "#FF8A3D", "#FF4545", "#141414"];
+const CAP_DEFAULT = { anim: "pop", font: "Montserrat Black", size: 9, pos: 72, words: 3, color: "#FFFFFF", accent: "#FFE14D", outline: "thick", shadow: true, upper: true };
+let cachedCapFonts = null;
+let capPvTimer = 0;
+let capPvSeq = 0;
+
+function ensureCapFonts() {
+  if (cachedCapFonts) return;
+  cachedCapFonts = ["Montserrat Black", "Montserrat ExtraBold", "Montserrat Bold", "Amara Display Bold", "Impact", "Arial Black"];
+  invoke("cmd_caption_fonts").then((list) => {
+    if (Array.isArray(list) && list.length) {
+      cachedCapFonts = list;
+      if (state.activePage === "subtitles" && state.ai?.subtitles?.outMode === "shorts") {
+        hooks.renderPage();
+      }
+    }
+  }).catch(() => {});
+}
+
 function aiState() {
   if (!state.ai) {
     state.ai = {
       inv: null,
       downloadingModel: null,
       enhance: { file: null, cleanMode: "denoise", strength: "balanced", format: "wav", normalize: true, device: "auto", advOpen: false },
-      subtitles: { file: null, model: "whisper_small", lang: "auto", subLen: "natural", outMode: "srt", translate: false, useGpu: true, vad: false, alsoVtt: false, alsoTxt: false, prompt: "", audioTrack: 0, advOpen: false },
-      interpolate: { file: null, engine: "rife", model: "rife-v4.6", mult: 2, targetFps: 0, output: "h264", crf: 18, sensitivity: 15, gpu: "auto", uhd: "auto", frameFmt: "jpg", tta: false, cpuQuality: "balanced", advOpen: false },
-      upscale: { file: null, look: "natural", size: "2x", model: "auto", scale: 2, denoise: 50, denoiseCustom: false, grain: 0, grainCustom: false, imgFmt: "same", vcodec: "h264", speed: "quality", device: "auto", advOpen: false },
+      subtitles: { file: null, model: "whisper_small", lang: "auto", subLen: "natural", outMode: "srt", translate: false, useGpu: true, vad: false, alsoVtt: false, alsoTxt: false, prompt: "", audioTrack: 0, advOpen: false, cap: { ...CAP_DEFAULT }, capPvUrl: "", capPvKey: "" },
+      interpolate: { file: null, engine: "rife", model: "rife-v4.6", mult: 2, targetFps: 0, output: "h264", crf: 18, sensitivity: 15, gpu: "auto", uhd: "auto", frameFmt: "jpg", tta: false, stream: true, cpuQuality: "balanced", advOpen: false },
+      upscale: { file: null, look: "natural", size: "2x", model: "auto", scale: 2, denoise: 50, denoiseCustom: false, grain: 0, grainCustom: false, imgFmt: "same", vcodec: "h264", speed: "quality", device: "auto", advOpen: false, pvTime: 0, pvBefore: "", pvAfter: "", pvBusy: false, pvPath: "", pvStrip: [] },
       vocals: { file: null, stems: "2", aiModel: "vocals", saveWhich: "both", format: "wav", best: false, karaoke: false, device: "auto", advOpen: false },
-      bgremove: { file: null, method: "ai", model: "silueta", vmodel: "rvm", bgMode: "transparent", bgColor: "#ffffff", keyColor: "#00ff00", similarity: 30, blend: 10, device: "auto", vfmt: "mov", advOpen: false },
-      erase: { file: null, brushSize: 36, mode: "paint", outFmt: "same", strokes: [], loadedImg: null },
+      bgremove: { file: null, method: "ai", model: "silueta", vmodel: "rvm", bgMode: "transparent", bgColor: "#ffffff", keyColor: "#00ff00", similarity: 30, blend: 10, device: "auto", vfmt: "mov", advOpen: false, pvBefore: "", pvAfter: "", pvBusy: false, pvPath: "" },
+      erase: { file: null, brushSize: 36, mode: "paint", outFmt: "same", strokes: [], loadedImg: null, pvBefore: "", pvAfter: "", pvBusy: false },
     };
   }
   return state.ai;
@@ -61,9 +83,18 @@ export function loadFileIntoAi(pageId, info) {
   if ((pageId === "upscale" || pageId === "bgremove") && info.kind !== "video" && info.kind !== "image") return false;
   if (pageId === "erase" && info.kind !== "image") return false;
   ai[pageId].file = info;
-  if (pageId === "erase") {
+  if (pageId === "upscale") {
+    ai.upscale.pvBefore = ""; ai.upscale.pvAfter = ""; ai.upscale.pvStrip = []; ai.upscale.pvPath = "";
+    ai.upscale.pvTime = info.kind === "video" && info.duration > 0 ? Number((info.duration * 0.1).toFixed(2)) : 0;
+  } else if (pageId === "bgremove") {
+    ai.bgremove.pvBefore = ""; ai.bgremove.pvAfter = ""; ai.bgremove.pvPath = "";
+  } else if (pageId === "subtitles") {
+    ai.subtitles.capPvKey = "";
+  } else if (pageId === "erase") {
     ai.erase.strokes = [];
     ai.erase.loadedImg = null;
+    ai.erase.pvBefore = "";
+    ai.erase.pvAfter = "";
     if (isTauri()) {
       const img = new Image();
       img.onload = () => { ai.erase.loadedImg = img; redrawEraseCanvas(); };
@@ -91,33 +122,20 @@ async function pickSingle(exts) {
   return invoke("cmd_probe_media", { path: p });
 }
 
+/** Exact v3 minimal model cleanup button (`× Delete AI models`) — no bulky model card lists. */
 function modelListHtml(toolId) {
   const inv = aiState().inv;
-  if (!inv) return `<p class="muted-text" style="font-size:11.5px;margin:0">Scanning local AI models…</p>`;
+  if (!inv) return "";
   const list = (inv.models || []).filter((m) => m.tool === toolId);
-  if (!list.length) return "";
-  const dlId = aiState().downloadingModel;
+  const installed = list.filter((m) => m.installed);
+  if (!installed.length) return "";
+  const used = installed.reduce((acc, m) => acc + Number(m.size_bytes || 0), 0);
+  const sizeNote = used > 0 ? ` (${fmtBytes(used)})` : "";
   return `
-    <div style="display:flex;flex-direction:column;gap:6px">
-      ${list
-        .map(
-          (m) => `
-        <div class="batch-row">
-          <div style="min-width:0">
-            <span style="font-weight:500;font-size:12.5px">${esc(m.label)}</span>
-            <span class="muted-text mono" style="font-size:11px;margin-inline-start:8px">${esc(fmtBytes(m.size_bytes))}</span>
-          </div>
-          ${
-            m.installed
-              ? `<div class="row-inline" style="gap:6px">
-                   <span class="status-ok mono" style="font-size:11px">ready</span>
-                   <button type="button" class="btn-ghost" data-del-model="${esc(m.id)}" style="font-size:11px;padding:2px 6px">Delete</button>
-                 </div>`
-              : `<button type="button" class="btn-outline" data-dl-model="${esc(m.id)}" ${dlId ? "disabled" : ""} style="padding:4px 10px;font-size:11.5px">${dlId === m.id ? "Downloading…" : "Download"}</button>`
-          }
-        </div>`
-        )
-        .join("")}
+    <div class="row-inline" style="margin-top:8px;justify-content:flex-start">
+      <button type="button" class="btn-ghost" data-del-tool-models="${esc(toolId)}" style="font-size:0.86rem;color:var(--muted)">
+        ${iconSpan("x", "xs")}<span>${esc(tOr("ai.remove", "Delete AI models"))}${esc(sizeNote)}</span>
+      </button>
     </div>`;
 }
 
@@ -142,8 +160,30 @@ function bindModelActions(ws) {
   });
   ws.querySelectorAll("[data-del-model]").forEach((b) => {
     b.addEventListener("click", async () => {
+      if (!window.confirm(tOr("ai.remove_confirm", "Delete cached AI models? They will re-download automatically on next use."))) return;
       await invoke("cmd_delete_model", { modelId: b.dataset.delModel }).catch((e) => showToast(String(e)));
       sounds.click();
+      showToast(tOr("ai.removed", "AI models deleted."));
+      await refreshAiInventory(true);
+    });
+  });
+  ws.querySelectorAll("[data-del-tool-models]").forEach((b) => {
+    b.addEventListener("click", async () => {
+      if (!window.confirm(tOr("ai.remove_confirm", "Delete cached AI models? They will re-download automatically on next use."))) return;
+      const freed = await invoke("cmd_delete_all_models", { tool: b.dataset.delToolModels }).catch((e) => { showToast(String(e)); return null; });
+      if (freed != null) {
+        sounds.click();
+        showToast(`${tOr("ai.removed", "AI models deleted.")}${freed > 0 ? ` (${fmtBytes(freed)})` : ""}`);
+        await refreshAiInventory(true);
+      }
+    });
+  });
+  ws.querySelectorAll("[data-remove-rife]").forEach((b) => {
+    b.addEventListener("click", async () => {
+      if (!window.confirm(tOr("rife.remove_confirm", "Remove RIFE Vulkan files?"))) return;
+      await invoke("cmd_remove_rife").catch((e) => showToast(String(e)));
+      sounds.click();
+      showToast(tOr("rife.removed", "RIFE removed."));
       await refreshAiInventory(true);
     });
   });
@@ -175,15 +215,15 @@ export function renderInterpolate(ws) {
           <button type="button" class="seg-btn" data-ie="cpu" aria-pressed="${ip.engine === "cpu"}">Basic (CPU)</button>
         </div>
         <div class="row-inline" style="justify-content:space-between">
-          <span class="muted-text" style="font-size:12.2px">${
+          <span class="muted-text" style="font-size:0.9037rem">${
             rifeOk
-              ? `RIFE Vulkan ready (${(inv.rife_models || ["rife-v4.6"]).join(", ")})`
-              : "RIFE isn't installed yet (~22 MB). Much higher quality than basic mode."
+              ? esc(t("rife.installed", { gpu: "Vulkan" }) !== "rife.installed" ? t("rife.installed", { gpu: "Vulkan" }) : `RIFE ready · Vulkan (${(inv.rife_models || ["rife-v4.6"]).join(", ")})`)
+              : esc(tOr("rife.missing", "RIFE isn't installed yet (~22 MB). Much higher quality than basic mode.").replace("{mb}", "22"))
           }</span>
           ${
             rifeOk
-              ? `<span class="status-ok mono" style="font-size:11.5px">GPU ready</span>`
-              : `<button type="button" class="btn-ghost" id="ip-info" style="font-size:12px">${iconSpan("download", "xs")}<span>Download RIFE</span></button>`
+              ? (!slot.running ? `<button type="button" class="btn-ghost" data-remove-rife style="font-size:0.8519rem;color:var(--muted)">${iconSpan("x", "xs")}<span>${esc(tOr("rife.remove", "Remove RIFE"))}</span></button>` : "")
+              : `<button type="button" class="btn-ghost" id="ip-info" style="font-size:0.8889rem">${iconSpan("download", "xs")}<span>Download RIFE</span></button>`
           }
         </div>
       </div>
@@ -217,14 +257,14 @@ export function renderInterpolate(ws) {
           <span class="field-label">${esc(tOr("interp.quality", "Quality"))}</span>
           <div class="row-inline" style="gap:20px">
             <input type="range" id="ip-crf" class="range-slider" min="10" max="32" value="${ip.crf}" style="flex:0 1 320px" />
-            <span class="muted-text mono" id="ip-crfv" style="font-size:12.2px">CRF ${ip.crf}</span>
-          </div>` : `<p class="muted-text" style="margin:0;font-size:11.8px">ProRes 422 HQ uses constant visually lossless bitrate (no CRF).</p>`}
+            <span class="muted-text mono" id="ip-crfv" style="font-size:0.9037rem">CRF ${ip.crf}</span>
+          </div>` : `<p class="muted-text" style="margin:0;font-size:0.8741rem">ProRes 422 HQ uses constant visually lossless bitrate (no CRF).</p>`}
 
         ${f ? (() => {
           const sf = f.fps > 1 ? f.fps : 30;
           const tf = ip.targetFps > 0 ? ip.targetFps : Math.min(240, Math.round(sf * ip.mult));
           const estF = f.duration > 0 ? Math.round(f.duration * tf) : 0;
-          return `<p class="muted-text mono" style="margin:12px 0 0;font-size:11.6px">${sf.toFixed(1).replace(/\.0$/, "")} fps → ${tf} fps${estF ? ` · ~${estF.toLocaleString()} frames` : ""}</p>`;
+          return `<p class="muted-text mono" style="margin:12px 0 0;font-size:0.8593rem">${sf.toFixed(1).replace(/\.0$/, "")} fps → ${tf} fps${estF ? ` · ~${estF.toLocaleString()} frames` : ""}</p>`;
         })() : ""}
 
         ${advDetailsHtml(
@@ -267,11 +307,14 @@ export function renderInterpolate(ws) {
             <div style="margin-bottom:14px">
               <div class="row-inline" style="justify-content:space-between;max-width:380px;margin-bottom:4px">
                 <span class="field-label" style="margin:0">${esc(tOr("interp.sens", "Scene cut sensitivity"))}</span>
-                <span class="mono muted-text" id="ip-sensv" style="font-size:11.6px">${ip.sensitivity === 0 ? esc(tOr("interp.sens_off", "Off")) : `${ip.sensitivity}%`}</span>
+                <span class="mono muted-text" id="ip-sensv" style="font-size:0.8593rem">${ip.sensitivity === 0 ? esc(tOr("interp.sens_off", "Off")) : `${ip.sensitivity}%`}</span>
               </div>
               <input type="range" id="ip-sens" class="range-slider" min="0" max="100" value="${ip.sensitivity}" style="max-width:380px;width:100%" />
             </div>
             <div class="v3-toggle-stack">
+              <div title="${esc(tOr("interp.h.stream", "Each generated frame is encoded and deleted right away, so the video is ready when RIFE finishes and temporary files stay small even at 10×."))}">
+                ${toggleRowHtml("ip-stream", tOr("interp.stream", "Encode while frames are generated (faster, far less disk)"), ip.stream !== false)}
+              </div>
               ${toggleRowHtml("ip-tta", tOr("interp.tta", "TTA quality ensemble (-x · sharper, ~2× slower)"), Boolean(ip.tta))}
             </div>
           ` : `
@@ -300,7 +343,7 @@ export function renderInterpolate(ws) {
   const dropEl = document.getElementById("ip-drop");
   dropEl.addEventListener("click", async () => {
     const info = await pickSingle(VIDEO_EXTS);
-    if (info) { ip.file = info; sounds.drop(); hooks.renderPage(); }
+    if (info) { ip.file = info; logFileLoaded("interpolate", info); sounds.drop(); hooks.renderPage(); }
   });
   document.getElementById("ip-clr")?.addEventListener("click", () => { ip.file = null; hooks.renderPage(); });
   ws.querySelectorAll("[data-ie]").forEach((b) => b.addEventListener("click", () => { ip.engine = b.dataset.ie; sounds.click(); hooks.renderPage(); }));
@@ -323,6 +366,7 @@ export function renderInterpolate(ws) {
     const el = document.getElementById("ip-sensv");
     if (el) el.textContent = ip.sensitivity === 0 ? tOr("interp.sens_off", "Off") : `${ip.sensitivity}%`;
   });
+  document.getElementById("ip-stream")?.addEventListener("click", () => { ip.stream = ip.stream === false; ip.advOpen = true; sounds.toggle(ip.stream); hooks.renderPage(); });
   document.getElementById("ip-tta")?.addEventListener("click", () => { ip.tta = !ip.tta; ip.advOpen = true; sounds.toggle(ip.tta); hooks.renderPage(); });
   document.getElementById("ip-info")?.addEventListener("click", () => showToast("Place rife-ncnn-vulkan in %APPDATA%\\AmaraSuite\\rife"));
   document.getElementById("ip-go").addEventListener("click", () => {
@@ -335,6 +379,7 @@ export function renderInterpolate(ws) {
         output: ip.output, crf: ip.crf,
         gpu: ip.gpu === "auto" ? null : Number(ip.gpu),
         uhd: ip.uhd, frame_fmt: ip.frameFmt, tta: Boolean(ip.tta),
+        stream: ip.stream !== false,
         sensitivity: ip.sensitivity, cpu_quality: ip.cpuQuality,
       },
     }));
@@ -360,17 +405,22 @@ export function renderUpscale(ws) {
     ["detail", "Detail", "up_x4plus", "Maximum micro-texture sharpness via Real-ESRGAN x4plus (heavier on GPU)."],
   ];
   const sizes = [
-    ["2x", 2],
-    ["3x", 3],
-    ["4x", 4],
-    ["1080p", 2],
-    ["1440p", 2],
-    ["4K", 4],
+    ["2x", 2, "2x"],
+    ["3x", 3, "3x"],
+    ["4x", 4, "4x"],
+    ["1080p", 2, "1080"],
+    ["1440p", 2, "1440"],
+    ["4K", 4, "2160"],
   ];
   const curLook = looks.find((x) => x[0] === u.look) || looks[0];
+  const curSzDef = sizes.find((x) => x[0] === u.size) || sizes[0];
+  const outDim = f && f.width > 0 && f.height > 0 ? computeUpscaleOutSize(f.width, f.height, curSzDef[2]) : null;
+  const sizeHint = outDim ? `${f.width}×${f.height} → ${outDim.w2}×${outDim.h2}` : "";
+  const upInstalled = Boolean(aiState().inv?.models?.some((m) => m.tool === "upscale" && m.installed));
+  const upBeforeSrc = u.pvBefore || (f && f.kind === "image" && isTauri() ? (thumbUrl(f.path, 1200) || fileToUrl(f.path)) : "");
 
   ws.innerHTML = `
-    <div class="${pageWrapClass()}">
+    <div class="${pageWrapClass("wide-wrap")}">
       ${pageHeaderHtml("upscale", { presets: true })}
 
       ${dropZoneHtml({ id: "up-drop", demo: "upscale", multiple: true, exts: "MP4, MKV, MOV, WEBM, AVI +19", slim: Boolean(f) })}
@@ -383,13 +433,14 @@ export function renderUpscale(ws) {
             ${looks.map(([k, lbl]) => `<button type="button" class="seg-btn" data-ul="${k}" aria-pressed="${u.look === k}">${esc(lbl)}</button>`).join("")}
           </div>
         </div>
-        <p class="muted-text" style="margin:0 0 18px;font-size:12.2px">${esc(curLook[3])}</p>
+        <p class="muted-text" style="margin:0 0 18px;font-size:0.9037rem">${esc(curLook[3])}</p>
 
-        <div class="inline-seg-row">
+        <div class="inline-seg-row" style="flex-wrap:wrap">
           <span class="inline-lbl">${esc(tOr("up.size", "Size"))}</span>
           <div class="segmented" data-seg-key="up-sz">
             ${sizes.map(([k]) => `<button type="button" class="seg-btn" data-us="${k}" aria-pressed="${u.size === k}">${esc(k.replace("x", "×"))}</button>`).join("")}
           </div>
+          ${sizeHint ? `<span class="size-hint-inline" id="up-szhint">${esc(sizeHint)}</span>` : ""}
         </div>
 
         ${advDetailsHtml(
@@ -441,15 +492,15 @@ export function renderUpscale(ws) {
           <div class="lut-sliders" style="margin-bottom:14px">
             <div class="lut-sl-row">
               <div class="row-inline" style="justify-content:space-between;margin-bottom:4px">
-                <span class="muted-text" style="font-size:11.8px">${esc(tOr("up.denoise", "Denoise strength (wdn blend)"))}</span>
-                <span class="mono" id="up-dnv" style="font-size:11.2px">${u.denoise ?? 50}%</span>
+                <span class="muted-text" style="font-size:0.8741rem">${esc(tOr("up.denoise", "Denoise strength (wdn blend)"))}</span>
+                <span class="mono" id="up-dnv" style="font-size:0.8296rem">${u.denoise ?? 50}%</span>
               </div>
               <input type="range" id="up-dn" class="range-slider" min="0" max="100" value="${u.denoise ?? 50}" style="width:100%" />
             </div>
             <div class="lut-sl-row">
               <div class="row-inline" style="justify-content:space-between;margin-bottom:4px">
-                <span class="muted-text" style="font-size:11.8px">${esc(tOr("up.grain", "Film grain"))}</span>
-                <span class="mono" id="up-grv" style="font-size:11.2px">${u.grain ?? 0}</span>
+                <span class="muted-text" style="font-size:0.8741rem">${esc(tOr("up.grain", "Film grain"))}</span>
+                <span class="mono" id="up-grv" style="font-size:0.8296rem">${u.grain ?? 0}</span>
               </div>
               <input type="range" id="up-gr" class="range-slider" min="0" max="15" value="${u.grain ?? 0}" style="width:100%" />
             </div>
@@ -458,8 +509,38 @@ export function renderUpscale(ws) {
           Boolean(u.advOpen)
         )}
 
-        <p class="muted-text" style="margin:14px 0 0;font-size:12px">The AI model downloads once on first use (9.3 MB). After that it works offline.</p>
+        <p class="muted-text" style="margin:14px 0 0;font-size:0.8889rem">${
+          upInstalled
+            ? esc(tOr("ai.model_ready", "AI model ready. Runs on your graphics card when possible, otherwise on the processor."))
+            : esc(tOr("ai.model_need", "The AI model downloads once on first use (9.3 MB). After that it works offline.").replace("{size}", "9.3 MB"))
+        }</p>
       </div>
+
+      ${f ? `
+        <div class="card" id="up-pv-card">
+          <div class="row-inline" style="justify-content:space-between;margin-bottom:12px">
+            <div>
+              <span class="field-label" style="margin:0">${esc(tOr("common.preview", "Preview"))}</span>
+              <span class="muted-text" style="display:block;font-size:0.82rem;margin-top:2px;opacity:0.75">${esc(tOr("up.preview_hint", "Scroll to zoom (1×–8×), double-click to fit"))}</span>
+            </div>
+            <div class="row-inline" style="gap:10px">
+              ${f.kind === "video" && f.duration > 0 ? `<span class="muted-text mono" id="up-pv-ts" style="font-size:0.82rem">${esc(fmtDur(u.pvTime || 0))} / ${esc(fmtDur(f.duration))}</span>` : ""}
+              <button type="button" class="btn-outline" id="up-pv-btn" ${u.pvBusy || slot.running ? "disabled" : ""}>${iconSpan("scan-eye", "sm")}<span>${esc(u.pvBusy ? tOr("cmp.rendering", "Rendering…") : tOr("common.preview", "Preview"))}</span></button>
+            </div>
+          </div>
+          ${compareViewHtml("up-cmp", {
+            beforeUrl: upBeforeSrc,
+            afterUrl: u.pvAfter || "",
+            height: 360,
+            busy: Boolean(u.pvBusy),
+            emptyText: tOr("up.pv_empty", "Click Preview to run AI upscale on this frame"),
+          })}
+          ${f.kind === "video" && f.duration > 0.2 ? `
+            <div class="scrubber-strip" id="up-scrub" title="${esc(tOr("up.scrub_tip", "Click or drag to pick a video frame"))}">
+              ${(u.pvStrip || []).map((url) => `<img src="${esc(url)}" alt="" />`).join("")}
+              <div class="scrubber-head" id="up-scrub-head" style="left:${((Math.min(u.pvTime || 0, f.duration) / f.duration) * 100).toFixed(2)}%"></div>
+            </div>` : ""}
+        </div>` : ""}
 
       <div class="page-primary-row" data-morph="primary">
         <button type="button" class="btn-primary" id="up-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(t("up.start")))}</button>
@@ -473,9 +554,76 @@ export function renderUpscale(ws) {
   const dropEl = document.getElementById("up-drop");
   dropEl.addEventListener("click", async () => {
     const info = await pickSingle([...IMG_EDIT_EXTS, ...VIDEO_EXTS]);
-    if (info) { u.file = info; sounds.drop(); hooks.renderPage(); }
+    if (info) { loadFileIntoAi("upscale", info); logFileLoaded("upscale", info); sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("up-clr")?.addEventListener("click", () => { u.file = null; hooks.renderPage(); });
+  document.getElementById("up-clr")?.addEventListener("click", () => {
+    u.file = null; u.pvBefore = ""; u.pvAfter = ""; u.pvStrip = []; u.pvPath = ""; hooks.renderPage();
+  });
+  if (f) {
+    const cmp = bindCompareView(ws, "up-cmp");
+    if (f.kind === "video" && u.pvPath !== f.path) {
+      u.pvPath = f.path;
+      const grabT = u.pvTime || (f.duration > 0 ? f.duration * 0.1 : 0);
+      invoke("cmd_grab_frame", { path: f.path, timeSec: grabT, maxW: 960 }).then((url) => {
+        if (u.file?.path === f.path && url) { u.pvBefore = url; if (state.activePage === "upscale") hooks.renderPage(); }
+      }).catch(() => {});
+      if (f.duration > 0.2) {
+        invoke("cmd_grab_filmstrip", { path: f.path, count: 12, thumbW: 112 }).then((arr) => {
+          if (u.file?.path === f.path && Array.isArray(arr) && arr.length) { u.pvStrip = arr; if (state.activePage === "upscale") hooks.renderPage(); }
+        }).catch(() => {});
+      }
+    }
+    const scrub = document.getElementById("up-scrub");
+    if (scrub && f.kind === "video" && f.duration > 0.2) {
+      const seekAt = (clientX, fetchFrame) => {
+        const r = scrub.getBoundingClientRect();
+        const frac = Math.max(0, Math.min(1, (clientX - r.left) / Math.max(1, r.width)));
+        u.pvTime = Number((frac * f.duration).toFixed(2));
+        const hd = document.getElementById("up-scrub-head");
+        if (hd) hd.style.left = `${(frac * 100).toFixed(2)}%`;
+        const tsEl = document.getElementById("up-pv-ts");
+        if (tsEl) tsEl.textContent = `${fmtDur(u.pvTime)} / ${fmtDur(f.duration)}`;
+        if (fetchFrame) {
+          invoke("cmd_grab_frame", { path: f.path, timeSec: u.pvTime, maxW: 960 }).then((url) => {
+            if (u.file?.path === f.path && url) { u.pvBefore = url; u.pvAfter = ""; if (state.activePage === "upscale") hooks.renderPage(); }
+          }).catch(() => {});
+        }
+      };
+      let dragging = false;
+      scrub.addEventListener("pointerdown", (e) => { dragging = true; scrub.setPointerCapture?.(e.pointerId); seekAt(e.clientX, false); });
+      scrub.addEventListener("pointermove", (e) => { if (dragging) seekAt(e.clientX, false); });
+      scrub.addEventListener("pointerup", (e) => { if (dragging) { dragging = false; seekAt(e.clientX, true); } });
+    }
+    document.getElementById("up-pv-btn")?.addEventListener("click", async () => {
+      if (u.pvBusy || !u.file) return;
+      u.pvBusy = true;
+      cmp?.setBusy(true, tOr("cmp.rendering", "Rendering preview…"));
+      const btn = document.getElementById("up-pv-btn");
+      if (btn) btn.disabled = true;
+      sounds.click();
+      try {
+        const effModel = u.model === "auto" ? (curLook[2] || "up_general") : u.model;
+        const res = await invoke("cmd_preview_onnx", {
+          timeSec: u.pvTime || 0,
+          req: {
+            job_id: "pv", tool: "upscale", path: u.file.path, model: effModel, scale: u.scale, preset: u.look,
+            denoise: u.denoiseCustom ? (u.denoise / 100) : null,
+            grain: u.grainCustom ? u.grain : null,
+            out_fmt: "png", vcodec: "h264", speed: u.speed || "quality", device: u.device || "auto",
+          },
+        });
+        if (res?.after_url) {
+          u.pvBefore = res.before_url || u.pvBefore;
+          u.pvAfter = res.after_url;
+        }
+      } catch (err) {
+        showToast(String(err));
+      } finally {
+        u.pvBusy = false;
+        if (state.activePage === "upscale") hooks.renderPage();
+      }
+    });
+  }
   const lookDefaults = { natural: [50, 0], cinematic: [70, 5], anime: [100, 0], grain: [0, 7], detail: [60, 0] };
   ws.querySelector("details.adv-details")?.addEventListener("toggle", (e) => { u.advOpen = e.target.open; });
   ws.querySelectorAll("[data-ul]").forEach((b) => {
@@ -562,17 +710,17 @@ export function renderSubtitles(ws) {
       <div class="card" style="padding:18px 26px">
         <span class="field-label" style="margin-bottom:6px">${esc(tOr("sub.engine", "Speech engine"))}</span>
         <div class="row-inline" style="justify-content:space-between">
-          <span class="muted-text" style="font-size:12.4px">${
+          <span class="muted-text" style="font-size:0.9185rem">${
             inv?.whisper_cuda
-              ? "whisper.cpp ready · NVIDIA CUDA GPU acceleration active."
+              ? esc(tOr("sub.eng.cuda", "whisper.cpp ready · NVIDIA CUDA acceleration."))
               : inv?.whisper_cpu
-                ? "whisper.cpp ready (CPU mode)."
-                : "Not downloaded yet (~4 MB). It downloads by itself on first use."
+                ? esc(tOr("sub.eng.cpu", "whisper.cpp ready (CPU)."))
+                : esc(tOr("sub.eng.missing", "Not downloaded yet (~4 MB). Downloads automatically on first use."))
           }</span>
           ${
-            inv?.whisper_cuda
-              ? `<span class="status-ok mono" style="font-size:11.5px">CUDA ready</span>`
-              : `<span class="muted-text" style="font-size:12px">${iconSpan("download", "xs")} Add NVIDIA GPU acceleration (~280 MB)</span>`
+            !inv?.whisper_cuda
+              ? `<span class="muted-text" style="font-size:0.86rem;opacity:0.8">${iconSpan("download", "xs")} Add NVIDIA GPU acceleration (~280 MB)</span>`
+              : ""
           }
         </div>
       </div>
@@ -594,9 +742,9 @@ export function renderSubtitles(ws) {
               ${langs.map(([k, lbl]) => `<option value="${k}" ${s.lang === k ? "selected" : ""}>${esc(lbl)}</option>`).join("")}
             </select>
           </div>
-          <div>
+          <div style="${s.outMode === "shorts" ? "opacity:0.45" : ""}">
             <label class="field-label" for="sub-len">${esc(tOr("sub.length", "Subtitle length"))}</label>
-            <select id="sub-len" class="line-select" style="width:100%">
+            <select id="sub-len" class="line-select" style="width:100%" ${s.outMode === "shorts" ? "disabled" : ""}>
               <option value="natural" ${s.subLen === "natural" ? "selected" : ""}>${esc(tOr("sub.len.natural", "Natural sentences"))}</option>
               <option value="short" ${s.subLen === "short" ? "selected" : ""}>${esc(tOr("sub.len.short", "Short (Reels / Shorts)"))}</option>
               <option value="word" ${s.subLen === "word" ? "selected" : ""}>${esc(tOr("sub.len.word", "Word by word"))}</option>
@@ -608,6 +756,7 @@ export function renderSubtitles(ws) {
               <option value="srt" ${s.outMode === "srt" ? "selected" : ""}>${esc(tOr("sub.embed.none", "Subtitle file only (SRT)"))}</option>
               <option value="soft" ${s.outMode === "soft" ? "selected" : ""}>${esc(tOr("sub.embed.soft", "Embed soft subtitle track (MKV)"))}</option>
               <option value="burn" ${s.outMode === "burn" ? "selected" : ""}>${esc(tOr("sub.embed.burn", "Burn into video (MP4)"))}</option>
+              <option value="shorts" ${s.outMode === "shorts" ? "selected" : ""}>${esc(tOr("sub.embed.shorts", "Burned in, Shorts style (animated)"))}</option>
               <option value="vtt" ${s.outMode === "vtt" ? "selected" : ""}>WebVTT file (VTT)</option>
               <option value="txt" ${s.outMode === "txt" ? "selected" : ""}>Plain transcript (TXT)</option>
             </select>
@@ -621,7 +770,7 @@ export function renderSubtitles(ws) {
             </div>` : ""}
         </div>
 
-        <p class="muted-text" style="margin:16px 0 12px;font-size:12px">This model downloads on first use (${sizeLabels[s.model] || "181.3 MB"}).</p>
+        <p class="muted-text" style="margin:16px 0 12px;font-size:0.8889rem">This model downloads on first use (${sizeLabels[s.model] || "181.3 MB"}).</p>
 
         ${toggleRowHtml("sub-tr", tOr("sub.translate", "Translate to English"), s.translate)}
 
@@ -650,6 +799,102 @@ export function renderSubtitles(ws) {
         )}
       </div>
 
+      ${s.outMode === "shorts" ? (() => {
+        ensureCapFonts();
+        const cap = s.cap || (s.cap = { ...CAP_DEFAULT });
+        const anims = [
+          ["pop", tOr("cap.a.pop", "Pop")],
+          ["bounce", tOr("cap.a.bounce", "Bounce")],
+          ["karaoke", tOr("cap.a.karaoke", "Karaoke")],
+          ["typewriter", tOr("cap.a.typewriter", "Typewriter")],
+          ["slide", tOr("cap.a.slide", "Slide in")],
+          ["none", tOr("cap.a.none", "Static")],
+        ];
+        const outlines = [
+          ["none", tOr("cap.o.none", "None")],
+          ["thin", tOr("cap.o.thin", "Thin")],
+          ["thick", tOr("cap.o.thick", "Thick")],
+          ["box", tOr("cap.o.box", "Box")],
+        ];
+        const flist = cachedCapFonts || ["Montserrat Black", "Montserrat ExtraBold", "Montserrat Bold", "Amara Display Bold"];
+        return `
+        <div class="card adv-panel-enter" id="sub-cap-card">
+          <h2 class="section-title">${esc(tOr("cap.title", "Shorts caption style"))}</h2>
+          <div class="cap-layout">
+            <div>
+              <span class="field-label">${esc(tOr("cap.anim", "Animation"))}</span>
+              <div class="segmented" data-seg-key="cap-anim" style="margin-bottom:16px">
+                ${anims.map(([k, lbl]) => `<button type="button" class="seg-btn" data-canim="${k}" aria-pressed="${cap.anim === k}">${esc(lbl)}</button>`).join("")}
+              </div>
+
+              <div class="form-grid-2" style="margin-bottom:16px">
+                <div>
+                  <label class="field-label" for="cap-font">${esc(tOr("cap.font", "Font"))}</label>
+                  <select id="cap-font" class="line-select" style="width:100%">
+                    ${flist.map((fn) => `<option value="${esc(fn)}" ${cap.font === fn ? "selected" : ""}>${esc(fn)}</option>`).join("")}
+                  </select>
+                </div>
+                <div>
+                  <span class="field-label">${esc(tOr("cap.words", "Words per line"))}</span>
+                  <div class="segmented compact-gap" data-seg-key="cap-words" style="margin-bottom:0">
+                    ${[1, 2, 3, 4].map((n) => `<button type="button" class="seg-btn" data-cw="${n}" aria-pressed="${Number(cap.words) === n}">${n}</button>`).join("")}
+                  </div>
+                </div>
+              </div>
+
+              <div class="form-grid-2" style="margin-bottom:16px">
+                <div>
+                  <div class="row-inline" style="justify-content:space-between;margin-bottom:4px">
+                    <span class="field-label" style="margin:0">${esc(tOr("cap.size", "Text size"))}</span>
+                    <span class="mono muted-text" id="cap-szv" style="font-size:0.84rem">${cap.size}%</span>
+                  </div>
+                  <input type="range" id="cap-size" class="range-slider" min="5" max="16" value="${cap.size}" style="width:100%" />
+                </div>
+                <div>
+                  <div class="row-inline" style="justify-content:space-between;margin-bottom:4px">
+                    <span class="field-label" style="margin:0">${esc(tOr("cap.pos", "Vertical position"))}</span>
+                    <span class="mono muted-text" id="cap-posv" style="font-size:0.84rem">${cap.pos}%</span>
+                  </div>
+                  <input type="range" id="cap-pos" class="range-slider" min="10" max="90" value="${cap.pos}" style="width:100%" />
+                </div>
+              </div>
+
+              <span class="field-label">${esc(tOr("cap.outline", "Outline"))}</span>
+              <div class="segmented" data-seg-key="cap-out" style="margin-bottom:16px">
+                ${outlines.map(([k, lbl]) => `<button type="button" class="seg-btn" data-cout="${k}" aria-pressed="${cap.outline === k}">${esc(lbl)}</button>`).join("")}
+              </div>
+
+              <div class="form-grid-2" style="margin-bottom:16px">
+                <div>
+                  <span class="field-label">${esc(tOr("cap.color", "Text color"))}</span>
+                  <div class="swatch-row">
+                    ${CAP_COLORS.map((hex) => `<button type="button" class="swatch-btn" data-ccol="${hex}" aria-pressed="${cap.color.toUpperCase() === hex}" style="background:${hex}" title="${hex}"></button>`).join("")}
+                  </div>
+                </div>
+                <div>
+                  <span class="field-label">${esc(tOr("cap.accent", "Spoken word highlight"))}</span>
+                  <div class="swatch-row">
+                    ${CAP_COLORS.map((hex) => `<button type="button" class="swatch-btn" data-cacc="${hex}" aria-pressed="${cap.accent.toUpperCase() === hex}" style="background:${hex}" title="${hex}"></button>`).join("")}
+                  </div>
+                </div>
+              </div>
+
+              <div class="row-inline" style="gap:24px;flex-wrap:wrap">
+                ${toggleRowHtml("cap-shadow", tOr("cap.shadow", "Drop shadow"), cap.shadow !== false)}
+                ${toggleRowHtml("cap-upper", tOr("cap.upper", "UPPERCASE"), cap.upper !== false)}
+              </div>
+            </div>
+
+            <div>
+              <span class="field-label">${esc(tOr("common.preview", "Preview"))}</span>
+              <div class="cap-preview-box" id="cap-pv-box">
+                ${s.capPvUrl ? `<img id="cap-pv-img" src="${esc(s.capPvUrl)}" alt="Shorts caption preview" />` : `<span class="muted-text" id="cap-pv-ph" style="font-size:0.82rem;opacity:0.7">${esc(tOr("cmp.rendering", "Rendering preview…"))}</span>`}
+              </div>
+            </div>
+          </div>
+        </div>`;
+      })() : ""}
+
       <div class="page-primary-row" data-morph="primary">
         <button type="button" class="btn-primary" id="sub-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(t("sub.start")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-subtitles">${esc(t("job.cancel"))}</button>` : ""}
@@ -662,13 +907,64 @@ export function renderSubtitles(ws) {
   const dropEl = document.getElementById("sub-drop");
   dropEl.addEventListener("click", async () => {
     const info = await pickSingle([...VIDEO_EXTS, ...AUDIO_EXTS]);
-    if (info) { s.file = info; sounds.drop(); hooks.renderPage(); }
+    if (info) { s.file = info; s.capPvKey = ""; logFileLoaded("subtitles", info); sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("sub-clr")?.addEventListener("click", () => { s.file = null; hooks.renderPage(); });
+  document.getElementById("sub-clr")?.addEventListener("click", () => { s.file = null; s.capPvKey = ""; hooks.renderPage(); });
   document.getElementById("sub-m").addEventListener("change", (e) => { s.model = e.target.value; hooks.renderPage(); });
   document.getElementById("sub-l").addEventListener("change", (e) => { s.lang = e.target.value; });
   document.getElementById("sub-len").addEventListener("change", (e) => { s.subLen = e.target.value; });
-  document.getElementById("sub-out").addEventListener("change", (e) => { s.outMode = e.target.value; });
+  document.getElementById("sub-out").addEventListener("change", (e) => { s.outMode = e.target.value; hooks.renderPage(); });
+
+  const scheduleCapPreview = (immediate = false) => {
+    if (s.outMode !== "shorts") return;
+    const cap = s.cap || (s.cap = { ...CAP_DEFAULT });
+    const langCode = s.lang === "auto" ? (state.settings.language || "en") : s.lang;
+    const sample = tOr("cap.sample", langCode === "tr" ? "Bu gerçekten harika görünüyor!" : "This looks really amazing!");
+    const key = JSON.stringify([s.file?.path || "", cap, langCode, sample]);
+    if (!immediate && s.capPvKey === key && s.capPvUrl) return;
+    clearTimeout(capPvTimer);
+    capPvTimer = setTimeout(async () => {
+      const seq = ++capPvSeq;
+      try {
+        const url = await invoke("cmd_preview_caption", {
+          videoPath: s.file?.kind === "video" ? s.file.path : null,
+          style: cap,
+          sampleText: sample,
+          lang: langCode,
+        });
+        if (seq !== capPvSeq) return;
+        s.capPvUrl = url;
+        s.capPvKey = key;
+        const box = document.getElementById("cap-pv-box");
+        if (box && url) {
+          box.innerHTML = `<img id="cap-pv-img" src="${esc(url)}" alt="Shorts caption preview" />`;
+        }
+      } catch {}
+    }, immediate ? 40 : 280);
+  };
+
+  if (s.outMode === "shorts") {
+    const cap = s.cap || (s.cap = { ...CAP_DEFAULT });
+    ws.querySelectorAll("[data-canim]").forEach((b) => b.addEventListener("click", () => { cap.anim = b.dataset.canim; sounds.click(); hooks.renderPage(); }));
+    ws.querySelectorAll("[data-cw]").forEach((b) => b.addEventListener("click", () => { cap.words = Number(b.dataset.cw); sounds.click(); hooks.renderPage(); }));
+    ws.querySelectorAll("[data-cout]").forEach((b) => b.addEventListener("click", () => { cap.outline = b.dataset.cout; sounds.click(); hooks.renderPage(); }));
+    ws.querySelectorAll("[data-ccol]").forEach((b) => b.addEventListener("click", () => { cap.color = b.dataset.ccol; sounds.click(); hooks.renderPage(); }));
+    ws.querySelectorAll("[data-cacc]").forEach((b) => b.addEventListener("click", () => { cap.accent = b.dataset.cacc; sounds.click(); hooks.renderPage(); }));
+    document.getElementById("cap-font")?.addEventListener("change", (e) => { cap.font = e.target.value; scheduleCapPreview(true); });
+    document.getElementById("cap-size")?.addEventListener("input", (e) => {
+      cap.size = Number(e.target.value);
+      const el = document.getElementById("cap-szv"); if (el) el.textContent = `${cap.size}%`;
+      scheduleCapPreview(false);
+    });
+    document.getElementById("cap-pos")?.addEventListener("input", (e) => {
+      cap.pos = Number(e.target.value);
+      const el = document.getElementById("cap-posv"); if (el) el.textContent = `${cap.pos}%`;
+      scheduleCapPreview(false);
+    });
+    document.getElementById("cap-shadow")?.addEventListener("click", () => { cap.shadow = cap.shadow === false; sounds.toggle(cap.shadow); hooks.renderPage(); });
+    document.getElementById("cap-upper")?.addEventListener("click", () => { cap.upper = cap.upper === false; sounds.toggle(cap.upper); hooks.renderPage(); });
+    scheduleCapPreview(false);
+  }
   ws.querySelector("details.adv-details")?.addEventListener("toggle", (e) => { s.advOpen = e.target.open; });
   document.getElementById("sub-trk")?.addEventListener("change", (e) => { s.audioTrack = Number(e.target.value) || 0; });
   document.getElementById("sub-tr").addEventListener("click", () => { s.translate = !s.translate; sounds.toggle(s.translate); hooks.renderPage(); });
@@ -686,6 +982,7 @@ export function renderSubtitles(ws) {
         translate: s.translate, use_gpu: s.useGpu,
         sub_length: s.subLen, also_vtt: Boolean(s.alsoVtt), also_txt: Boolean(s.alsoTxt),
         vad: Boolean(s.vad), prompt: (s.prompt || "").trim(), audio_track: s.audioTrack || 0,
+        caption_style: s.outMode === "shorts" ? (s.cap || { ...CAP_DEFAULT }) : null,
       },
     }));
   });
@@ -747,8 +1044,8 @@ export function renderVocals(ws) {
 
         ${toggleRowHtml("vc-best", tOr("voc.best", "Best quality"), v.best)}
         ${f?.has_video ? `<div style="margin-top:8px">${toggleRowHtml("vc-kar", tOr("voc.karaoke", "Also export karaoke video (original video + instrumental)"), Boolean(v.karaoke))}</div>` : ""}
-        <p class="muted-text" style="margin:8px 0 4px;font-size:12px">Cleaner split with less background hiss. A little slower on a graphics card, about twice as long on the CPU.</p>
-        <p class="muted-text" style="margin:0;font-size:12px">The AI model downloads once on first use (63.7 MB). After that it works offline.</p>
+        <p class="muted-text" style="margin:8px 0 4px;font-size:0.8889rem">Cleaner split with less background hiss. A little slower on a graphics card, about twice as long on the CPU.</p>
+        <p class="muted-text" style="margin:0;font-size:0.8889rem">The AI model downloads once on first use (63.7 MB). After that it works offline.</p>
 
         ${advDetailsHtml(
           tOr("common.advanced", "Advanced"),
@@ -839,7 +1136,7 @@ export function renderEnhance(ws) {
         <div class="segmented" data-seg-key="enh-cm">
           ${cleanModes.map(([k, lbl]) => `<button type="button" class="seg-btn" data-ecm="${k}" aria-pressed="${e.cleanMode === k}">${esc(lbl)}</button>`).join("")}
         </div>
-        <p class="muted-text" style="margin:-4px 0 18px;font-size:12.2px">${esc(curM[2])}</p>
+        <p class="muted-text" style="margin:-4px 0 18px;font-size:0.9037rem">${esc(curM[2])}</p>
 
         <div class="form-grid-2" style="margin-bottom:16px">
           <div>
@@ -859,7 +1156,7 @@ export function renderEnhance(ws) {
         </div>
 
         ${toggleRowHtml("enh-norm", "Level loudness (podcast / YouTube standard)", e.normalize)}
-        <p class="muted-text" style="margin:10px 0 0;font-size:12px">The AI model downloads once on first use (25.7 MB). After that it works offline.</p>
+        <p class="muted-text" style="margin:10px 0 0;font-size:0.8889rem">The AI model downloads once on first use (25.7 MB). After that it works offline.</p>
 
         ${advDetailsHtml(
           tOr("common.advanced", "Advanced"),
@@ -974,15 +1271,15 @@ export function renderBgRemove(ws) {
           <div class="lut-sliders" style="margin-top:16px">
             <div class="lut-sl-row">
               <div class="row-inline" style="justify-content:space-between;margin-bottom:4px">
-                <span class="muted-text" style="font-size:11.8px">${esc(tOr("bg.similarity", "Key similarity"))}</span>
-                <span class="mono" id="bg-simv" style="font-size:11.2px">${b.similarity ?? 30}%</span>
+                <span class="muted-text" style="font-size:0.8741rem">${esc(tOr("bg.similarity", "Key similarity"))}</span>
+                <span class="mono" id="bg-simv" style="font-size:0.8296rem">${b.similarity ?? 30}%</span>
               </div>
               <input type="range" id="bg-sim" class="range-slider" min="5" max="70" value="${b.similarity ?? 30}" style="width:100%" />
             </div>
             <div class="lut-sl-row">
               <div class="row-inline" style="justify-content:space-between;margin-bottom:4px">
-                <span class="muted-text" style="font-size:11.8px">${esc(tOr("bg.blend", "Edge softness / blend"))}</span>
-                <span class="mono" id="bg-bldv" style="font-size:11.2px">${b.blend ?? 10}%</span>
+                <span class="muted-text" style="font-size:0.8741rem">${esc(tOr("bg.blend", "Edge softness / blend"))}</span>
+                <span class="mono" id="bg-bldv" style="font-size:0.8296rem">${b.blend ?? 10}%</span>
               </div>
               <input type="range" id="bg-bld" class="range-slider" min="0" max="40" value="${b.blend ?? 10}" style="width:100%" />
             </div>
@@ -1015,12 +1312,27 @@ export function renderBgRemove(ws) {
         )}
       </div>
 
-      <div class="card">
-        <div class="row-inline" style="justify-content:space-between">
-          <span class="field-label" style="margin:0">Preview</span>
-          <button type="button" class="btn-outline" id="bg-try">${iconSpan("scan-eye", "sm")}<span>Try on first file</span></button>
-        </div>
-      </div>
+      ${f ? (() => {
+        const bgBefore = b.pvBefore || (f.kind === "image" && isTauri() ? (thumbUrl(f.path, 1200) || fileToUrl(f.path)) : "");
+        return `
+        <div class="card" id="bg-pv-card">
+          <div class="row-inline" style="justify-content:space-between;margin-bottom:12px">
+            <div>
+              <span class="field-label" style="margin:0">${esc(tOr("common.preview", "Preview"))}</span>
+              <span class="muted-text" style="display:block;font-size:0.82rem;margin-top:2px;opacity:0.75">${esc(tOr("up.preview_hint", "Scroll to zoom (1×–8×), double-click to fit"))}</span>
+            </div>
+            <button type="button" class="btn-outline" id="bg-try" ${b.pvBusy || slot.running ? "disabled" : ""}>${iconSpan("scan-eye", "sm")}<span>${esc(b.pvBusy ? tOr("cmp.rendering", "Rendering…") : tOr("bg.try", "Preview"))}</span></button>
+          </div>
+          ${compareViewHtml("bg-cmp", {
+            beforeUrl: bgBefore,
+            afterUrl: b.pvAfter || "",
+            height: 330,
+            checker: b.bgMode === "transparent",
+            busy: Boolean(b.pvBusy),
+            emptyText: tOr("bg.pv_empty", "Click Preview to test cutout before exporting"),
+          })}
+        </div>`;
+      })() : ""}
 
       <div class="page-primary-row" data-morph="primary">
         <button type="button" class="btn-primary" id="bg-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(t("bg.start")))}</button>
@@ -1034,9 +1346,9 @@ export function renderBgRemove(ws) {
   const dropEl = document.getElementById("bg-drop");
   dropEl.addEventListener("click", async () => {
     const info = await pickSingle([...IMG_EDIT_EXTS, ...VIDEO_EXTS]);
-    if (info) { b.file = info; sounds.drop(); hooks.renderPage(); }
+    if (info) { loadFileIntoAi("bgremove", info); logFileLoaded("bgremove", info); sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("bg-clr")?.addEventListener("click", () => { b.file = null; hooks.renderPage(); });
+  document.getElementById("bg-clr")?.addEventListener("click", () => { b.file = null; b.pvBefore = ""; b.pvAfter = ""; b.pvPath = ""; hooks.renderPage(); });
   ws.querySelectorAll("[data-bm]").forEach((btn) => btn.addEventListener("click", () => { b.method = btn.dataset.bm; sounds.click(); hooks.renderPage(); }));
   document.getElementById("bg-m").addEventListener("change", (ev) => { b.model = ev.target.value; });
   document.getElementById("bg-vm").addEventListener("change", (ev) => { b.vmodel = ev.target.value; });
@@ -1076,7 +1388,47 @@ export function renderBgRemove(ws) {
     }));
   };
   document.getElementById("bg-go").addEventListener("click", startBg);
-  document.getElementById("bg-try").addEventListener("click", startBg);
+  if (f) {
+    const bgCmp = bindCompareView(ws, "bg-cmp");
+    if (f.kind === "video" && b.pvPath !== f.path) {
+      b.pvPath = f.path;
+      const tGrab = f.duration > 1.5 ? 1.0 : Math.max(0, (f.duration || 0) * 0.2);
+      invoke("cmd_grab_frame", { path: f.path, timeSec: tGrab, maxW: 960 }).then((url) => {
+        if (b.file?.path === f.path && url) { b.pvBefore = url; if (state.activePage === "bgremove") hooks.renderPage(); }
+      }).catch(() => {});
+    }
+    document.getElementById("bg-try")?.addEventListener("click", async () => {
+      if (b.pvBusy || !b.file) return;
+      b.pvBusy = true;
+      bgCmp?.setBusy(true, tOr("cmp.rendering", "Rendering preview…"));
+      const btn = document.getElementById("bg-try");
+      if (btn) btn.disabled = true;
+      sounds.click();
+      try {
+        // Use image model for single-frame cutout preview (even for video, RVM is sequence-based so silueta/modnet/isnet gives instant clean preview)
+        const pvModel = b.file.kind === "video" ? (b.vmodel === "rvm" ? b.model : b.vmodel) : b.model;
+        const res = await invoke("cmd_preview_onnx", {
+          timeSec: b.file.duration > 1.5 ? 1.0 : 0.0,
+          req: {
+            job_id: "pv", tool: "bgremove", path: b.file.path,
+            method: b.method, model: pvModel, bg_mode: b.bgMode,
+            bg_color: b.bgColor, key_color: b.keyColor || "#00ff00",
+            similarity: b.similarity ?? 30, blend: b.blend ?? 10,
+            device: b.device || "auto", video_fmt: b.vfmt,
+          },
+        });
+        if (res?.after_url) {
+          b.pvBefore = res.before_url || b.pvBefore;
+          b.pvAfter = res.after_url;
+        }
+      } catch (err) {
+        showToast(String(err));
+      } finally {
+        b.pvBusy = false;
+        if (state.activePage === "bgremove") hooks.renderPage();
+      }
+    });
+  }
 
   bindPresetMenu(ws, "bgremove", () => ({ method: b.method, model: b.model, vmodel: b.vmodel, bgMode: b.bgMode, vfmt: b.vfmt }), (x) => Object.assign(b, x));
   bindModelActions(ws);
@@ -1162,7 +1514,7 @@ export function renderErase(ws) {
   const lamaInstalled = Boolean(aiState().inv?.models?.find((m) => m.id === "lama")?.installed);
 
   ws.innerHTML = `
-    <div class="${pageWrapClass()}">
+    <div class="${pageWrapClass("wide-wrap")}">
       ${pageHeaderHtml("erase")}
 
       ${dropZoneHtml({ id: "er-drop", exts: "PNG, JPG, JPEG, WEBP, GIF +8", slim: Boolean(f) })}
@@ -1179,7 +1531,7 @@ export function renderErase(ws) {
               <span class="field-label" style="margin-bottom:8px">Brush size</span>
               <div class="row-inline" style="gap:10px;padding-bottom:6px">
                 <input type="range" id="er-bs" class="range-slider" min="6" max="120" value="${er.brushSize}" style="width:92px" />
-                <span class="muted-text mono" id="er-bsv" style="font-size:12px;min-width:40px">${er.brushSize} px</span>
+                <span class="muted-text mono" id="er-bsv" style="font-size:0.8889rem;min-width:40px">${er.brushSize} px</span>
               </div>
             </div>
             <div>
@@ -1203,25 +1555,40 @@ export function renderErase(ws) {
           ${
             f
               ? `<canvas id="erase-cv" style="border-radius:8px;cursor:crosshair;max-width:100%"></canvas>`
-              : `<span class="muted-text" style="font-size:12.6px">Drop a photo above to start brushing over what you want gone</span>`
+              : `<span class="muted-text" style="font-size:0.9333rem">Drop a photo above to start brushing over what you want gone</span>`
           }
         </div>
 
         <div class="row-inline" style="justify-content:space-between;align-items:flex-end;gap:16px">
           <div>
-            <p class="muted-text" style="margin:0 0 8px;font-size:11.8px;max-width:340px">Left-drag to paint the area to remove, right-drag to trim the mask. Untouched pixels stay at full original resolution.</p>
-            <p class="muted-text" style="margin:0;font-size:11.8px">The AI model downloads once on first use (198.4 MB). After that it works offline.</p>
+            <p class="muted-text" style="margin:0 0 8px;font-size:0.8741rem;max-width:340px">Left-drag to paint the area to remove, right-drag to trim the mask. Untouched pixels stay at full original resolution.</p>
+            <p class="muted-text" style="margin:0;font-size:0.8741rem">The AI model downloads once on first use (198.4 MB). After that it works offline.</p>
           </div>
           ${
             lamaInstalled
-              ? `<button type="button" class="btn-ghost" data-del-model="lama" style="font-size:12px">${iconSpan("x", "xs")}<span>Delete AI models</span></button>`
-              : `<button type="button" class="btn-ghost" data-dl-model="lama" style="font-size:12px">${iconSpan("download", "xs")}<span>Download LaMa</span></button>`
+              ? `<button type="button" class="btn-ghost" data-del-model="lama" style="font-size:0.8889rem">${iconSpan("x", "xs")}<span>Delete AI models</span></button>`
+              : `<button type="button" class="btn-ghost" data-dl-model="lama" style="font-size:0.8889rem">${iconSpan("download", "xs")}<span>Download LaMa</span></button>`
           }
         </div>
       </div>
 
+      ${er.pvAfter ? `
+        <div class="card adv-panel-enter" id="er-pv-card">
+          <div class="row-inline" style="justify-content:space-between;margin-bottom:12px">
+            <span class="field-label" style="margin:0">${esc(tOr("common.preview", "Preview"))}</span>
+            <button type="button" class="btn-ghost" id="er-pv-clr" style="font-size:0.84rem">${iconSpan("x", "xs")}<span>${esc(t("common.clear"))}</span></button>
+          </div>
+          ${compareViewHtml("er-cmp", {
+            beforeUrl: er.pvBefore || "",
+            afterUrl: er.pvAfter || "",
+            height: 360,
+            busy: Boolean(er.pvBusy),
+          })}
+        </div>` : ""}
+
       <div class="page-primary-row" data-morph="primary">
         <button type="button" class="btn-primary" id="er-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(t("er.start")))}</button>
+        ${f ? `<button type="button" class="btn-outline" id="er-pv-btn" ${er.pvBusy || slot.running ? "disabled" : ""}>${iconSpan("scan-eye", "sm")}<span>${esc(er.pvBusy ? tOr("cmp.rendering", "Rendering…") : tOr("common.preview", "Preview"))}</span></button>` : ""}
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-erase">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -1234,10 +1601,35 @@ export function renderErase(ws) {
     const info = await pickSingle(IMG_EDIT_EXTS);
     if (!info) return;
     loadFileIntoAi("erase", info);
+    logFileLoaded("erase", info);
     sounds.drop();
     hooks.renderPage();
   });
-  document.getElementById("er-clr")?.addEventListener("click", () => { er.file = null; er.strokes = []; er.loadedImg = null; hooks.renderPage(); });
+  document.getElementById("er-clr")?.addEventListener("click", () => { er.file = null; er.strokes = []; er.loadedImg = null; er.pvBefore = ""; er.pvAfter = ""; hooks.renderPage(); });
+  if (er.pvAfter) bindCompareView(ws, "er-cmp");
+  document.getElementById("er-pv-clr")?.addEventListener("click", () => { er.pvAfter = ""; er.pvBefore = ""; hooks.renderPage(); });
+  document.getElementById("er-pv-btn")?.addEventListener("click", async () => {
+    if (!er.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    if (!er.strokes.length) { shakeError(ws.querySelector(".erase-inset")); showToast("Paint over the object to remove first."); return; }
+    const maskUrl = buildMaskDataUrl();
+    if (!maskUrl) return;
+    er.pvBusy = true;
+    const btn = document.getElementById("er-pv-btn");
+    if (btn) btn.disabled = true;
+    sounds.click();
+    try {
+      const res = await invoke("cmd_preview_onnx", {
+        timeSec: 0,
+        req: { job_id: "pv", tool: "erase", path: er.file.path, model: "lama", out_fmt: "png", mask_data_url: maskUrl },
+      });
+      if (res?.after_url) { er.pvBefore = res.before_url; er.pvAfter = res.after_url; }
+    } catch (err) {
+      showToast(String(err));
+    } finally {
+      er.pvBusy = false;
+      if (state.activePage === "erase") hooks.renderPage();
+    }
+  });
   ws.querySelectorAll("[data-em]").forEach((b) => b.addEventListener("click", () => { er.mode = b.dataset.em; sounds.click(); hooks.renderPage(); }));
   document.getElementById("er-fmt").addEventListener("change", (ev) => { er.outFmt = ev.target.value; });
   document.getElementById("er-bs").addEventListener("input", (ev) => {

@@ -1,6 +1,7 @@
 mod ai_engine;
 mod audio_dsp;
 mod audio_tap;
+mod captions;
 mod clicker;
 mod compress;
 mod downloader;
@@ -21,12 +22,13 @@ mod settings;
 mod system;
 
 use ai_engine::{
-    delete_model, download_model, inspect_ai_inventory, run_enhance, run_interpolate,
-    run_onnx_task, run_subtitles, AiInventory, EnhanceRequest, InterpolateRequest,
-    OnnxTaskRequest, SubtitlesRequest,
+    delete_all_models, delete_model, download_model, inspect_ai_inventory, remove_rife,
+    run_enhance, run_interpolate, run_onnx_preview, run_onnx_task, run_subtitles, AiInventory,
+    EnhanceRequest, InterpolateRequest, OnnxPreviewResult, OnnxTaskRequest, SubtitlesRequest,
 };
 use audio_dsp::{analyze_audio_file, fast_waveform, peaks_to_le_bytes, AudioAnalysis};
 use audio_tap::AudioTapController;
+use captions::CaptionStyle;
 use clicker::{ClickerConfig, ClickerController, ClickerStateEvent};
 use compress::{run_compress_job, CompressRequest, CompressResult};
 use downloader::{fetch_video_meta, inspect_ytdlp, run_download, DownloadRequest, VideoMeta, YtdlpStatus};
@@ -509,6 +511,83 @@ fn cmd_set_audio_tap(app: AppHandle, state: State<'_, AppState>, enabled: bool) 
     state.audio_tap.set_enabled(&app, enabled);
 }
 
+#[tauri::command]
+fn cmd_delete_all_models(tool: Option<String>) -> Result<u64, String> {
+    delete_all_models(tool.as_deref())
+}
+
+#[tauri::command]
+fn cmd_remove_rife() -> Result<bool, String> {
+    remove_rife()
+}
+
+#[tauri::command]
+fn cmd_caption_fonts() -> Vec<String> {
+    captions::available_fonts()
+}
+
+#[tauri::command]
+async fn cmd_preview_caption(
+    state: State<'_, AppState>,
+    video_path: Option<String>,
+    style: CaptionStyle,
+    sample_text: String,
+    lang: String,
+) -> Result<String, String> {
+    use base64::Engine;
+    let custom_ff = state.settings.lock().unwrap().get_str("ffmpeg_path");
+    let bytes = tokio::task::spawn_blocking(move || {
+        captions::render_caption_preview_jpeg(video_path.as_deref(), &style, &sample_text, &lang, &custom_ff)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)))
+}
+
+#[tauri::command]
+async fn cmd_grab_frame(
+    state: State<'_, AppState>,
+    path: String,
+    time_sec: Option<f64>,
+    max_w: Option<u32>,
+) -> Result<String, String> {
+    use base64::Engine;
+    let custom_ff = state.settings.lock().unwrap().get_str("ffmpeg_path");
+    let ts = time_sec.unwrap_or(0.0);
+    let mw = max_w.unwrap_or(960);
+    let bytes = tokio::task::spawn_blocking(move || media_jobs::grab_video_frame_jpeg(&path, ts, mw, &custom_ff))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)))
+}
+
+#[tauri::command]
+async fn cmd_grab_filmstrip(
+    state: State<'_, AppState>,
+    path: String,
+    count: Option<u32>,
+    thumb_w: Option<u32>,
+) -> Result<Vec<String>, String> {
+    let custom_ff = state.settings.lock().unwrap().get_str("ffmpeg_path");
+    let n = count.unwrap_or(12);
+    let tw = thumb_w.unwrap_or(120);
+    tokio::task::spawn_blocking(move || media_jobs::grab_filmstrip_data_urls(&path, n, tw, &custom_ff))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_preview_onnx(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    req: OnnxTaskRequest,
+    time_sec: Option<f64>,
+) -> Result<OnnxPreviewResult, String> {
+    let custom_ff = state.settings.lock().unwrap().get_str("ffmpeg_path");
+    let cancel = Arc::new(AtomicBool::new(false));
+    run_onnx_preview(app, req, time_sec.unwrap_or(0.5), custom_ff, cancel).await
+}
+
 /// Zero-copy binary thumbnail command (`ArrayBuffer` over Tauri 2 IPC — avoids base64 +33% inflation).
 #[tauri::command]
 async fn cmd_preview_thumb(path: String, max_side: Option<u32>) -> Result<tauri::ipc::Response, String> {
@@ -796,6 +875,8 @@ pub fn run() {
             start_enhance, start_subtitles, start_interpolate, start_onnx_task,
             cancel_job, get_history, clear_history, cmd_reveal_file, validate_url,
             cmd_hw_stats, cmd_set_audio_tap, cmd_preview_thumb,
+            cmd_delete_all_models, cmd_remove_rife, cmd_caption_fonts, cmd_preview_caption,
+            cmd_grab_frame, cmd_grab_filmstrip, cmd_preview_onnx,
             cmd_dedupe_scan, cmd_trash_files, cmd_inspect_exif, cmd_strip_exif,
             cmd_parse_cube_lut, cmd_export_cube_lut, start_lut_export,
             cmd_preview_encode, start_advanced_encode

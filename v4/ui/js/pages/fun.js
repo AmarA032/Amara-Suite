@@ -118,7 +118,7 @@ export function renderLove(ws) {
             ? `<div class="progress-track" style="max-width:300px;margin:4px 0"><div class="progress-fill" id="lv-bar" style="width:${lv.shownPct}%;background:linear-gradient(90deg,#ff5d9e,#ff9472)"></div></div>`
             : `<div id="lv-bar" hidden></div>`
         }
-        <p class="muted-text" id="lv-msg" style="margin:0;font-size:12.6px">
+        <p class="muted-text" id="lv-msg" style="margin:0;font-size:0.9333rem">
           ${lv.pct === null ? esc(tOr("love.empty", "Type both names to see the result…")) : esc(lv.msg)}
         </p>
       </div>
@@ -246,7 +246,7 @@ export function renderCoin(ws) {
 
       <div class="card" style="display:flex;flex-direction:column;align-items:center;padding:34px 24px 22px">
         <canvas id="coin-cv" style="width:320px;height:280px;cursor:pointer"></canvas>
-        <p class="muted-text" id="coin-st" style="margin:6px 0 0;font-size:12.4px">
+        <p class="muted-text" id="coin-st" style="margin:6px 0 0;font-size:0.9185rem">
           Heads: ${cn.heads} · Tails: ${cn.tails}
         </p>
       </div>
@@ -331,15 +331,15 @@ export function renderRandom(ws) {
         <h2 class="section-title">Random number</h2>
         <div class="row-inline" style="gap:24px;margin-bottom:16px">
           <div class="row-inline" style="gap:10px">
-            <span class="muted-text" style="font-size:12.4px">Min</span>
+            <span class="muted-text" style="font-size:0.9185rem">Min</span>
             <input type="number" id="rn-min" class="line-input mono" value="${r.min}" style="width:108px" />
           </div>
           <div class="row-inline" style="gap:10px">
-            <span class="muted-text" style="font-size:12.4px">Max</span>
+            <span class="muted-text" style="font-size:0.9185rem">Max</span>
             <input type="number" id="rn-max" class="line-input mono" value="${r.max}" style="width:108px" />
           </div>
           <div class="row-inline" style="gap:10px">
-            <span class="muted-text" style="font-size:12.4px">Count</span>
+            <span class="muted-text" style="font-size:0.9185rem">Count</span>
             <input type="number" id="rn-cnt" class="line-input mono" min="1" max="50" value="${r.count}" style="width:74px" />
           </div>
         </div>
@@ -562,8 +562,8 @@ export function renderWheel(ws) {
 
         <div class="card" style="display:flex;flex-direction:column">
           <h2 class="section-title">Names</h2>
-          <textarea id="wh-txt" style="flex:1;min-height:270px;width:100%;background:rgba(255,255,255,0.025);border:1px solid var(--line);border-radius:10px;padding:12px;color:var(--text);font-size:12.8px;line-height:1.55;resize:none;outline:none">${esc(w.text)}</textarea>
-          <p class="muted-text" id="wh-cnt" style="margin:12px 0 10px;font-size:12px">${names.length} on the wheel</p>
+          <textarea id="wh-txt" style="flex:1;min-height:270px;width:100%;background:rgba(255,255,255,0.025);border:1px solid var(--line);border-radius:10px;padding:12px;color:var(--text);font-size:0.9481rem;line-height:1.55;resize:none;outline:none">${esc(w.text)}</textarea>
+          <p class="muted-text" id="wh-cnt" style="margin:12px 0 10px;font-size:0.8889rem">${names.length} on the wheel</p>
           ${toggleRowHtml("wh-rm", "Remove the winner after each spin", w.removeWin)}
           <div style="margin-top:10px">
             <button type="button" class="btn-ghost" id="wh-shuf" style="padding-inline-start:2px">${iconSpan("dices", "sm")}<span>Shuffle</span></button>
@@ -702,14 +702,14 @@ export function renderMines(ws) {
         ${
           m.diff === "custom"
             ? `<div class="row-inline" style="gap:16px;margin:8px 0 10px">
-                 <span class="muted-text" style="font-size:12px">Rows <input type="number" id="mn-r" class="line-input mono" min="5" max="20" value="${m.rows}" style="width:48px" /></span>
-                 <span class="muted-text" style="font-size:12px">Cols <input type="number" id="mn-c" class="line-input mono" min="5" max="24" value="${m.cols}" style="width:48px" /></span>
-                 <span class="muted-text" style="font-size:12px">Mines <input type="number" id="mn-m" class="line-input mono" min="1" max="120" value="${m.total}" style="width:54px" /></span>
+                 <span class="muted-text" style="font-size:0.8889rem">Rows <input type="number" id="mn-r" class="line-input mono" min="5" max="20" value="${m.rows}" style="width:48px" /></span>
+                 <span class="muted-text" style="font-size:0.8889rem">Cols <input type="number" id="mn-c" class="line-input mono" min="5" max="24" value="${m.cols}" style="width:48px" /></span>
+                 <span class="muted-text" style="font-size:0.8889rem">Mines <input type="number" id="mn-m" class="line-input mono" min="1" max="120" value="${m.total}" style="width:54px" /></span>
                </div>`
             : ""
         }
 
-        <div class="row-inline" style="gap:24px;font-size:12.6px">
+        <div class="row-inline" style="gap:24px;font-size:0.9333rem">
           <span>Mines left: <strong class="mono">${Math.max(0, m.total - flags)}</strong></span>
           <span>Time: <strong class="mono" id="mn-time">${fmtMinesTime(m.sec)}</strong></span>
           <span class="muted-text">Best: <span class="mono">${best != null ? fmtMinesTime(best) : "—"}</span></span>
@@ -728,7 +728,7 @@ export function renderMines(ws) {
         </div>
       </div>
 
-      <p class="muted-text" style="font-size:12px;margin:2px 0 0">
+      <p class="muted-text" style="font-size:0.8889rem;margin:2px 0 0">
         Left click opens a square, right click puts a flag. Click a number whose flags are all placed to open the squares around it.
       </p>
     </div>
@@ -1013,10 +1013,10 @@ export function renderSnake(ws) {
           ${toggleRowHtml("sn-walls", "Walls (hitting the edge ends the game)", sn.walls)}
         </div>
 
-        <div class="row-inline" style="gap:24px;font-size:12.6px">
+        <div class="row-inline" style="gap:24px;font-size:0.9333rem">
           <span>Score: <strong class="mono" id="sn-score">${sn.score}</strong></span>
           <span class="muted-text">Best: <span class="mono" id="sn-best">${sn.best}</span></span>
-          <span class="muted-text" id="sn-st" style="font-size:12px">${sn.over ? "Game over — press Enter" : sn.paused ? "Paused" : sn.started ? "Playing" : ""}</span>
+          <span class="muted-text" id="sn-st" style="font-size:0.8889rem">${sn.over ? "Game over — press Enter" : sn.paused ? "Paused" : sn.started ? "Playing" : ""}</span>
         </div>
       </div>
 

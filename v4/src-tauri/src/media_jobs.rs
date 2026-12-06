@@ -41,6 +41,49 @@ pub fn emit_progress(app: &AppHandle, ev: JobProgressEvent) {
     let _ = app.emit("job-progress", ev);
 }
 
+pub fn format_cmd_for_log(bin: &str, args: &[String]) -> String {
+    let mut parts = Vec::with_capacity(args.len() + 1);
+    parts.push(bin.to_string());
+    let mut skip_next = false;
+    for a in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if a == "-progress" {
+            skip_next = true;
+            continue;
+        }
+        if a == "-hide_banner" || a == "-nostats" {
+            continue;
+        }
+        if a.contains(' ') || a.contains('"') {
+            parts.push(format!("\"{}\"", a.replace('"', "\\\"")));
+        } else {
+            parts.push(a.clone());
+        }
+    }
+    let s = parts.join(" ");
+    if s.len() > 620 {
+        format!("{}…", &s[..620])
+    } else {
+        s
+    }
+}
+
+pub fn fmt_clock(secs: f64) -> String {
+    let s = secs.max(0.0);
+    let total = s.floor() as u64;
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let r = total % 60;
+    if h > 0 {
+        format!("{h:02}:{m:02}:{r:02}")
+    } else {
+        format!("{m:02}:{r:02}.{}", ((s - s.floor()) * 10.0) as u64)
+    }
+}
+
 pub async fn run_ffmpeg_progress(
     app: &AppHandle,
     job_id: &str,
@@ -51,6 +94,14 @@ pub async fn run_ffmpeg_progress(
     total_passes: u8,
     cancel: Arc<AtomicBool>,
 ) -> Result<String, String> {
+    let pass_started = Instant::now();
+    let pass_tag = if total_passes > 1 {
+        format!("[Pass {pass_idx}/{total_passes}] ")
+    } else {
+        String::new()
+    };
+    emit_log(app, job_id, format!("{pass_tag}$ {}", format_cmd_for_log("ffmpeg", &args)));
+
     let mut cmd = Command::new(ffmpeg_bin);
     cmd.args(&args)
         .stdin(Stdio::null())
@@ -90,6 +141,8 @@ pub async fn run_ffmpeg_progress(
     let mut speed = String::new();
     let mut fps = String::new();
     let mut last_emit = Instant::now() - Duration::from_secs(1);
+    let mut last_log_pct: i32 = -1;
+    let mut last_log_ts = Instant::now();
     let pass_base = if total_passes > 1 {
         ((pass_idx - 1) as f64) * (100.0 / total_passes as f64)
     } else {
@@ -129,17 +182,34 @@ pub async fn run_ffmpeg_progress(
                                 } else {
                                     None
                                 };
+                                let total_pct = (pass_base + frac * pass_span).clamp(0.0, 100.0);
                                 emit_progress(
                                     app,
                                     JobProgressEvent {
                                         job_id: job_id.to_string(),
-                                        pct: (pass_base + frac * pass_span).clamp(0.0, 100.0),
+                                        pct: total_pct,
                                         speed: speed.clone(),
                                         fps: fps.clone(),
                                         eta_sec: eta,
                                         pass: pass_idx,
                                     },
                                 );
+                                let bucket = ((frac * 100.0) as i32 / 20) * 20;
+                                if !done_pass
+                                    && ((bucket >= 20 && bucket > last_log_pct)
+                                        || (last_log_ts.elapsed() >= Duration::from_secs(6) && out_us > 0.0))
+                                {
+                                    last_log_pct = bucket.max(last_log_pct);
+                                    last_log_ts = Instant::now();
+                                    let pct_i = (frac * 100.0).round() as i32;
+                                    let sp_s = if speed.is_empty() { String::new() } else { format!(" · speed {speed}") };
+                                    let fps_s = if fps.is_empty() || fps == "0.0" { String::new() } else { format!(" · {fps} fps") };
+                                    emit_log(
+                                        app,
+                                        job_id,
+                                        format!("{pass_tag}{pct_i}% · t={}{sp_s}{fps_s}", fmt_clock(out_us / 1_000_000.0)),
+                                    );
+                                }
                                 last_emit = Instant::now();
                             }
                         }
@@ -166,6 +236,11 @@ pub async fn run_ffmpeg_progress(
         } else {
             msg
         });
+    }
+    if total_passes > 1 {
+        emit_log(app, job_id, format!("Pass {pass_idx}/{total_passes} finished in {:.1}s", pass_started.elapsed().as_secs_f64()));
+    } else {
+        emit_log(app, job_id, format!("FFmpeg finished in {:.1}s", pass_started.elapsed().as_secs_f64()));
     }
     Ok(stderr_all)
 }
@@ -881,6 +956,22 @@ pub struct GifRequest {
     pub fps: u32,
     pub width: u32,
     pub dither: String, // floyd_steinberg | bayer | sierra2_4a | none
+    #[serde(default)]
+    pub colors: Option<u32>, // 64 | 128 | 256
+    #[serde(default)]
+    pub loop_mode: Option<String>, // forever | once | boomerang
+    #[serde(default)]
+    pub speed: Option<f64>, // 0.5 .. 2.0
+    #[serde(default)]
+    pub format: Option<String>, // gif | webp
+    #[serde(default)]
+    pub discord: Option<bool>, // auto-shrink below 9.8 MB (<= 20s)
+    #[serde(default)]
+    pub stats_mode: Option<String>, // diff | full
+    #[serde(default)]
+    pub photos: Option<Vec<String>>,
+    #[serde(default)]
+    pub per_photo_sec: Option<f64>,
 }
 
 pub async fn run_gif(
@@ -892,16 +983,21 @@ pub async fn run_gif(
 ) -> Result<MediaJobResult, String> {
     let started = Instant::now();
     let ff = require_ffmpeg(&custom_ff)?;
-    let src = PathBuf::from(&req.path);
-    let before = fs::metadata(&src).map_err(|e| e.to_string())?.len();
-    let info = probe_media(&req.path, &custom_ff)?;
 
-    let fps = req.fps.clamp(5, 30);
-    let width = req.width.clamp(160, 1280);
-    let start = req.start.max(0.0);
-    let end = if req.end > start + 0.05 { req.end } else { info.duration.max(start + 1.0) };
-    let clip_dur = (end - start).max(0.1);
-
+    let out_fmt = match req.format.as_deref() {
+        Some("webp") => "webp",
+        _ => "gif",
+    };
+    let loop_mode = req.loop_mode.as_deref().unwrap_or("forever");
+    let loop_flag = if loop_mode == "once" { "1" } else { "0" };
+    let boomerang = loop_mode == "boomerang";
+    let speed = req.speed.unwrap_or(1.0).clamp(0.25, 4.0);
+    let colors = req.colors.unwrap_or(256).clamp(16, 256);
+    let stats_mode = match req.stats_mode.as_deref() {
+        Some("full") => "full",
+        _ => "diff",
+    };
+    let discord = req.discord.unwrap_or(false);
     let dither = match req.dither.as_str() {
         "bayer" => "bayer:bayer_scale=3",
         "sierra2_4a" => "sierra2_4a",
@@ -909,55 +1005,297 @@ pub async fn run_gif(
         _ => "floyd_steinberg",
     };
 
-    let out = unique_output_path(&src, &out_dir, "", "gif");
+    // Multi-photo / single-photo slideshow mode (exact v3 `gif.py`)
+    let photo_list: Vec<String> = req.photos.clone().unwrap_or_default().into_iter().filter(|s| !s.is_empty()).collect();
+    if !photo_list.is_empty() {
+        let first = PathBuf::from(&photo_list[0]);
+        let before: u64 = photo_list.iter().filter_map(|p| fs::metadata(p).ok().map(|m| m.len())).sum();
+        let per_s = req.per_photo_sec.unwrap_or(1.0).clamp(0.08, 10.0);
+        let width = req.width.clamp(160, 1280);
+        let out = unique_output_path(&first, &out_dir, "_anim", out_fmt);
+        let out_str = clean_win_path(&out);
+        let list_path = std::env::temp_dir().join(format!("amara_v4_giflist_{}.txt", req.job_id));
+        let mut list_txt = String::new();
+        for p in &photo_list {
+            let esc = p.replace('\\', "/").replace('\'', "'\\''");
+            list_txt.push_str(&format!("file '{esc}'\nduration {per_s:.3}\n"));
+        }
+        if let Some(last) = photo_list.last() {
+            let esc = last.replace('\\', "/").replace('\'', "'\\''");
+            list_txt.push_str(&format!("file '{esc}'\n"));
+        }
+        fs::write(&list_path, &list_txt).map_err(|e| e.to_string())?;
+        let total_dur = (photo_list.len() as f64 * per_s).max(0.2);
+        let scale_vf = format!("scale={width}:-2:flags=lanczos:force_original_aspect_ratio=decrease,pad={width}:ceil(ih/2)*2:(ow-iw)/2:0:color=black@0");
+        emit_log(&app, &req.job_id, format!("Building {} from {} photos ({per_s:.2}s each, {width}px)…", out_fmt.to_uppercase(), photo_list.len()));
+        let res = if out_fmt == "webp" {
+            let args = vec![
+                "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
+                "-progress".into(), "pipe:1".into(), "-nostats".into(),
+                "-f".into(), "concat".into(), "-safe".into(), "0".into(),
+                "-i".into(), clean_win_path(&list_path),
+                "-vf".into(), scale_vf,
+                "-c:v".into(), "libwebp".into(), "-lossless".into(), "0".into(), "-q:v".into(), "78".into(),
+                "-loop".into(), loop_flag.into(), "-an".into(), out_str,
+            ];
+            run_ffmpeg_progress(&app, &req.job_id, &ff, args, total_dur, 1, 1, cancel).await
+        } else {
+            let pal = std::env::temp_dir().join(format!("amara_v4_pal_{}.png", req.job_id));
+            let pal_str = clean_win_path(&pal);
+            let p1 = vec![
+                "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
+                "-progress".into(), "pipe:1".into(), "-nostats".into(),
+                "-f".into(), "concat".into(), "-safe".into(), "0".into(),
+                "-i".into(), clean_win_path(&list_path),
+                "-vf".into(), format!("{scale_vf},palettegen=max_colors={colors}:stats_mode={stats_mode}"),
+                pal_str.clone(),
+            ];
+            let r1 = run_ffmpeg_progress(&app, &req.job_id, &ff, p1, total_dur, 1, 2, cancel.clone()).await;
+            if let Err(e) = r1 {
+                let _ = fs::remove_file(&list_path);
+                let _ = fs::remove_file(&pal);
+                return Err(e);
+            }
+            let p2 = vec![
+                "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
+                "-progress".into(), "pipe:1".into(), "-nostats".into(),
+                "-f".into(), "concat".into(), "-safe".into(), "0".into(),
+                "-i".into(), clean_win_path(&list_path),
+                "-i".into(), pal_str,
+                "-lavfi".into(), format!("{scale_vf}[x];[x][1:v]paletteuse=dither={dither}"),
+                "-loop".into(), loop_flag.into(), out_str,
+            ];
+            let r2 = run_ffmpeg_progress(&app, &req.job_id, &ff, p2, total_dur, 2, 2, cancel).await;
+            let _ = fs::remove_file(&pal);
+            r2
+        };
+        let _ = fs::remove_file(&list_path);
+        if let Err(e) = res {
+            let _ = fs::remove_file(&out);
+            return Err(e);
+        }
+        return finish_result(
+            req.job_id,
+            "gif",
+            &out,
+            before,
+            started,
+            format!("{} {width}px · {} photos", out_fmt.to_uppercase(), photo_list.len()),
+        );
+    }
+
+    let src = PathBuf::from(&req.path);
+    let before = fs::metadata(&src).map_err(|e| e.to_string())?.len();
+    let info = probe_media(&req.path, &custom_ff)?;
+
+    let mut fps = req.fps.clamp(5, 30);
+    let mut width = req.width.clamp(160, 1280);
+    let start = req.start.max(0.0);
+    let raw_end = if req.end > start + 0.05 { req.end } else { info.duration.max(start + 1.0) };
+    let mut clip_dur = (raw_end - start).max(0.1);
+    if discord && clip_dur > 20.0 {
+        emit_log(&app, &req.job_id, format!("Discord mode: capping clip from {clip_dur:.1}s to 20.0s."));
+        clip_dur = 20.0;
+    }
+
+    let out = unique_output_path(&src, &out_dir, "", out_fmt);
     let out_str = clean_win_path(&out);
     let src_str = clean_win_path(&src);
-    let palette = std::env::temp_dir().join(format!("amara_v4_pal_{}.png", req.job_id));
-    let pal_str = clean_win_path(&palette);
+    let max_attempts = if discord { 4 } else { 1 };
+    let discord_limit: u64 = 9_950_000; // safely below Discord's 10 MB cap
 
-    let base_vf = format!("fps={fps},scale={width}:-1:flags=lanczos");
+    for attempt in 1..=max_attempts {
+        if attempt > 1 {
+            width = ((width as f64 * 0.80).round() as u32).max(160);
+            width = (width / 2) * 2;
+            fps = fps.saturating_sub(3).max(6);
+            emit_log(&app, &req.job_id, format!("Discord retry {attempt}/{max_attempts}: shrinking to {width}px · {fps} fps…"));
+        }
+        let speed_vf = if (speed - 1.0).abs() > 0.01 {
+            format!("setpts=PTS/{speed:.4},")
+        } else {
+            String::new()
+        };
+        let eff_dur = (clip_dur / speed) * if boomerang { 2.0 } else { 1.0 };
+        let core_chain = if boomerang {
+            format!("{speed_vf}fps={fps},scale={width}:-2:flags=lanczos,split[gf][gr];[gr]reverse[grv];[gf][grv]concat=n=2:v=1:a=0")
+        } else {
+            format!("{speed_vf}fps={fps},scale={width}:-2:flags=lanczos")
+        };
 
-    // Pass 1: custom 256-color palettegen
-    emit_log(&app, &req.job_id, "1/2 · Generating 256-color palette…");
-    let p1 = vec![
-        "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
-        "-progress".into(), "pipe:1".into(), "-nostats".into(),
-        "-ss".into(), format!("{start:.3}"), "-t".into(), format!("{clip_dur:.3}"),
-        "-i".into(), src_str.clone(),
-        "-vf".into(), format!("{base_vf},palettegen=stats_mode=diff"),
-        pal_str.clone(),
-    ];
-    if let Err(e) = run_ffmpeg_progress(&app, &req.job_id, &ff, p1, clip_dur, 1, 2, cancel.clone()).await {
-        let _ = fs::remove_file(&palette);
-        return Err(e);
+        if out_fmt == "webp" {
+            let q = match attempt { 1 => 76, 2 => 64, 3 => 52, _ => 42 };
+            emit_log(&app, &req.job_id, format!("Encoding animated WebP ({width}px · {fps} fps · q={q})…"));
+            let vf_flag = if boomerang { "-filter_complex" } else { "-vf" };
+            let args = vec![
+                "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
+                "-progress".into(), "pipe:1".into(), "-nostats".into(),
+                "-ss".into(), format!("{start:.3}"), "-t".into(), format!("{clip_dur:.3}"),
+                "-i".into(), src_str.clone(),
+                vf_flag.into(), core_chain,
+                "-c:v".into(), "libwebp".into(), "-lossless".into(), "0".into(), "-q:v".into(), q.to_string(),
+                "-preset".into(), "picture".into(), "-loop".into(), loop_flag.into(), "-an".into(),
+                out_str.clone(),
+            ];
+            if let Err(e) = run_ffmpeg_progress(&app, &req.job_id, &ff, args, eff_dur, 1, 1, cancel.clone()).await {
+                let _ = fs::remove_file(&out);
+                return Err(e);
+            }
+        } else {
+            let palette = std::env::temp_dir().join(format!("amara_v4_pal_{}_{attempt}.png", req.job_id));
+            let pal_str = clean_win_path(&palette);
+            emit_log(&app, &req.job_id, format!("1/2 · Generating {colors}-color palette ({stats_mode}, {width}px · {fps} fps)…"));
+            let p1_filter = if boomerang {
+                format!("{core_chain}[gb];[gb]palettegen=max_colors={colors}:stats_mode={stats_mode}")
+            } else {
+                format!("{core_chain},palettegen=max_colors={colors}:stats_mode={stats_mode}")
+            };
+            let p1 = vec![
+                "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
+                "-progress".into(), "pipe:1".into(), "-nostats".into(),
+                "-ss".into(), format!("{start:.3}"), "-t".into(), format!("{clip_dur:.3}"),
+                "-i".into(), src_str.clone(),
+                if boomerang { "-lavfi" } else { "-vf" }.into(), p1_filter,
+                pal_str.clone(),
+            ];
+            if let Err(e) = run_ffmpeg_progress(&app, &req.job_id, &ff, p1, eff_dur, 1, 2, cancel.clone()).await {
+                let _ = fs::remove_file(&palette);
+                return Err(e);
+            }
+
+            emit_log(&app, &req.job_id, format!("2/2 · Rendering GIF (dither={dither}, loop={loop_mode})…"));
+            let p2 = vec![
+                "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
+                "-progress".into(), "pipe:1".into(), "-nostats".into(),
+                "-ss".into(), format!("{start:.3}"), "-t".into(), format!("{clip_dur:.3}"),
+                "-i".into(), src_str.clone(),
+                "-i".into(), pal_str,
+                "-lavfi".into(), format!("{core_chain}[x];[x][1:v]paletteuse=dither={dither}"),
+                "-loop".into(), loop_flag.into(),
+                out_str.clone(),
+            ];
+            let r2 = run_ffmpeg_progress(&app, &req.job_id, &ff, p2, eff_dur, 2, 2, cancel.clone()).await;
+            let _ = fs::remove_file(&palette);
+            if let Err(e) = r2 {
+                let _ = fs::remove_file(&out);
+                return Err(e);
+            }
+        }
+
+        let sz = fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+        if !discord || sz <= discord_limit || attempt == max_attempts {
+            if discord && sz <= discord_limit {
+                emit_log(&app, &req.job_id, format!("Discord OK: {:.2} MB (under 10 MB).", sz as f64 / 1_048_576.0));
+            }
+            break;
+        }
+        emit_log(&app, &req.job_id, format!("Output {:.2} MB > 10 MB Discord cap, retrying smaller…", sz as f64 / 1_048_576.0));
     }
 
-    // Pass 2: paletteuse
-    emit_log(&app, &req.job_id, "2/2 · Rendering GIF…");
-    let p2 = vec![
-        "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
-        "-progress".into(), "pipe:1".into(), "-nostats".into(),
-        "-ss".into(), format!("{start:.3}"), "-t".into(), format!("{clip_dur:.3}"),
-        "-i".into(), src_str,
-        "-i".into(), pal_str,
-        "-lavfi".into(), format!("{base_vf}[x];[x][1:v]paletteuse=dither={dither}"),
-        "-loop".into(), "0".into(),
-        out_str,
-    ];
-    let r2 = run_ffmpeg_progress(&app, &req.job_id, &ff, p2, clip_dur, 2, 2, cancel).await;
-    let _ = fs::remove_file(&palette);
-    if let Err(e) = r2 {
-        let _ = fs::remove_file(&out);
-        return Err(e);
-    }
     finish_result(
         req.job_id,
         "gif",
         &out,
         before,
         started,
-        format!("GIF {width}px · {fps} fps · 256-color"),
+        format!("{} {width}px · {fps} fps{}", out_fmt.to_uppercase(), if out_fmt == "gif" { format!(" · {colors} colors") } else { String::new() }),
     )
+}
+
+/// Fast single video frame grabber (JPEG bytes) for live previews (`upscale`, `bgremove`, `vertical`, `subtitles`).
+pub fn grab_video_frame_jpeg(path_str: &str, time_sec: f64, max_w: u32, custom_ff: &str) -> Result<Vec<u8>, String> {
+    let ff = require_ffmpeg(custom_ff)?;
+    let mw = max_w.clamp(120, 1920);
+    let ts = time_sec.max(0.0);
+    let mut cmd = std::process::Command::new(&ff);
+    cmd.args([
+        "-hide_banner", "-loglevel", "error",
+        "-ss", &format!("{ts:.3}"),
+        "-i", path_str,
+        "-frames:v", "1",
+        "-vf", &format!("scale='min({mw},iw)':-2:flags=bilinear"),
+        "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "4", "pipe:1",
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let out = cmd.output().map_err(|e| format!("FFmpeg frame grab failed: {e}"))?;
+    if !out.status.success() || out.stdout.is_empty() {
+        // Fallback: seek from start (0.0s) for very short clips or odd containers
+        let mut cmd2 = std::process::Command::new(&ff);
+        cmd2.args([
+            "-hide_banner", "-loglevel", "error",
+            "-i", path_str, "-frames:v", "1",
+            "-vf", &format!("scale='min({mw},iw)':-2:flags=bilinear"),
+            "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "4", "pipe:1",
+        ])
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd2.creation_flags(CREATE_NO_WINDOW);
+        }
+        let out2 = cmd2.output().map_err(|e| format!("FFmpeg frame grab failed: {e}"))?;
+        if !out2.status.success() || out2.stdout.is_empty() {
+            return Err("Could not decode a video frame for preview.".into());
+        }
+        return Ok(out2.stdout);
+    }
+    Ok(out.stdout)
+}
+
+/// Extract `count` evenly-spaced JPEG thumbnail data URLs for video scrubber / GIF RangeBar in one fast call.
+pub fn grab_filmstrip_data_urls(path_str: &str, count: u32, thumb_w: u32, custom_ff: &str) -> Result<Vec<String>, String> {
+    use base64::Engine;
+    let ff = require_ffmpeg(custom_ff)?;
+    let info = probe_media(path_str, custom_ff)?;
+    let dur = info.duration.max(0.2);
+    let n = count.clamp(4, 24);
+    let tw = thumb_w.clamp(64, 240);
+    let tmp = std::env::temp_dir().join(format!(
+        "amara_v4_strip_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    ));
+    let _ = fs::create_dir_all(&tmp);
+    let rate = (n as f64 / dur).max(0.01);
+    let pattern = tmp.join("f_%03d.jpg");
+    let mut cmd = std::process::Command::new(&ff);
+    cmd.args([
+        "-hide_banner", "-loglevel", "error",
+        "-i", path_str,
+        "-vf", &format!("fps={rate:.5},scale={tw}:-2:flags=fast_bilinear"),
+        "-frames:v", &n.to_string(),
+        "-q:v", "7",
+        &clean_win_path(&pattern),
+    ])
+    .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let _ = cmd.status();
+    let mut urls = Vec::new();
+    for i in 1..=n {
+        let p = tmp.join(format!("f_{i:03}.jpg"));
+        if let Ok(bytes) = fs::read(&p) {
+            if !bytes.is_empty() {
+                let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                urls.push(format!("data:image/jpeg;base64,{b64}"));
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&tmp);
+    Ok(urls)
 }
 
 // ========================================================================= 6. AUDIO NORMALIZE (2-pass EBU R128)

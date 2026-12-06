@@ -343,6 +343,7 @@ pub async fn run_download(
 
     args.push(req.url.trim().to_string());
     emit_log(&app, &req.job_id, format!("Starting yt-dlp ({summary})…"));
+    emit_log(&app, &req.job_id, format!("$ {}", crate::media_jobs::format_cmd_for_log("yt-dlp", &args)));
 
     let mut cmd = Command::new(&bin);
     cmd.args(&args)

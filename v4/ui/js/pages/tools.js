@@ -83,16 +83,16 @@ export function renderClicker(ws) {
         </div>
 
         <div class="row-inline" style="gap:18px;margin-bottom:16px">
-          <span class="muted-text" style="font-size:12.4px">Jitter (random variation)</span>
+          <span class="muted-text" style="font-size:0.9185rem">Jitter (random variation)</span>
           <input type="range" id="clk-jit" class="range-slider" min="0" max="150" value="${c.jitterMs}" style="flex:1" />
-          <span class="muted-text mono" id="clk-jitv" style="font-size:12.2px;min-width:44px;text-align:right">${c.jitterMs} ms</span>
+          <span class="muted-text mono" id="clk-jitv" style="font-size:0.9037rem;min-width:44px;text-align:right">${c.jitterMs} ms</span>
         </div>
 
         ${toggleRowHtml("clk-d3", "Wait 3 seconds before starting", c.delay3s)}
       </div>
 
       <div class="v3-big-num" id="clk-big">${c.countdown > 0 ? c.countdown : c.count.toLocaleString()}</div>
-      <p class="muted-text" id="clk-status" style="text-align:center;margin:0 0 22px;font-size:12.5px">
+      <p class="muted-text" id="clk-status" style="text-align:center;margin:0 0 22px;font-size:0.9259rem">
         ${
           c.running
             ? c.countdown > 0
@@ -108,7 +108,7 @@ export function renderClicker(ws) {
         </button>
       </div>
 
-      <p style="color:var(--warning);font-size:11.8px;margin:16px 0 4px">
+      <p style="color:var(--warning);font-size:0.8741rem;margin:16px 0 4px">
         Careful: misuse in games can get your account banned. Only use it where it's allowed, with human-like settings (jitter on, reasonable CPS).
       </p>
 
@@ -213,8 +213,8 @@ export function renderPomodoro(ws) {
                 style="transition:stroke-dashoffset 0.35s linear, stroke 0.25s ease" />
             </svg>
             <div style="position:absolute;text-align:center">
-              <div id="pm-time" style="font-size:42px;font-weight:300;letter-spacing:0.02em;line-height:1.05">${pomoFmt(p.leftSec)}</div>
-              <div style="font-size:11px;font-weight:500;letter-spacing:0.22em;color:${ringCol};margin-top:6px">${phaseLbl}</div>
+              <div id="pm-time" style="font-size:3.1111rem;font-weight:300;letter-spacing:0.02em;line-height:1.05">${pomoFmt(p.leftSec)}</div>
+              <div style="font-size:0.8148rem;font-weight:500;letter-spacing:0.22em;color:${ringCol};margin-top:6px">${phaseLbl}</div>
             </div>
           </div>
 
@@ -237,7 +237,7 @@ export function renderPomodoro(ws) {
           <div class="pomo-dots">
             ${Array.from({ length: goal }, (_, i) => `<span class="pomo-dot ${i < (p.doneCount % goal) || (p.doneCount > 0 && p.doneCount % goal === 0) ? "is-done" : ""}"></span>`).join("")}
           </div>
-          <p class="muted-text" style="margin:8px 0 0;font-size:12px">${p.doneCount} pomodoro${p.doneCount === 1 ? "" : "s"} completed</p>
+          <p class="muted-text" style="margin:8px 0 0;font-size:0.8889rem">${p.doneCount} pomodoro${p.doneCount === 1 ? "" : "s"} completed</p>
         </div>
 
         <div class="card">
@@ -247,11 +247,11 @@ export function renderPomodoro(ws) {
           </div>
 
           <div class="row-inline" style="gap:16px;margin-bottom:16px">
-            <span class="muted-text" style="font-size:12.4px;min-width:108px">Custom duration</span>
+            <span class="muted-text" style="font-size:0.9185rem;min-width:108px">Custom duration</span>
             <input type="number" id="pm-cust" class="line-input mono" min="1" max="120" value="${workMin}" style="width:94px" />
           </div>
           <div class="row-inline" style="gap:16px;margin-bottom:26px">
-            <span class="muted-text" style="font-size:12.4px;min-width:108px">Until long break</span>
+            <span class="muted-text" style="font-size:0.9185rem;min-width:108px">Until long break</span>
             <input type="number" id="pm-goal" class="line-input mono" min="1" max="8" value="${goal}" style="width:72px" />
           </div>
 
@@ -445,7 +445,7 @@ export function renderCalculator(ws) {
         <div class="card" style="display:flex;flex-direction:column">
           <div class="row-inline" style="justify-content:space-between;margin-bottom:10px">
             <h2 class="section-title" style="margin:0">History</h2>
-            <button type="button" class="btn-ghost" id="calc-hclr" style="font-size:12px">${esc(t("common.clear"))}</button>
+            <button type="button" class="btn-ghost" id="calc-hclr" style="font-size:0.8889rem">${esc(t("common.clear"))}</button>
           </div>
           <div style="flex:1;overflow-y:auto;max-height:360px">
             ${
