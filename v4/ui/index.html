@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Amara Suite</title>
+  <link rel="stylesheet" href="css/app.css" />
+</head>
+<body class="ufuk-glass-on">
+  <div id="theme-backdrop" aria-hidden="true"></div>
+  <canvas id="ufuk-canvas" aria-hidden="true"></canvas>
+
+  <!-- Frameless drag region + top-right window controls -->
+  <div class="title-strip">
+    <div class="drag-region" id="drag-region"></div>
+    <div class="win-controls">
+      <button type="button" class="win-btn" id="win-min" aria-label="Minimize">
+        <svg viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" /></svg>
+      </button>
+      <button type="button" class="win-btn" id="win-max" aria-label="Maximize">
+        <svg viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1" /></svg>
+      </button>
+      <button type="button" class="win-btn close" id="win-close" aria-label="Close">
+        <svg viewBox="0 0 12 12"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5" /><line x1="9.5" y1="2.5" x2="2.5" y2="9.5" /></svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="shell">
+    <!-- Left Sidebar (1:1 match to 01_home.webp) -->
+    <aside class="sidebar" id="sidebar" aria-label="Sidebar">
+      <div class="brand-mark" id="brand-home" title="Amara Suite v4.0 (Rust)">
+        <span class="brand-title">AMARA</span>
+        <span class="brand-sub">SUITE</span>
+      </div>
+
+      <button type="button" class="side-search-btn" id="open-palette">
+        <span class="svg-icon sm" style="-webkit-mask-image:url('assets/icons/search.svg');mask-image:url('assets/icons/search.svg')"></span>
+        <span class="search-label" id="side-search-label">Search</span>
+        <span class="keycap">Ctrl+K</span>
+      </button>
+
+      <nav class="side-scroll" id="side-nav" aria-label="Tools">
+        <div class="glow-bar" id="glow-bar" aria-hidden="true"></div>
+        <div id="side-items"></div>
+      </nav>
+
+      <div class="side-footer">
+        <button type="button" class="nav-item" id="nav-settings" data-page="settings">
+          <span class="svg-icon" style="-webkit-mask-image:url('assets/icons/settings.svg');mask-image:url('assets/icons/settings.svg')"></span>
+          <span class="nav-text" id="side-settings-label">Settings</span>
+        </button>
+        <button type="button" class="icon-btn" id="btn-tasks" title="Task status" aria-label="Task status">
+          <span class="svg-icon sm" style="-webkit-mask-image:url('assets/icons/list-checks.svg');mask-image:url('assets/icons/list-checks.svg')"></span>
+        </button>
+        <button type="button" class="icon-btn" id="btn-calm" title="Calm mode" aria-label="Calm mode" aria-pressed="false">
+          <span class="svg-icon sm" style="-webkit-mask-image:url('assets/icons/sparkles.svg');mask-image:url('assets/icons/sparkles.svg')"></span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="workspace" id="workspace"></main>
+  </div>
+
+  <!-- Ctrl+K Command Palette -->
+  <div class="palette-overlay" id="palette-overlay" hidden>
+    <div class="palette-box" role="dialog" aria-modal="true" aria-label="Search">
+      <div class="palette-input-row">
+        <span class="svg-icon sm" style="color:var(--muted);-webkit-mask-image:url('assets/icons/search.svg');mask-image:url('assets/icons/search.svg')"></span>
+        <input type="text" class="palette-input" id="palette-input" autocomplete="off" />
+        <span class="keycap">Esc</span>
+      </div>
+      <div class="palette-list" id="palette-list"></div>
+      <div class="palette-foot" id="palette-foot"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

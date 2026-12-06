@@ -1,0 +1,690 @@
+/**
+ * Literal WebGL2 port of `amara/widgets/ufuk.py` GLSL fragment shader (lines 622–828).
+ * Preserves the exact sphere / planet / wave SDF, Follower cursor inertia + heat swell,
+ * 8-wavelength chromatic dispersion glass-bevel refraction around `.glass-stage`,
+ * 18-particle parallax dust, film grain, 16-band audio spectrum hook, shockwave,
+ * startup ignition sweep, and horizontal prismatic completion flare.
+ */
+
+const VS_SRC = `#version 300 es
+in vec2 pos;
+void main() {
+  gl_Position = vec4(pos, 0.0, 1.0);
+}
+`;
+
+const FS_SRC = `#version 300 es
+precision highp float;
+
+uniform vec2 u_res;
+uniform vec2 u_c;
+uniform float u_r;
+uniform int u_shape;
+uniform float u_theta;
+uniform float u_heat;
+uniform float u_boost;
+uniform float u_px;
+uniform float u_time;
+uniform float u_reveal;
+uniform vec2 u_span;
+uniform vec4 u_dust[18];
+uniform float u_spec[16];
+uniform float u_audio;
+uniform vec4 u_box;
+uniform float u_boxr;
+uniform float u_boxk;
+uniform vec2 u_mouse;
+uniform vec3 u_warm;
+uniform vec3 u_warmd;
+uniform vec3 u_cool;
+uniform vec3 u_coold;
+uniform vec4 u_wave;
+uniform vec3 u_flare;
+uniform float u_boxm;
+uniform float u_boxb;
+uniform float u_boxa;
+uniform vec4 u_drop;
+uniform float u_live;
+
+out vec4 fragColor;
+
+const float PI = 3.14159265;
+const vec3 WHITE = vec3(1.0, 0.97, 0.92);
+const vec3 SILVER = vec3(0.72, 0.74, 0.80);
+
+float adiff(float a, float b) {
+  return mod(a - b + PI, 2.0 * PI) - PI;
+}
+
+float ss(float a, float b, float x) {
+  float t = clamp((x - a) / (b - a), 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+}
+
+float waveY(float x) {
+  float u = x / u_res.x;
+  float H = u_res.y;
+  return H - (0.66 * H + 0.040 * H * sin(6.2831853 * 1.05 * u + 0.9) + 0.026 * H * sin(6.2831853 * 2.2 * u + 2.4));
+}
+
+float waveSlope(float x) {
+  float u = x / u_res.x;
+  float H = u_res.y;
+  float k = 6.2831853 / u_res.x;
+  return -(0.040 * H * k * 1.05 * cos(6.2831853 * 1.05 * u + 0.9) + 0.026 * H * k * 2.2 * cos(6.2831853 * 2.2 * u + 2.4));
+}
+
+vec3 tone(vec3 c) {
+  return vec3(1.0) - exp(-c * 1.1);
+}
+
+float specAt(float t) {
+  float f = clamp(t, 0.0, 1.0) * 15.0;
+  int i0 = int(f);
+  int i1 = i0 < 15 ? i0 + 1 : 15;
+  return mix(u_spec[i0], u_spec[i1], f - float(i0));
+}
+
+vec3 scene(vec2 p) {
+  if (u_wave.w > 0.0) {
+    vec2 dv = p - u_wave.xy;
+    float rr = length(dv) + 0.001;
+    float kw = (rr - u_wave.z) / (46.0 * u_px);
+    p += dv / rr * (u_wave.w * 16.0 * u_px * kw * exp(-kw * kw));
+  }
+
+  float d, s;
+  if (u_shape == 1) {
+    float sl = waveSlope(p.x);
+    d = (p.y - waveY(p.x)) / sqrt(1.0 + sl * sl) / u_px;
+    s = (p.x - u_theta) / u_px;
+  } else {
+    vec2 v = p - u_c;
+    d = (length(v) - u_r) / u_px;
+    s = adiff(atan(v.y, v.x), u_theta) * u_r / u_px;
+  }
+
+  float lvl = 0.0;
+  if (u_audio > 0.0) {
+    float xa = abs(p.x / u_res.x - 0.5 * (u_span.x + u_span.y)) * 2.0 / max(0.05, u_span.y - u_span.x);
+    float xl = p.x / u_px;
+    float rip = 0.80 + 0.20 * sin(xl * 0.021 + u_time * 1.9) + 0.14 * sin(xl * 0.057 - u_time * 2.7 + 1.7);
+    lvl = specAt(xa) * rip * (1.0 - ss(0.86, 1.0, xa)) * u_audio * (0.45 + 0.55 * u_live);
+    d -= 13.0 * lvl * lvl + 4.0 * lvl;
+  }
+
+  float la = ss(0.02, 0.30, lvl);
+  float e = clamp((u_heat - 0.30) / 0.55, 0.0, 1.15);
+  float lw = 120.0 + 110.0 * e;
+  float tmax = (2.4 + 26.0 * pow(e, 1.4)) * (1.0 + 0.3 * u_boost);
+  float gain = (0.9 + 0.2 * e) * (1.0 + 0.4 * u_boost);
+  float u2 = (s / lw) * (s / lw);
+  float L = exp(-u2);
+  float T = tmax * exp(-1.5 * u2) + 24.0 * lvl;
+  float q = max(-d, 0.0);
+  float dp = max(d, 0.0);
+  float side = ss(-0.9 * lw, 0.1 * lw, s);
+
+  vec3 tip = mix(u_cool, u_warm, side);
+  vec3 deep = mix(u_coold, u_warmd, side);
+  vec3 top = mix(tip * 1.25, WHITE, max(ss(0.30, 0.90, L), 0.85 * la));
+  float Lg = L + 0.8 * la;
+  float inside = clamp(0.5 - d * u_px, 0.0, 1.0);
+  float inner = 1.0 - ss(0.45 * T, 1.3 * T + 1.5, q);
+  float dm = ss(0.25 * T, 0.95 * T + 0.5, q);
+  float swell = T / (T + 4.0);
+
+  vec3 add = mix(top, deep, dm) * ((2.6 * gain * exp(-0.35 * u2) * (1.0 - ss(5.76, 10.24, u2)) + 2.3 * la) * inner * inside)
+           + deep * (gain * Lg * swell * inside * (0.55 * exp(-q / (1.4 * T + 5.0)) + 0.10 * exp(-q / (2.0 * T + 20.0))))
+           + (u_cool * 0.6 + tip * 0.4) * (0.55 * gain * sqrt(L) * exp(-dp / 1.5) * (1.0 - inside))
+           + top * (0.30 * gain * Lg * swell * (exp(-dp / (2.5 + 0.28 * T)) + 0.40 * exp(-dp / (8.0 + 0.9 * T))) * (1.0 - inside))
+           + (SILVER * 0.20 + (tip * 0.65 + WHITE * 0.35) * (0.9 * exp(-u2 / 6.76))) * exp(-(d / 0.85) * (d / 0.85));
+
+  vec3 body = vec3(0.0);
+  if (d < 0.0) {
+    float kk = clamp(-d / (0.6 * u_res.y / u_px), 0.0, 1.0);
+    body = mix(vec3(0.028), vec3(0.004), kk) * inside;
+  }
+
+  float xn = p.x / u_res.x;
+  float front = u_span.x - 0.02 + u_reveal * (u_span.y - u_span.x + 0.16);
+  float vis = u_reveal >= 1.0 ? 1.0 : 1.0 - ss(front - 0.10, front, xn);
+  float hx = (xn - front + 0.02) / 0.035;
+  add = add * vis + WHITE * ((u_reveal >= 1.0 ? 0.0 : 2.4 * exp(-hx * hx)) * exp(-(d / 1.6) * (d / 1.6)));
+
+  vec3 col = body * vis + tone(add);
+
+  // Subtle animated film grain inside body (~14 Hz)
+  vec2 gp = floor(p / max(1.0, floor(u_px + 0.5)));
+  float n = fract(sin(dot(gp + vec2(37.0, 17.0) * floor(u_time * 14.0), vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+  col += vec3(n) * (0.020 + 0.10 * max(col.r, max(col.g, col.b))) * (d < 0.0 ? inside : 0.0);
+
+  // 18 parallax micro-dust motes
+  for (int i = 0; i < 18; i++) {
+    vec2 q2 = p - u_dust[i].xy;
+    col += vec3(0.957, 0.945, 0.925) * (u_dust[i].w * u_reveal * exp(-dot(q2, q2) / (u_dust[i].z * u_dust[i].z)));
+  }
+  return col;
+}
+
+void main() {
+  vec2 p = gl_FragCoord.xy;
+  vec3 col;
+  float dIn = -1e6;
+  vec2 n = vec2(0.0);
+
+  if (u_box.z > 0.0) {
+    vec2 rel = p - u_box.xy;
+    vec2 q = abs(rel) - (u_box.zw - vec2(u_boxr));
+    dIn = -(length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - u_boxr);
+    vec2 sg = vec2(rel.x < 0.0 ? -1.0 : 1.0, rel.y < 0.0 ? -1.0 : 1.0);
+    if (q.x > 0.0 && q.y > 0.0) n = normalize(q) * sg;
+    else if (q.x > q.y) n = vec2(sg.x, 0.0);
+    else n = vec2(0.0, sg.y);
+  }
+
+  float bevel = u_boxb * u_px;
+  vec2 md = u_mouse - p;
+
+  if (dIn > -0.5 && dIn < bevel && u_boxa > 0.005) {
+    float fall = pow(1.0 - clamp(dIn / bevel, 0.0, 1.0), 1.7);
+    vec2 tg = vec2(-n.y, n.x);
+    float along = dot(p, tg) / u_px;
+    float prox = max(exp(-dot(md, md) / pow(250.0 * u_px, 2.0)) * u_boxm, u_boxk);
+    float wob = 1.0 + (0.40 * sin(along * 0.018 + u_time * 0.55) + 0.25 * sin(along * 0.043 - u_time * 0.8 + 2.0)) * u_live + 0.9 * prox;
+    vec2 turb = (tg * sin(along * 0.031 + u_time * 0.7 + dIn * 0.05) + n * sin(along * 0.024 - u_time * 0.5 + 1.1))
+              * ((9.0 * u_live + 10.0 * prox) * u_px * pow(fall, 0.7));
+    vec3 acc = vec3(0.0);
+    vec3 wsum = vec3(0.0);
+    for (int i = 0; i < 8; i++) {
+      float fi = float(i);
+      float lam = -1.0 + 2.0 * fi / 7.0;
+      float ang = fi * 2.39996 + 0.7;
+      vec2 jit = vec2(cos(ang), sin(ang)) * (sqrt((fi + 0.5) / 8.0) * 7.0 * u_px * fall);
+      vec3 c = scene(p + (n * (62.0 * u_px * fall * wob) + turb) * (1.0 + 0.30 * lam) + jit);
+      vec3 wv = vec3(
+        clamp(-lam * 1.25 + 0.15, 0.0, 1.0),
+        clamp(1.0 - abs(lam) * 1.35, 0.0, 1.0),
+        clamp(lam * 1.25 + 0.15, 0.0, 1.0)
+      );
+      acc += c * wv;
+      wsum += wv;
+    }
+    vec3 g = acc / wsum * (1.0 - 0.10 * fall * fall);
+    float dl = dIn / u_px;
+    float face = clamp(dot(n, normalize(md + vec2(0.001))) * 0.5 + 0.5, 0.0, 1.0);
+    float hi = 0.10 + prox * (0.45 + 0.75 * face);
+    vec3 lamc = vec3(-0.8, 0.0, 0.8);
+    vec3 a1 = (vec3(dl) - (vec3(1.0) + 1.3 * lamc)) / 0.9;
+    vec3 a2 = (vec3(dl) - (vec3(u_boxb * 0.20) + 3.2 * lamc)) / 1.4;
+    g += exp(-a1 * a1) * hi * vec3(1.0, 0.985, 0.96) + exp(-a2 * a2) * (0.30 * hi * hi);
+    col = mix(scene(p), g, clamp(dIn + 0.5, 0.0, 1.0) * u_boxa);
+  } else {
+    col = scene(p);
+  }
+
+  if (u_drop.w > 0.003 && u_drop.z > 1.0) {
+    vec2 dv = p - u_drop.xy;
+    float dl = length(dv);
+    float rr = dl / u_drop.z;
+    if (rr < 1.0) {
+      vec2 nd = dv / max(dl, 0.001);
+      float push = (1.0 - sqrt(max(0.0, 1.0 - rr * rr))) * u_drop.z * 0.85;
+      vec3 acc = vec3(0.0);
+      vec3 ws = vec3(0.0);
+      for (int i = 0; i < 4; i++) {
+        float lam = -1.0 + 2.0 * float(i) / 3.0;
+        vec3 c = scene(p - dv * 0.30 + nd * (push * (1.0 + 0.22 * lam)));
+        vec3 wv = vec3(
+          clamp(-lam * 1.25 + 0.15, 0.0, 1.0),
+          clamp(1.0 - abs(lam) * 1.35, 0.0, 1.0),
+          clamp(lam * 1.25 + 0.15, 0.0, 1.0)
+        );
+        acc += c * wv;
+        ws += wv;
+      }
+      float er = (1.0 - rr) * u_drop.z / (1.6 * u_px);
+      vec3 dc = acc / ws + WHITE * (0.30 * exp(-er * er));
+      col = mix(col, dc, clamp((1.0 - rr) * u_drop.z / u_px, 0.0, 1.0) * u_drop.w);
+    }
+  }
+
+  if (u_box.z > 0.0 && u_boxa > 0.005) {
+    float px2 = max(exp(-dot(md, md) / pow(170.0 * u_px, 2.0)) * u_boxm, 0.6 * u_boxk);
+    col += WHITE * (0.16 * px2 * exp(-abs(dIn) / (9.0 * u_px)) * u_boxa);
+  }
+
+  if (u_flare.z > 0.0) {
+    vec2 fv = (p - u_flare.xy) / u_px;
+    float ax = abs(fv.x);
+    float core = exp(-(fv.y * fv.y) / 1.7) * exp(-ax / 420.0) + 0.22 * exp(-(fv.y * fv.y) / 60.0) * exp(-ax / 190.0);
+    col += mix(WHITE, fv.x < 0.0 ? u_warm : u_cool, 1.0 - exp(-ax / 260.0)) * (core * u_flare.z)
+         + WHITE * (0.5 * u_flare.z * exp(-dot(fv, fv) / 500.0));
+  }
+
+  fragColor = vec4(max(col, vec3(0.0)), 1.0);
+}
+`;
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function adiffDeg(a, b) {
+  return ((((a - b + 180) % 360) + 360) % 360) - 180;
+}
+
+export class UfukEngine {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.enabled = true;
+    this.shape = "sphere"; // sphere | planet | wave
+    this.glassBox = true;
+    this.calm = false;
+    this.rtl = false;
+    this.sidebarWidth = 220;
+    this.glassEl = null;
+    this.glassLens = 1.0;
+    this.glassBoost = 0.0;
+    this.jobActive = false;
+
+    this.time = 0;
+    this.reveal = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 1.0 : 0.0;
+    this.theta = 78.0; // degrees (sphere/planet) or logical px (wave)
+    this.heat = 0.72;  // warm luminous presence on initial load matching 01_home.webp
+    this.boost = 0.0;
+    this.mx = 0;
+    this.my = 0;
+    this.mouseX = -9999;
+    this.mouseY = -9999;
+    this.prevMouseX = null;
+    this.prevMouseY = null;
+    this.cursorInside = false;
+    this.wave = null;
+    this.flare = null;
+    this.spec = new Float32Array(16);
+    this.dustBuf = new Float32Array(18 * 4);
+
+    // Seeded 18 micro-dust motes matching ufuk.py seed=7
+    const rnd = mulberry32(7);
+    this.dustSeeds = Array.from({ length: 18 }, () => ({
+      x: rnd(),
+      y: rnd(),
+      depth: 0.25 + rnd() * 0.75,
+      phase: rnd() * Math.PI * 2,
+      freq: 0.35 + rnd() * 0.55,
+      vx: 1.5 + rnd() * 3.5,
+      vy: -(1.2 + rnd() * 2.8),
+      r: 0.9 + rnd() * 1.4,
+      amp: 0.07 + rnd() * 0.16,
+    }));
+
+    this.gl = null;
+    this.program = null;
+    this.u = {};
+    this.raf = 0;
+    this.lastTs = 0;
+
+    this._initGL();
+    this._bindEvents();
+    this.resize();
+    this.renderFrame(0.016);
+    this.start();
+  }
+
+  _compile(type, src) {
+    const gl = this.gl;
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      const log = gl.getShaderInfoLog(sh);
+      gl.deleteShader(sh);
+      throw new Error(`Shader compile error: ${log}`);
+    }
+    return sh;
+  }
+
+  _initGL() {
+    try {
+      const gl = this.canvas.getContext("webgl2", {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        preserveDrawingBuffer: false,
+        powerPreference: "high-performance",
+      });
+      if (!gl) throw new Error("WebGL2 unavailable");
+      this.gl = gl;
+
+      const vs = this._compile(gl.VERTEX_SHADER, VS_SRC);
+      const fs = this._compile(gl.FRAGMENT_SHADER, FS_SRC);
+      const prog = gl.createProgram();
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+        throw new Error(gl.getProgramInfoLog(prog));
+      }
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      this.program = prog;
+
+      const buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      const loc = gl.getAttribLocation(prog, "pos");
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+      const names = [
+        "u_res", "u_c", "u_r", "u_shape", "u_theta", "u_heat", "u_boost", "u_px", "u_time",
+        "u_reveal", "u_span", "u_dust", "u_spec", "u_audio", "u_box", "u_boxr", "u_boxk",
+        "u_mouse", "u_warm", "u_warmd", "u_cool", "u_coold", "u_wave", "u_flare",
+        "u_boxm", "u_boxb", "u_boxa", "u_drop", "u_live",
+      ];
+      for (const n of names) {
+        this.u[n] = gl.getUniformLocation(prog, n);
+      }
+    } catch (err) {
+      console.warn("[ufuk-gl] Falling back to CSS backdrop:", err);
+      this.canvas.classList.add("ufuk-fallback");
+      this.gl = null;
+    }
+  }
+
+  _bindEvents() {
+    window.addEventListener("resize", () => this.resize(), { passive: true });
+    window.addEventListener("pointermove", (e) => {
+      this.cursorInside = true;
+      this.mouseX = e.clientX;
+      this.mouseY = e.clientY;
+    }, { passive: true });
+    document.addEventListener("pointerleave", () => {
+      this.cursorInside = false;
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) this.stop();
+      else if (this.enabled) this.start();
+    });
+  }
+
+  configure({ enabled, shape, glassBox, calm, rtl, sidebarWidth }) {
+    if (enabled !== undefined) {
+      this.enabled = Boolean(enabled);
+      this.canvas.hidden = !this.enabled;
+      if (this.enabled) this.start();
+      else this.stop();
+    }
+    if (shape && shape !== this.shape) {
+      this.shape = shape;
+      const w = window.innerWidth || 1240;
+      this.theta = shape === "wave" ? this._contentCenterX(w) : shape === "planet" ? 88.0 : 78.0;
+    }
+    if (glassBox !== undefined) this.glassBox = Boolean(glassBox);
+    if (calm !== undefined) this.calm = Boolean(calm);
+    if (rtl !== undefined) this.rtl = Boolean(rtl);
+    if (sidebarWidth !== undefined) this.sidebarWidth = sidebarWidth;
+  }
+
+  setGlassTarget(el, { lens = 1.0, boost = 0.0 } = {}) {
+    this.glassEl = el || null;
+    this.glassLens = lens;
+    this.glassBoost = boost;
+  }
+
+  setJobActive(active) {
+    this.jobActive = Boolean(active);
+  }
+
+  triggerWave(clientX, clientY) {
+    if (this.calm) return;
+    this.wave = { x: clientX, y: clientY, age: 0 };
+  }
+
+  triggerFlare(clientX, clientY) {
+    if (!this.enabled) return;
+    const w = window.innerWidth || 1240;
+    const h = window.innerHeight || 780;
+    this.flare = {
+      x: clientX ?? this._contentCenterX(w),
+      y: clientY ?? h * 0.50,
+      age: 0,
+    };
+  }
+
+  _contentCenterX(w) {
+    const sw = w < 780 ? 0 : this.sidebarWidth;
+    return this.rtl ? (w - sw) * 0.5 : sw + (w - sw) * 0.5;
+  }
+
+  _geometry(w, h) {
+    const cx = this._contentCenterX(w);
+    if (this.shape === "planet") {
+      return { cx, cy: h * 2.95, r: h * 2.4 };
+    }
+    return { cx, cy: h * 1.06, r: h * 0.56 };
+  }
+
+  resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    this.w = w;
+    this.h = h;
+    this.dpr = dpr;
+    this.canvas.width = Math.round(w * dpr);
+    this.canvas.height = Math.round(h * dpr);
+    if (this.gl) {
+      this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    }
+  }
+
+  renderFrame(dt) {
+    const gl = this.gl;
+    if (!gl || !this.enabled) return;
+
+    const w = this.w;
+    const h = this.h;
+    const dpr = this.dpr;
+    const live = this.calm ? 0.32 : 1.0;
+
+    this.time += dt;
+    if (this.reveal < 1.0) {
+      this.reveal = this.calm ? 1.0 : Math.min(1.0, this.reveal + dt / 0.85);
+    }
+
+    // Cursor speed & parallax
+    let speed = 0;
+    if (this.cursorInside) {
+      if (this.prevMouseX !== null) {
+        speed = Math.hypot(this.mouseX - this.prevMouseX, this.mouseY - this.prevMouseY) / Math.max(0.004, dt);
+      }
+      this.prevMouseX = this.mouseX;
+      this.prevMouseY = this.mouseY;
+      const tmx = (this.mouseX / w - 0.5) * 2;
+      const tmy = (this.mouseY / h - 0.5) * 2;
+      const km = 1 - Math.exp(-dt * 4.0);
+      this.mx += (tmx - this.mx) * km;
+      this.my += (tmy - this.my) * km;
+    } else {
+      this.prevMouseX = null;
+      this.prevMouseY = null;
+      const km = 1 - Math.exp(-dt * 1.8);
+      this.mx *= 1 - km;
+      this.my *= 1 - km;
+    }
+
+    const isWave = this.shape === "wave";
+    const geo = this._geometry(w, h);
+    let shownTheta = this.theta;
+
+    if (isWave) {
+      const targetX = this.cursorInside ? this.mouseX : this._contentCenterX(w) + Math.sin(this.time * 0.35) * (w * 0.12);
+      const u = (this.cursorInside ? this.mouseX : targetX) / w;
+      const wy = 0.66 * h + 0.04 * h * Math.sin(Math.PI * 2 * 1.05 * u + 0.9) + 0.026 * h * Math.sin(Math.PI * 2 * 2.2 * u + 2.4);
+      const prox = this.cursorInside ? Math.max(0, 1 - Math.abs(this.mouseY - wy) / 260) : 0.45;
+      this.theta += (targetX - this.theta) * (1 - Math.exp(-dt / 0.24));
+      const ht = this.cursorInside
+        ? Math.min(1.15, 0.38 + 0.55 * prox + 0.18 * Math.min(1, speed / 1600))
+        : 0.68;
+      this.heat += (ht - this.heat) * Math.min(1, dt / (ht > this.heat ? 0.14 : 0.7));
+      shownTheta = this.theta * dpr;
+    } else {
+      const sway = this.shape === "planet" ? 1.8 : 4.2;
+      if (this.cursorInside) {
+        let ang = (Math.atan2(-(this.mouseY - geo.cy), this.mouseX - geo.cx) * 180) / Math.PI;
+        if (this.shape === "planet") {
+          ang = Math.max(74, Math.min(106, ang));
+        }
+        const distRim = Math.abs(Math.hypot(this.mouseX - geo.cx, this.mouseY - geo.cy) - geo.r);
+        const prox = Math.max(0, 1 - distRim / 280);
+        const diff = adiffDeg(ang, this.theta);
+        this.theta = (this.theta + diff * (1 - Math.exp(-dt / 0.22)) + 360) % 360;
+        const ht = Math.min(1.18, 0.42 + 0.56 * prox + 0.18 * Math.min(1, speed / 1600));
+        this.heat += (ht - this.heat) * Math.min(1, dt / (ht > this.heat ? 0.14 : 0.7));
+      } else {
+        // Gentle idle sweep centered near the upper arc matching 01_home.webp
+        const homeAng = this.shape === "planet"
+          ? 90 + Math.sin(this.time * 0.22 * live) * 8.0
+          : 78 + Math.sin(this.time * 0.24 * live) * 10.0;
+        const diff = adiffDeg(homeAng, this.theta);
+        this.theta = (this.theta + diff * (1 - Math.exp(-dt * 1.1)) + 360) % 360;
+        const ht = 0.72 + (this.jobActive ? 0.22 * (0.5 + 0.5 * Math.sin(this.time * 2.4)) : 0);
+        this.heat += (ht - this.heat) * Math.min(1, dt / 0.5);
+      }
+      shownTheta = ((this.theta + sway * live * Math.sin(this.time * 0.85)) * Math.PI) / 180;
+    }
+
+    const targetBoost = this.jobActive ? 0.35 + 0.20 * Math.sin(this.time * 3.0) : 0.0;
+    this.boost += (targetBoost - this.boost) * Math.min(1, dt * 4.0);
+
+    // Update 18 parallax micro-dust motes
+    for (let i = 0; i < 18; i++) {
+      const m = this.dustSeeds[i];
+      const lx = (((m.x * w + this.time * m.vx * live - this.mx * 22 * m.depth) % w) + w) % w;
+      const ly = (((m.y * h + this.time * m.vy * live - this.my * 16 * m.depth) % h) + h) % h;
+      const tw = 0.55 + 0.45 * Math.sin(this.time * m.freq * 2.0 + m.phase);
+      const off = i * 4;
+      this.dustBuf[off] = lx * dpr;
+      this.dustBuf[off + 1] = (h - ly) * dpr;
+      this.dustBuf[off + 2] = m.r * dpr;
+      this.dustBuf[off + 3] = m.amp * tw;
+    }
+
+    // Active optical glass box (DOM -> GL device pixels, bottom-left origin)
+    let bx = 0, by = 0, bhw = 0, bhh = 0, ba = 0;
+    if (this.glassBox && this.glassEl && this.glassEl.isConnected) {
+      const rect = this.glassEl.getBoundingClientRect();
+      if (rect.width > 10 && rect.height > 10 && rect.bottom > 0 && rect.top < h) {
+        bx = (rect.left + rect.width * 0.5) * dpr;
+        by = (h - (rect.top + rect.height * 0.5)) * dpr;
+        bhw = rect.width * 0.5 * dpr;
+        bhh = rect.height * 0.5 * dpr;
+        ba = 1.0;
+      }
+    }
+
+    // Horizontal span of shape on screen (0..1)
+    let sp0 = 0.0, sp1 = 1.0;
+    if (!isWave) {
+      const sw = w < 780 ? 0 : this.sidebarWidth;
+      sp0 = Math.max(this.rtl ? 0 : sw / w, (geo.cx - geo.r) / w);
+      sp1 = Math.min(this.rtl ? (w - sw) / w : 1.0, (geo.cx + geo.r) / w);
+    }
+
+    // Shockwave decay
+    let wx = 0, wy = 0, wr = 0, ww = 0;
+    if (this.wave) {
+      this.wave.age += dt;
+      if (this.wave.age < 1.1) {
+        wx = this.wave.x * dpr;
+        wy = (h - this.wave.y) * dpr;
+        wr = this.wave.age * 760 * dpr;
+        ww = Math.pow(1 - this.wave.age / 1.1, 2.0);
+      } else {
+        this.wave = null;
+      }
+    }
+
+    // Completion flare decay
+    let fx = 0, fy = 0, fw = 0;
+    if (this.flare) {
+      this.flare.age += dt;
+      if (this.flare.age < 1.4) {
+        fx = this.flare.x * dpr;
+        fy = (h - this.flare.y) * dpr;
+        const p = this.flare.age / 1.4;
+        fw = Math.sin(Math.min(1, p * 4) * Math.PI * 0.5) * Math.pow(1 - p, 1.8) * 1.4;
+      } else {
+        this.flare = null;
+      }
+    }
+
+    gl.useProgram(this.program);
+    gl.uniform2f(this.u.u_res, this.canvas.width, this.canvas.height);
+    gl.uniform2f(this.u.u_c, geo.cx * dpr, (h - geo.cy) * dpr);
+    gl.uniform1f(this.u.u_r, geo.r * dpr);
+    gl.uniform1i(this.u.u_shape, isWave ? 1 : 0);
+    gl.uniform1f(this.u.u_theta, shownTheta);
+    gl.uniform1f(this.u.u_heat, this.heat);
+    gl.uniform1f(this.u.u_boost, this.boost);
+    gl.uniform1f(this.u.u_px, dpr);
+    gl.uniform1f(this.u.u_time, this.time);
+    gl.uniform1f(this.u.u_reveal, this.reveal);
+    gl.uniform2f(this.u.u_span, sp0, sp1);
+    gl.uniform4fv(this.u.u_dust, this.dustBuf);
+    gl.uniform1fv(this.u.u_spec, this.spec);
+    gl.uniform1f(this.u.u_audio, 0.0);
+    gl.uniform4f(this.u.u_box, bx, by, bhw, bhh);
+    gl.uniform1f(this.u.u_boxr, 16.0 * dpr);
+    gl.uniform1f(this.u.u_boxk, this.glassBoost);
+    gl.uniform2f(
+      this.u.u_mouse,
+      this.cursorInside ? this.mouseX * dpr : -99999,
+      this.cursorInside ? (h - this.mouseY) * dpr : -99999
+    );
+    gl.uniform3f(this.u.u_warm, 1.0, 0.52, 0.16);
+    gl.uniform3f(this.u.u_warmd, 0.85, 0.14, 0.04);
+    gl.uniform3f(this.u.u_cool, 0.30, 0.55, 1.0);
+    gl.uniform3f(this.u.u_coold, 0.07, 0.22, 0.85);
+    gl.uniform4f(this.u.u_wave, wx, wy, wr, ww);
+    gl.uniform3f(this.u.u_flare, fx, fy, fw);
+    gl.uniform1f(this.u.u_boxm, this.glassLens);
+    gl.uniform1f(this.u.u_boxb, 46.0);
+    gl.uniform1f(this.u.u_boxa, ba);
+    gl.uniform4f(this.u.u_drop, 0, 0, 0, 0);
+    gl.uniform1f(this.u.u_live, live);
+
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  start() {
+    if (this.raf || !this.gl || !this.enabled) return;
+    this.lastTs = performance.now();
+    const tick = (now) => {
+      this.raf = 0;
+      if (!this.enabled || document.hidden) return;
+      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTs) / 1000));
+      this.lastTs = now;
+      this.renderFrame(dt);
+      this.raf = requestAnimationFrame(tick);
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+
+  stop() {
+    if (this.raf) {
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+    }
+  }
+}
