@@ -109,6 +109,11 @@ pub fn default_settings() -> Map<String, Value> {
     m.insert("glass_box".into(), Value::Bool(true));
     m.insert("calm".into(), Value::Bool(false));
     m.insert("animations".into(), Value::Bool(true));
+    m.insert("morph".into(), Value::Bool(true));
+    m.insert("ui_sounds".into(), Value::Bool(true));
+    m.insert("ui_volume".into(), Value::from(8));
+    m.insert("sound_style".into(), Value::String("new".into()));
+    m.insert("dl_h264".into(), Value::Bool(true));
     m.insert("font_size".into(), Value::from(10));
     m.insert("output_dir".into(), Value::String(String::new()));
     m.insert("open_folder_after".into(), Value::Bool(false));
@@ -116,6 +121,12 @@ pub fn default_settings() -> Map<String, Value> {
     m.insert("start_page".into(), Value::String("home".into()));
     m.insert("last_page".into(), Value::String("home".into()));
     m.insert("tool_use".into(), Value::Object(Map::new()));
+    m.insert("pomo_work".into(), Value::from(25));
+    m.insert("pomo_short".into(), Value::from(5));
+    m.insert("pomo_long".into(), Value::from(15));
+    m.insert("pomo_goal".into(), Value::from(4));
+    m.insert("clicker_hotkey".into(), Value::String("f6".into()));
+    m.insert("calc_history".into(), Value::Array(Vec::new()));
     m
 }
 

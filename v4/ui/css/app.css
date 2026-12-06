@@ -1312,3 +1312,502 @@ body.ufuk-glass-on .glass-stage {
 .toast[hidden] {
   display: none;
 }
+
+/* --------------------------------------------------------------------------
+   Phase 2 Extensions: Particles, Rim Light, Morph Transitions, Task Drawer,
+   Waveform Timeline, Vertical 9:16 Preview, Pomodoro Ring, Calculator Grid, QR
+   -------------------------------------------------------------------------- */
+#particle-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.card,
+.suggest-card {
+  position: relative;
+  background-image: radial-gradient(280px circle at var(--mx, -999px) var(--my, -999px), rgba(255, 255, 255, 0.035), transparent 60%);
+}
+
+/* Smooth directional page morph matching morph.py feel */
+.page-wrap.morph-in {
+  animation: morphIn 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes morphIn {
+  from { opacity: 0; transform: translateY(11px) scale(0.992); filter: blur(2px); }
+  to { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+}
+
+body.no-anim .page-wrap,
+body.no-anim .page-wrap.morph-in {
+  animation: none !important;
+}
+
+/* UwU floating click bubble */
+.uwu-bubble {
+  position: fixed;
+  z-index: 200;
+  pointer-events: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: #ff5fa2;
+  transform: translate(-50%, -50%);
+  animation: uwuFloat 0.72s ease-out forwards;
+}
+
+@keyframes uwuFloat {
+  from { opacity: 1; transform: translate(-50%, -50%) scale(0.9); }
+  to { opacity: 0; transform: translate(-50%, -140%) scale(1.18); }
+}
+
+/* Slide-out Task Drawer (Ctrl+J) */
+.task-drawer {
+  width: 310px;
+  flex: 0 0 310px;
+  height: 100%;
+  background: color-mix(in srgb, var(--surface) 88%, var(--bg));
+  border-inline-start: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  padding: 46px 16px 16px;
+  z-index: 22;
+  animation: drawerIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.task-drawer[hidden] {
+  display: none;
+}
+
+@keyframes drawerIn {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.task-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--side-line);
+  margin-bottom: 12px;
+}
+
+.task-drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-row {
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--card-border);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.task-row-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-row-sub {
+  font-size: 11.2px;
+  color: var(--muted);
+  display: block;
+  margin-top: 2px;
+}
+
+/* Badge dot on task icon button when a job is active */
+.icon-btn.has-active::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ff8c2e;
+}
+.icon-btn { position: relative; }
+
+/* Grid helpers */
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 16px 22px;
+}
+
+/* Custom slim range slider matching theme.py */
+.range-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 2px;
+  background: var(--line-hi);
+  border-radius: 2px;
+  outline: none;
+  margin: 10px 0;
+}
+
+.range-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--bg);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.range-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
+}
+
+/* Cut & Trim Studio */
+.video-stage {
+  width: 100%;
+  max-height: 310px;
+  border-radius: 12px;
+  background: #040405;
+  border: 1px solid var(--card-border);
+  display: block;
+  object-fit: contain;
+  margin-bottom: 14px;
+}
+
+.timeline-canvas {
+  width: 100%;
+  height: 92px;
+  display: block;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.seg-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.seg-chip {
+  font-family: var(--f-mono);
+  font-size: 11px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+}
+
+.seg-chip.is-selected {
+  border-color: var(--accent);
+}
+
+.seg-chip.is-removed {
+  opacity: 0.42;
+  text-decoration: line-through;
+}
+
+/* Vertical 9:16 preview */
+.vert-layout {
+  display: grid;
+  grid-template-columns: 1fr 190px;
+  gap: 24px;
+  align-items: start;
+}
+
+.vert-preview {
+  width: 180px;
+  aspect-ratio: 9 / 16;
+  border-radius: 14px;
+  border: 1px solid var(--line-hi);
+  background: #08080a;
+  overflow: hidden;
+  position: relative;
+}
+
+/* Batch Image file list */
+.batch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 180px;
+  overflow-y: auto;
+  margin-bottom: 14px;
+}
+
+.batch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--card-border);
+  font-size: 12.2px;
+}
+
+/* QR Studio */
+.qr-layout {
+  display: grid;
+  grid-template-columns: 1fr 270px;
+  gap: 22px;
+  align-items: start;
+}
+
+.qr-frame {
+  border-radius: 16px;
+  border: 1px solid var(--card-border);
+  background: var(--card);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.qr-svg-box {
+  width: 224px;
+  height: 224px;
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+}
+
+.qr-svg-box svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.color-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 2px solid transparent;
+  padding: 0;
+}
+
+.color-dot[aria-pressed="true"] {
+  border-color: var(--accent);
+  transform: scale(1.08);
+}
+
+/* Pomodoro */
+.pomo-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 28px 16px 22px;
+}
+
+.pomo-ring-wrap {
+  position: relative;
+  width: 228px;
+  height: 228px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 10px 0 22px;
+}
+
+.pomo-ring-wrap canvas {
+  position: absolute;
+  inset: 0;
+  width: 228px;
+  height: 228px;
+}
+
+.pomo-time {
+  font-size: 48px;
+  font-weight: 300;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  position: relative;
+}
+
+/* Calculator (exact theme.py CalcBtn / CalcOp / CalcEq) */
+.calc-layout {
+  display: grid;
+  grid-template-columns: 1fr 240px;
+  gap: 18px;
+  align-items: start;
+}
+
+.calc-screen {
+  text-align: end;
+  padding: 14px 18px 16px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.28);
+  margin-bottom: 14px;
+}
+
+.calc-expr {
+  font-family: var(--f-mono);
+  font-size: 13px;
+  color: var(--muted);
+  min-height: 20px;
+  word-break: break-all;
+}
+
+.calc-val {
+  font-size: 36px;
+  font-weight: 300;
+  color: var(--text);
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.calc-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.calc-btn,
+.calc-op,
+.calc-eq {
+  min-height: 52px;
+  border-radius: 12px;
+  font-size: 18px;
+  font-weight: 300;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
+}
+
+.calc-btn,
+.calc-op {
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  background: rgba(255, 255, 255, 0.028);
+  color: var(--text);
+}
+
+.calc-op {
+  color: var(--accent2);
+  font-weight: 400;
+}
+
+.calc-btn:hover,
+.calc-op:hover {
+  background: rgba(255, 255, 255, 0.075);
+  border-color: var(--line);
+}
+
+.calc-eq {
+  border: 0;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 500;
+}
+
+.calc-eq:hover {
+  background: var(--accent-hover);
+}
+
+.calc-btn:active,
+.calc-op:active,
+.calc-eq:active {
+  transform: scale(0.97);
+}
+
+.calc-hist-item {
+  width: 100%;
+  text-align: end;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--side-line);
+  padding: 8px 4px;
+  font-family: var(--f-mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.calc-hist-item:hover {
+  color: var(--text);
+}
+
+/* Video info banner (Download page) */
+.meta-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--card-border);
+  background: rgba(255, 255, 255, 0.03);
+  margin: 14px 0 4px;
+}
+
+@media (max-width: 860px) {
+  .qr-layout,
+  .calc-layout,
+  .vert-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Theme-matched custom checkboxes matching amara/theme.py (no Chromium default blue!) */
+label.row-inline {
+  flex-wrap: nowrap;
+  cursor: pointer;
+}
+
+input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  border-radius: 4px;
+  border: 1px solid var(--line-hi);
+  background: transparent;
+  display: inline-grid;
+  place-content: center;
+  margin: 0;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+input[type="checkbox"]:hover:not(:disabled) {
+  border-color: var(--text);
+}
+
+input[type="checkbox"]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+input[type="checkbox"]:checked::after {
+  content: "";
+  width: 8px;
+  height: 4.5px;
+  border-left: 1.8px solid var(--on-accent);
+  border-bottom: 1.8px solid var(--on-accent);
+  transform: rotate(-45deg) translate(0.5px, -0.8px);
+}
+
+input[type="checkbox"]:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}

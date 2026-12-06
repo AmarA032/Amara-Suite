@@ -9,6 +9,7 @@
 <body class="ufuk-glass-on">
   <div id="theme-backdrop" aria-hidden="true"></div>
   <canvas id="ufuk-canvas" aria-hidden="true"></canvas>
+  <canvas id="particle-canvas" aria-hidden="true" hidden></canvas>
 
   <!-- Frameless drag region + top-right window controls -->
   <div class="title-strip">
@@ -61,6 +62,20 @@
 
     <!-- Main Workspace -->
     <main class="workspace" id="workspace"></main>
+
+    <!-- Slide-Out Task Panel (Ctrl+J) -->
+    <aside class="task-drawer" id="task-drawer" aria-label="Tasks" hidden>
+      <div class="task-drawer-head">
+        <span class="section-title" style="margin:0" id="task-drawer-title">Tasks</span>
+        <div class="row-inline" style="gap:4px">
+          <button type="button" class="btn-ghost" id="task-clear-btn" style="font-size:11.5px">Clear</button>
+          <button type="button" class="icon-btn" id="task-close-btn" aria-label="Close">
+            <span class="svg-icon sm" style="-webkit-mask-image:url('assets/icons/x.svg');mask-image:url('assets/icons/x.svg')"></span>
+          </button>
+        </div>
+      </div>
+      <div class="task-drawer-body" id="task-drawer-body"></div>
+    </aside>
   </div>
 
   <!-- Ctrl+K Command Palette -->
