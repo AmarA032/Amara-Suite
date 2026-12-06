@@ -1,13 +1,31 @@
 /**
- * Amara Suite v4.0 — Main Orchestrator
- * Connects Ufuk WebGL2, 6 particle backdrops, Web Audio UI sounds, morph page transitions,
- * spring GlowBar sidebar, Ctrl+K Command Palette, Ctrl+J slide-out Task Drawer,
- * 10 embedded languages (incl. RTL Arabic), 15 themes + Ufuk + UwU mode,
- * and ALL 29 / 29 live Amara Suite pages!
+ * Amara Suite v4.0 — Main Orchestrator (1:1 v3.0.0 Parity)
+ * Connects:
+ *  - Ufuk WebGL2 (with gliding optical-glass bevel on Home AND every empty tool DropZone + `u_drop` droplet!)
+ *  - Keynote Magic Move page transitions (`morph.js` — matched cards glide, title letters fly along arcs!)
+ *  - Once-per-session Manim `WriteLabel` on Home's serif greeting
+ *  - Persistent-DOM Sidebar with silky `grid-template-rows` accordion & rubber-stretching luminous `GlowBar`
+ *  - 14 live procedural vector demos (`demos.js`)
+ *  - Liquid Glass knobs (`glassknob`), Ripple, 0.97 PressScale, SmoothScroll, ScrollFade, FocusRing, DragGlow, Droplet, Burst
+ *  - ALL 29 / 29 live Amara Suite pages, 10 embedded locales (incl. RTL Arabic), 15 themes + Ufuk + UwU mode
  */
 import { invoke, isTauri, listen, openExternal, pickFile, pickFolder, windowControls } from "./ipc.js";
 import { UfukEngine } from "./ufuk-gl.js";
-import { bindCardRimLight, createParticles, sounds, spawnUwuBubble } from "./feel.js";
+import {
+  bindCardRimLight,
+  bindFocusRing,
+  bindGlobalFeel,
+  bindSmoothScroll,
+  createDragFX,
+  createParticles,
+  shakeError,
+  sounds,
+  spawnUwuBubble,
+  syncAllRanges,
+  syncSegmentedBars,
+} from "./feel.js";
+import { captureMorph, flashCurtain, playMorph, playWriteLabel } from "./morph.js";
+import { mountDemos, refreshDemoThemes } from "./demos.js";
 import {
   AUDIO_EXTS,
   CATEGORIES,
@@ -16,15 +34,18 @@ import {
   PAGES,
   VIDEO_EXTS,
   esc,
+  fileChipHtml,
   fmtBytes,
   fmtDur,
-  fmtMediaLine,
   hooks,
   iconSpan,
+  pageHeaderHtml,
   pageWrapClass,
   showToast,
   state,
   t,
+  tOr,
+  toggleRowHtml,
   updateTaskIndicator,
 } from "./core.js";
 import {
@@ -62,11 +83,12 @@ import {
 
 const ufuk = new UfukEngine(document.getElementById("ufuk-canvas"));
 const particles = createParticles(document.getElementById("particle-canvas"));
+const dragFx = createDragFX(ufuk);
 const winApi = windowControls();
 
 hooks.ufuk = ufuk;
 hooks.particles = particles;
-hooks.renderPage = renderPage;
+hooks.renderPage = () => renderPage(false);
 hooks.renderDrawer = renderTaskDrawer;
 hooks.navigate = navigate;
 hooks.patchSettings = patchSettings;
@@ -89,7 +111,7 @@ function hexRgba(h, a) {
 }
 
 /* --------------------------------------------------------------------------
-   Theme, Locale, Sounds & Particles Application
+   Theme, Font Size, Locale, Sounds & Particles Application
    -------------------------------------------------------------------------- */
 function applyTheme() {
   const s = state.settings;
@@ -124,7 +146,7 @@ function applyTheme() {
 
   if (isUfuk && glass) {
     r.setProperty("--card", "rgba(0,0,0,0.62)");
-    r.setProperty("--card-border", "rgba(255,255,255,0.075)");
+    r.setProperty("--card-border", "rgba(255,255,255,0.072)");
   } else if (glass) {
     r.setProperty("--card", dark ? "rgba(255,255,255,0.032)" : "rgba(255,255,255,0.65)");
     r.setProperty("--card-border", dark ? "rgba(255,255,255,0.06)" : "rgba(255,255,255,0.92)");
@@ -150,6 +172,19 @@ function applyTheme() {
   r.setProperty("--glow-1", g[0] ? hexRgba(g[0], dark ? 0.36 : 0.55) : "transparent");
   r.setProperty("--glow-2", g[1] ? hexRgba(g[1], dark ? 0.28 : 0.48) : "transparent");
   r.setProperty("--glow-3", g[2] ? hexRgba(g[2], dark ? 0.22 : 0.42) : "transparent");
+
+  // Optional body font & scale
+  const fsz = Number(s.font_size) || 10;
+  document.documentElement.style.fontSize = fsz === 9 ? "12.5px" : fsz === 11 ? "14.5px" : fsz === 12 ? "15.5px" : "13.5px";
+  const ff = s.font_family || "auto";
+  r.setProperty(
+    "--f-body",
+    ff === "segoe"
+      ? '"Segoe UI", system-ui, sans-serif'
+      : ff === "system"
+        ? 'system-ui, "Segoe UI", sans-serif'
+        : '"Montserrat", "Segoe UI", system-ui, sans-serif'
+  );
 
   document.body.classList.toggle("ufuk-glass-on", isUfuk && Boolean(s.glass_box));
   document.body.classList.toggle("no-anim", s.animations === false);
@@ -182,6 +217,8 @@ function applyTheme() {
   const pOn = Boolean(s.particles) || isUwu;
   pBtn.setAttribute("aria-pressed", String(pOn));
   pBtn.title = pOn ? t("side.falling_on") : t("side.falling_off");
+
+  refreshDemoThemes();
 }
 
 function applyLocale() {
@@ -198,31 +235,37 @@ function applyLocale() {
     <span><span class="keycap">Esc</span> ${esc(t("pal.k_close"))}</span>
   `;
   ufuk.configure({ rtl: Boolean(state.locale.rtl) });
+  buildSidebarDOM(); // update text labels in new language
 }
 
 async function patchSettings(patch) {
+  const bigVisual = "theme" in patch || "ufuk" in patch || "uwu" in patch || "language" in patch || "glass" in patch;
+  if (bigVisual) flashCurtain(state.settings.animations !== false);
   state.settings = await invoke("save_settings", { patch });
   if ("language" in patch) {
     state.locale = await invoke("get_locale", { lang: patch.language || "" });
     applyLocale();
   }
   applyTheme();
-  renderSidebar();
-  renderPage();
+  syncSidebarState();
+  renderPage(false);
 }
 
 /* --------------------------------------------------------------------------
-   Sidebar, GlowBar & Task Drawer (Ctrl+J)
+   PERSISTENT Sidebar DOM — silky 60fps accordion & liquid-stretching GlowBar!
    -------------------------------------------------------------------------- */
-function renderSidebar() {
+let sidebarBuilt = false;
+let prevGlowY = null;
+let glowStretchTimer = 0;
+
+function buildSidebarDOM() {
   const container = document.getElementById("side-items");
   const topPages = PAGES.filter((p) => p.cat === "top");
   let html = "";
 
   for (const p of topPages) {
-    const active = state.activePage === p.id ? "is-active" : "";
     html += `
-      <button type="button" class="nav-item ${active}" data-page="${p.id}">
+      <button type="button" class="nav-item" data-page="${p.id}">
         ${iconSpan(p.icon)}
         <span class="nav-text">${esc(t(`nav.${p.id}`))}</span>
       </button>`;
@@ -232,31 +275,32 @@ function renderSidebar() {
 
   for (const cid of CATEGORIES) {
     const children = PAGES.filter((p) => p.cat === cid);
-    const isOpen = state.openCat === cid;
     html += `
       <div class="cat-group">
-        <button type="button" class="cat-btn" data-cat="${cid}" aria-expanded="${isOpen}">
+        <button type="button" class="cat-btn" data-cat="${cid}" aria-expanded="false">
           ${iconSpan(CAT_ICONS[cid])}
           <span class="cat-label">${esc(t(`cat.${cid}`))}</span>
           <span class="svg-icon chev" style="-webkit-mask-image:url('assets/icons/chevron-right.svg');mask-image:url('assets/icons/chevron-right.svg')"></span>
         </button>
-        <div class="cat-tray ${isOpen ? "is-open" : ""}" data-tray="${cid}">
-          ${children
-            .map((p) => {
-              const active = state.activePage === p.id ? "is-active" : "";
-              const dim = p.live ? "" : ' style="opacity:0.52"';
-              return `
-                <button type="button" class="nav-item child ${active}" data-page="${p.id}"${dim}>
-                  ${iconSpan(p.icon, "sm")}
-                  <span class="nav-text">${esc(t(`nav.${p.id}`))}</span>
-                </button>`;
-            })
-            .join("")}
+        <div class="cat-tray" data-tray="${cid}">
+          <div class="cat-tray-inner">
+            ${children
+              .map(
+                (p) => `
+              <button type="button" class="nav-item child" data-page="${p.id}">
+                ${iconSpan(p.icon, "sm")}
+                <span class="nav-text">${esc(t(`nav.${p.id}`))}</span>
+              </button>`
+              )
+              .join("")}
+          </div>
         </div>
       </div>`;
   }
 
   container.innerHTML = html;
+  sidebarBuilt = true;
+
   container.querySelectorAll("[data-page]").forEach((btn) => {
     btn.addEventListener("click", () => { sounds.nav(); navigate(btn.dataset.page); });
   });
@@ -265,30 +309,73 @@ function renderSidebar() {
       sounds.click();
       const cid = btn.dataset.cat;
       state.openCat = state.openCat === cid ? null : cid;
-      renderSidebar();
+      syncSidebarState();
+      // Keep GlowBar tracking smoothly throughout the 240ms accordion slide
+      let framesLeft = 18;
+      const track = () => { updateGlowBar(false); if (--framesLeft > 0) requestAnimationFrame(track); };
+      requestAnimationFrame(track);
     });
   });
 
-  document.getElementById("nav-settings").classList.toggle("is-active", state.activePage === "settings");
-  requestAnimationFrame(updateGlowBar);
+  syncSidebarState();
 }
 
-function updateGlowBar() {
+function syncSidebarState() {
+  if (!sidebarBuilt) return buildSidebarDOM();
+  const side = document.getElementById("sidebar");
+  side.querySelectorAll("[data-page]").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.page === state.activePage);
+  });
+  side.querySelectorAll("[data-cat]").forEach((btn) => {
+    const open = btn.dataset.cat === state.openCat;
+    btn.setAttribute("aria-expanded", String(open));
+    const tray = side.querySelector(`[data-tray="${btn.dataset.cat}"]`);
+    tray?.classList.toggle("is-open", open);
+  });
+  requestAnimationFrame(() => updateGlowBar(true));
+}
+
+function updateGlowBar(stretch = false) {
   const bar = document.getElementById("glow-bar");
   const nav = document.getElementById("side-nav");
   const active = nav.querySelector(".nav-item.is-active");
-  if (!active || active.offsetHeight === 0) {
+  if (!active) {
+    bar.style.opacity = "0";
+    prevGlowY = null;
+    return;
+  }
+  const tray = active.closest(".cat-tray");
+  if (tray && !tray.classList.contains("is-open")) {
     bar.style.opacity = "0";
     return;
   }
   const navRect = nav.getBoundingClientRect();
   const r = active.getBoundingClientRect();
-  if (r.height < 4) { bar.style.opacity = "0"; return; }
+  if (r.height < 8) { bar.style.opacity = "0"; return; }
   const y = r.top - navRect.top + nav.scrollTop + (r.height - 18) * 0.5;
-  bar.style.transform = `translateY(${Math.round(y)}px)`;
+
+  // Rubber-band vertical stretch between old active item & new active item (`sidebar.py` GlowBar!)
+  if (stretch && prevGlowY !== null && Math.abs(y - prevGlowY) > 12 && state.settings.animations !== false) {
+    const dist = Math.min(34, Math.abs(y - prevGlowY) * 0.32);
+    const midY = y > prevGlowY ? y - dist * 0.45 : y - dist * 0.15;
+    bar.style.height = `${Math.round(18 + dist)}px`;
+    bar.style.transform = `translateY(${Math.round(midY)}px)`;
+    clearTimeout(glowStretchTimer);
+    glowStretchTimer = setTimeout(() => {
+      bar.style.height = "18px";
+      bar.style.transform = `translateY(${Math.round(y)}px)`;
+    }, 115);
+  } else {
+    bar.style.height = "18px";
+    bar.style.transform = `translateY(${Math.round(y)}px)`;
+  }
   bar.style.opacity = "1";
+  prevGlowY = y;
 }
 
+/* --------------------------------------------------------------------------
+   Task Drawer (Ctrl+J)
+   -------------------------------------------------------------------------- */
 function setDrawerOpen(open) {
   state.drawerOpen = Boolean(open);
   document.getElementById("task-drawer").hidden = !state.drawerOpen;
@@ -316,7 +403,7 @@ function renderTaskDrawer() {
         }</span>
         ${
           tk.status === "running"
-            ? `<div class="progress-track" style="margin-top:8px"><div class="progress-fill" style="width:${tk.pct.toFixed(1)}%"></div></div>
+            ? `<div class="progress-track" style="margin-top:8px"><div class="progress-fill is-shimmer" style="width:${tk.pct.toFixed(1)}%"></div></div>
                <div class="row-inline" style="margin-top:6px;justify-content:flex-end">
                  <button type="button" class="btn-ghost" data-tk-cancel="${esc(tk.jobId)}" style="font-size:11px;color:var(--danger)">${esc(t("tasks.cancel"))}</button>
                </div>`
@@ -341,23 +428,33 @@ function renderTaskDrawer() {
 function navigate(pageId) {
   const def = PAGES.find((p) => p.id === pageId);
   if (!def) return;
+  const changed = pageId !== state.activePage;
+  const ws = document.getElementById("workspace");
+  const shouldMorph = changed && state.settings.animations !== false && state.settings.morph !== false;
+  const oldSnap = shouldMorph ? captureMorph(ws) : null;
+
   state.activePage = pageId;
   if (def.cat && def.cat !== "top") state.openCat = def.cat;
-  renderSidebar();
-  renderPage();
-  document.getElementById("workspace").scrollTop = 0;
+  syncSidebarState();
+  ws.scrollTop = 0;
+  renderPage(false);
+
+  if (oldSnap) {
+    const dur = Number(state.settings.morph_ms) || 540;
+    playMorph(oldSnap, ws, dur);
+  }
   if (pageId === "settings" && !state.ffmpeg) loadFfmpegStatus(false);
 }
 
 async function loadFfmpegStatus(refresh = false) {
   try {
     state.ffmpeg = await invoke("get_ffmpeg_status", { refresh });
-    if (state.activePage === "settings") renderPage();
+    if (state.activePage === "settings") renderPage(false);
   } catch {}
 }
 
 /* --------------------------------------------------------------------------
-   Global Drag-Drop Router (routes files into whichever tool is open!)
+   Global Drag-Drop Router
    -------------------------------------------------------------------------- */
 async function handleDroppedPaths(paths, clientX, clientY) {
   if (!paths?.length) return;
@@ -372,25 +469,25 @@ async function handleDroppedPaths(paths, clientX, clientY) {
   try {
     const info = await invoke("cmd_probe_media", { path: paths[0] });
     const p = state.activePage;
-    if (p === "compress" && (info.kind === "video" || info.image_compressible)) { state.compress.file = info; renderPage(); return; }
-    if (p === "convert" && (info.kind === "video" || info.kind === "audio")) { state.convert.file = info; renderPage(); return; }
+    if (p === "compress" && (info.kind === "video" || info.image_compressible)) { state.compress.file = info; renderPage(false); return; }
+    if (p === "convert" && (info.kind === "video" || info.kind === "audio")) { state.convert.file = info; renderPage(false); return; }
     if (p === "cut" && (info.kind === "video" || info.kind === "audio")) { loadFileIntoCut(info); return; }
-    if (p === "speed" && (info.kind === "video" || info.kind === "audio")) { state.speed.file = info; renderPage(); return; }
-    if (p === "vertical" && info.kind === "video") { state.vertical.file = info; renderPage(); return; }
-    if (p === "gif" && info.kind === "video") { state.gif.file = info; state.gif.start = 0; state.gif.end = Math.min(10, Number((info.duration || 0).toFixed(1))); renderPage(); return; }
-    if (p === "normalize" && (info.kind === "video" || info.kind === "audio")) { state.normalize.file = info; renderPage(); return; }
-    if (loadFileIntoAi(p, info)) { renderPage(); return; }
+    if (p === "speed" && (info.kind === "video" || info.kind === "audio")) { state.speed.file = info; renderPage(false); return; }
+    if (p === "vertical" && info.kind === "video") { state.vertical.file = info; renderPage(false); return; }
+    if (p === "gif" && info.kind === "video") { state.gif.file = info; state.gif.start = 0; state.gif.end = Math.min(10, Number((info.duration || 0).toFixed(1))); renderPage(false); return; }
+    if (p === "normalize" && (info.kind === "video" || info.kind === "audio")) { state.normalize.file = info; renderPage(false); return; }
+    if (loadFileIntoAi(p, info)) { renderPage(false); return; }
 
     state.homeFile = info;
     if (p !== "home") navigate("home");
-    else renderPage();
+    else renderPage(false);
   } catch (err) {
     showToast(String(err));
   }
 }
 
 /* --------------------------------------------------------------------------
-   Home, Settings & Placeholder Renderers
+   HOME (`01_home.webp`) + SETTINGS (`29_settings.png`)
    -------------------------------------------------------------------------- */
 function renderHome(ws) {
   const f = state.homeFile;
@@ -421,13 +518,7 @@ function renderHome(ws) {
           : ["normalize", "enhance", "vocals", "subtitles", "convert", "cut", "speed"];
     droppedHtml = `
       <section class="home-dropped">
-        <div class="file-chip">
-          <div>
-            <span class="file-chip-name">${esc(f.name)}</span>
-            <span class="file-chip-meta">${esc(fmtMediaLine(f))}</span>
-          </div>
-          <button type="button" class="btn-ghost" id="home-clear-file">${esc(t("common.clear"))}</button>
-        </div>
+        ${fileChipHtml(f, "home-clear-file", false)}
         <div class="suggest-grid">
           ${suggestions.map((pid) => {
             const def = PAGES.find((x) => x.id === pid);
@@ -436,7 +527,7 @@ function renderHome(ws) {
                 ${iconSpan(def.icon)}
                 <div>
                   <span class="suggest-name">${esc(t(`nav.${pid}`))}</span>
-                  <span class="suggest-desc">${def.live ? "Rust live" : `Faz ${def.phase}`}</span>
+                  <span class="suggest-desc">${esc(t(`page.${pid}.sub`))}</span>
                 </div>
               </button>`;
           }).join("")}
@@ -446,9 +537,9 @@ function renderHome(ws) {
 
   ws.innerHTML = `
     <div class="${pageWrapClass("home-wrap")}">
-      <h1 class="home-greeting">${esc(t("home.ask"))}</h1>
+      <h1 class="home-greeting" id="home-ask" data-morph="title">${esc(t("home.ask"))}</h1>
 
-      <div class="glass-stage" id="home-stage" tabindex="0" role="button" aria-label="${esc(t("home.drop"))}">
+      <div class="glass-stage" id="home-stage" data-morph="drop" data-glass-box="1" tabindex="0" role="button" aria-label="${esc(t("home.drop"))}">
         <div class="stage-icon">${iconSpan("upload", "lg")}</div>
         <p class="stage-title">${esc(t("home.drop"))}</p>
         <p class="stage-sub">${esc(t("home.drop_kinds"))}</p>
@@ -460,9 +551,10 @@ function renderHome(ws) {
     </div>
   `;
 
+  playWriteLabel(document.getElementById("home-ask"), state.settings.animations !== false);
+
   const stage = document.getElementById("home-stage");
   const linkInput = document.getElementById("home-link");
-  ufuk.setGlassTarget(stage, { lens: 1.0, boost: 0.0 });
 
   const browse = async () => {
     const p = await pickFile({
@@ -481,14 +573,14 @@ function renderHome(ws) {
     if (e.key !== "Enter") return;
     const val = linkInput.value.trim();
     if (!val) return;
-    if (!(await invoke("validate_url", { raw: val }))) { showToast(t("dl.bad_url")); return; }
+    if (!(await invoke("validate_url", { raw: val }))) { shakeError(linkInput); showToast(t("dl.bad_url")); return; }
     state.download.url = val;
     state.download.meta = null;
     sounds.nav();
     navigate("download");
   });
 
-  document.getElementById("home-clear-file")?.addEventListener("click", () => { state.homeFile = null; renderPage(); });
+  document.getElementById("home-clear-file")?.addEventListener("click", () => { state.homeFile = null; renderPage(false); });
   ws.querySelectorAll("[data-open-tool]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const pid = btn.dataset.openTool;
@@ -515,145 +607,161 @@ function renderHome(ws) {
 function renderSettings(ws) {
   const s = state.settings;
   const ff = state.ffmpeg;
-  const shapes = ["sphere", "planet", "wave"];
-  const pStyles = ["stars", "sakura", "autumn", "snow", "hearts", "network"];
   const curOut = s.output_dir || state.desktopDir;
+  const pStyles = [
+    ["off", "Off"],
+    ["stars", "Stars"],
+    ["sakura", "Sakura petals"],
+    ["autumn", "Autumn leaves"],
+    ["snow", "Snow"],
+    ["hearts", "Hearts"],
+    ["network", "Network"],
+  ];
+  const curP = s.particles ? (s.particle_style || "stars") : "off";
+  const fontSz = Number(s.font_size) || 10;
+  const isUfuk = Boolean(s.ufuk) && !s.uwu;
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.settings.title"))}</h1>
-        <p class="page-sub">${esc(t("page.settings.sub"))}</p>
-      </header>
+      ${pageHeaderHtml("settings")}
 
+      <!-- Open Source card -->
       <div class="card">
-        <h2 class="section-title">${esc(t("set.look"))}</h2>
+        <h2 class="section-title" style="margin-bottom:8px">Open source · GPL-3.0</h2>
+        <p class="muted-text" style="margin:0 0 4px">Amara Suite is completely free and open source. Every tool is unlimited.</p>
+        <p class="muted-text" style="margin:0 0 16px">If you find it useful, you can support the project with an optional donation or star it on GitHub.</p>
+        <div class="row-inline" style="gap:14px">
+          <button type="button" class="btn-outline" id="set-donate">${iconSpan("heart", "sm")}<span>Support / Donate</span></button>
+          <button type="button" class="btn-ghost" id="set-gh">${iconSpan("external-link", "sm")}<span>GitHub</span></button>
+        </div>
+      </div>
 
-        <div class="setting-row">
+      <!-- 2-column Appearance card -->
+      <div class="card">
+        <h2 class="section-title" style="margin-bottom:16px">${esc(t("set.look"))}</h2>
+
+        <div class="form-grid-2" style="margin-bottom:20px">
           <div>
-            <div class="setting-title">${esc(t("set.language"))}</div>
-            <div class="setting-desc">10 embedded languages (incl. RTL Arabic)</div>
+            <label class="field-label" for="set-lang">${esc(t("set.language"))}</label>
+            <select id="set-lang" class="line-select" style="width:100%">
+              <option value="" ${!s.language ? "selected" : ""}>System (${esc(state.locale.lang.toUpperCase())})</option>
+              ${state.locale.available.map((l) => `<option value="${l.code}" ${s.language === l.code ? "selected" : ""}>${esc(l.label)}</option>`).join("")}
+            </select>
           </div>
-          <select id="set-lang" class="line-select">
-            <option value="" ${!s.language ? "selected" : ""}>System (${esc(state.locale.lang.toUpperCase())})</option>
-            ${state.locale.available.map((l) => `<option value="${l.code}" ${s.language === l.code ? "selected" : ""}>${esc(l.label)}</option>`).join("")}
-          </select>
+          <div>
+            <label class="field-label" for="set-theme">${esc(t("set.theme"))}</label>
+            <select id="set-theme" class="line-select" style="width:100%" ${isUfuk ? "disabled" : ""}>
+              ${state.themes.map((th) => `<option value="${th.id}" ${(s.uwu ? "uwu" : s.theme) === th.id ? "selected" : ""}>${esc(t(`theme.${th.id}`))}</option>`).join("")}
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="set-font">Font</label>
+            <select id="set-font" class="line-select" style="width:100%">
+              <option value="auto" ${(s.font_family || "auto") === "auto" ? "selected" : ""}>Automatic (Montserrat)</option>
+              <option value="segoe" ${s.font_family === "segoe" ? "selected" : ""}>Segoe UI</option>
+              <option value="system" ${s.font_family === "system" ? "selected" : ""}>System default</option>
+            </select>
+          </div>
+          <div>
+            <span class="field-label">Text size</span>
+            <div class="segmented" data-seg-key="set-fsz" style="margin-bottom:0">
+              ${[[9, "Small"], [10, "Normal"], [11, "Large"], [12, "Extra large"]].map(([pt, lbl]) => `
+                <button type="button" class="seg-btn" data-fsz="${pt}" aria-pressed="${fontSz === pt}">${lbl}</button>`).join("")}
+            </div>
+          </div>
+          <div>
+            <label class="field-label" for="set-pstyle">${esc(t("set.bg_effect"))}</label>
+            <select id="set-pstyle" class="line-select" style="width:100%">
+              ${pStyles.map(([k, lbl]) => `<option value="${k}" ${curP === k ? "selected" : ""}>${esc(lbl)}</option>`).join("")}
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="set-start">On startup</label>
+            <select id="set-start" class="line-select" style="width:100%">
+              <option value="home" ${(s.start_page || "home") === "home" ? "selected" : ""}>Home</option>
+              <option value="last" ${s.start_page === "last" ? "selected" : ""}>Reopen last tool</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="set-smooth">Smoothness</label>
+            <select id="set-smooth" class="line-select" style="width:100%">
+              <option value="quality" ${(s.smoothness || "quality") === "quality" ? "selected" : ""}>Quality (60 fps)</option>
+              <option value="native" ${s.smoothness === "native" ? "selected" : ""}>Native display rate</option>
+              <option value="eco" ${s.smoothness === "eco" ? "selected" : ""}>Battery saver</option>
+            </select>
+          </div>
+          <div></div>
         </div>
 
-        <div class="setting-row">
-          <div>
-            <div class="setting-title">Horizon (Ufuk)</div>
-            <div class="setting-desc">${esc(t("set.ufuk"))}</div>
-          </div>
-          <button type="button" class="switch" id="sw-ufuk" role="switch" aria-checked="${Boolean(s.ufuk) && !s.uwu}"></button>
+        <div class="v3-toggle-stack">
+          ${toggleRowHtml("sw-uwu", "UwU mode ✧", Boolean(s.uwu))}
+          ${toggleRowHtml("sw-ufuk", t("set.ufuk"), isUfuk)}
         </div>
 
         ${
-          s.ufuk && !s.uwu
+          isUfuk
             ? `
-          <div class="setting-row">
-            <div class="setting-title">${esc(t("set.ufuk_shape"))}</div>
-            <div class="row-inline">
-              ${shapes.map((sh) => `<button type="button" class="btn-outline" data-shape="${sh}" style="${(s.ufuk_shape || "sphere") === sh ? "border-color:var(--accent);color:var(--text)" : "color:var(--muted)"}">${esc(sh.charAt(0).toUpperCase() + sh.slice(1))}</button>`).join("")}
+            <div class="row-inline" style="gap:14px;margin:14px 0 12px">
+              <span class="muted-text" style="font-size:12.6px">${esc(t("set.ufuk_shape"))}</span>
+              <select id="set-shape" class="line-select" style="min-width:128px">
+                <option value="sphere" ${(s.ufuk_shape || "sphere") === "sphere" ? "selected" : ""}>Sphere</option>
+                <option value="planet" ${s.ufuk_shape === "planet" ? "selected" : ""}>Planet</option>
+                <option value="wave" ${s.ufuk_shape === "wave" ? "selected" : ""}>Wave</option>
+              </select>
             </div>
-          </div>
-          <div class="setting-row">
-            <div class="setting-title">${esc(t("set.glass_box"))}</div>
-            <button type="button" class="switch" id="sw-glassbox" role="switch" aria-checked="${Boolean(s.glass_box)}"></button>
-          </div>
-          <div class="setting-row">
-            <div>
-              <div class="setting-title">Horizon audio visualizer</div>
-              <div class="setting-desc">Subtle rim reaction during audio/video playback · <span class="mono" id="set-vizv">${s.viz_sensitivity ?? 70}%</span></div>
-            </div>
-            <div class="row-inline">
-              <input type="range" id="set-vizs" class="range-slider" min="0" max="100" value="${s.viz_sensitivity ?? 70}" style="width:96px" />
-              <button type="button" class="switch" id="sw-viz" role="switch" aria-checked="${s.visualizer !== false}"></button>
-            </div>
-          </div>`
+            <div class="v3-toggle-stack">
+              ${toggleRowHtml("sw-glassbox", t("set.glass_box"), Boolean(s.glass_box))}
+              <div class="row-inline" style="gap:16px">
+                ${toggleRowHtml("sw-viz", "Horizon audio visualizer", s.visualizer !== false)}
+                <input type="range" id="set-vizs" class="range-slider" min="0" max="100" value="${s.viz_sensitivity ?? 70}" style="width:110px" />
+                <span class="muted-text mono" id="set-vizv" style="font-size:11.8px">${s.viz_sensitivity ?? 70}%</span>
+              </div>
+            </div>`
             : `
-          <div style="padding:12px 0;border-bottom:1px solid var(--side-line)">
-            <span class="field-label">${esc(t("set.theme"))}</span>
-            <div class="theme-grid">
-              ${state.themes.map((th) => `
-                <button type="button" class="theme-swatch" data-theme="${th.id}" aria-pressed="${(s.uwu ? "uwu" : s.theme) === th.id}">
-                  <span class="swatch-dots">
-                    <i style="background:${th.bg}"></i><i style="background:${th.accent}"></i><i style="background:${th.accent2}"></i>
-                  </span>
-                  <span>${esc(t(`theme.${th.id}`))}</span>
-                </button>`).join("")}
-            </div>
-          </div>`
+            <div style="margin-top:16px">
+              <span class="field-label">Quick theme swatches</span>
+              <div class="theme-grid">
+                ${state.themes.map((th) => `
+                  <button type="button" class="theme-swatch" data-theme="${th.id}" aria-pressed="${(s.uwu ? "uwu" : s.theme) === th.id}">
+                    <span class="swatch-dots">
+                      <i style="background:${th.bg}"></i><i style="background:${th.accent}"></i><i style="background:${th.accent2}"></i>
+                    </span>
+                    <span>${esc(t(`theme.${th.id}`))}</span>
+                  </button>`).join("")}
+              </div>
+            </div>`
         }
 
-        <div class="setting-row">
-          <div>
-            <div class="setting-title">${esc(t("set.bg_effect"))}</div>
-            <div class="setting-desc">stars · sakura · autumn · snow · hearts · network</div>
-          </div>
-          <div class="row-inline">
-            <select id="set-pstyle" class="line-select">
-              ${pStyles.map((ps) => `<option value="${ps}" ${(s.particle_style || "stars") === ps ? "selected" : ""}>${esc(ps)}</option>`).join("")}
-            </select>
-            <button type="button" class="switch" id="sw-part" role="switch" aria-checked="${Boolean(s.particles)}"></button>
-          </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-title">${esc(t("set.calm"))}</div>
-          <button type="button" class="switch" id="sw-calm" role="switch" aria-checked="${Boolean(s.calm)}"></button>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-title">${esc(t("set.animations"))}</div>
-          <button type="button" class="switch" id="sw-anim" role="switch" aria-checked="${s.animations !== false}"></button>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-title">Page morph transitions</div>
-          <button type="button" class="switch" id="sw-morph" role="switch" aria-checked="${s.morph !== false}"></button>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-title">UI sounds</div>
-          <div class="row-inline">
-            <select id="set-sstyle" class="line-select" style="min-width:90px">
+        <div class="v3-toggle-stack" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--side-line)">
+          ${toggleRowHtml("sw-calm", t("set.calm"), Boolean(s.calm))}
+          ${toggleRowHtml("sw-anim", t("set.animations"), s.animations !== false)}
+          ${toggleRowHtml("sw-morph", "Magic Move page morph transitions (flying letters & gliding cards)", s.morph !== false)}
+          <div class="row-inline" style="gap:14px">
+            ${toggleRowHtml("sw-snd", "UI sounds", s.ui_sounds !== false)}
+            <select id="set-sstyle" class="line-select" style="min-width:96px">
               <option value="new" ${(s.sound_style || "new") === "new" ? "selected" : ""}>Cinematic</option>
               <option value="classic" ${s.sound_style === "classic" ? "selected" : ""}>Classic</option>
             </select>
-            <input type="range" id="set-svol" class="range-slider" min="0" max="40" value="${s.ui_volume ?? 8}" style="width:90px" />
-            <button type="button" class="switch" id="sw-snd" role="switch" aria-checked="${s.ui_sounds !== false}"></button>
+            <input type="range" id="set-svol" class="range-slider" min="0" max="40" value="${s.ui_volume ?? 8}" style="width:92px" />
           </div>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-title">UwU mode</div>
-          <button type="button" class="switch" id="sw-uwu" role="switch" aria-checked="${Boolean(s.uwu)}"></button>
         </div>
       </div>
 
       <div class="card">
         <h2 class="section-title">${esc(t("set.output"))}</h2>
-        <div class="setting-row">
+        <div class="row-inline" style="justify-content:space-between;margin-bottom:14px">
           <div>
-            <div class="setting-title mono">${esc(curOut)}</div>
-            <div class="setting-desc">${esc(t("set.output_now", { path: curOut }))}</div>
+            <div class="mono" style="font-size:12.8px">${esc(curOut)}</div>
+            <div class="muted-text" style="font-size:12px">${esc(t("set.output_now", { path: curOut }))}</div>
           </div>
           <div class="row-inline">
             <button type="button" class="btn-outline" id="btn-pick-out">${esc(t("drop.pick_folder"))}</button>
             ${s.output_dir ? `<button type="button" class="btn-ghost" id="btn-reset-out">${esc(t("common.clear"))}</button>` : ""}
           </div>
         </div>
-        <div class="setting-row">
-          <div class="setting-title">Open folder after export</div>
-          <button type="button" class="switch" id="sw-openafter" role="switch" aria-checked="${Boolean(s.open_folder_after)}"></button>
-        </div>
-        <div class="setting-row">
-          <div>
-            <div class="setting-title">Close to system tray</div>
-            <div class="setting-desc">Keep running in the Windows notification area when closing the window</div>
-          </div>
-          <button type="button" class="switch" id="sw-tray" role="switch" aria-checked="${Boolean(s.close_to_tray)}"></button>
+        <div class="v3-toggle-stack">
+          ${toggleRowHtml("sw-openafter", "Open folder after export", Boolean(s.open_folder_after))}
+          ${toggleRowHtml("sw-tray", "Close to system tray (keep running in notification area)", Boolean(s.close_to_tray))}
         </div>
       </div>
 
@@ -686,8 +794,21 @@ function renderSettings(ws) {
     </div>
   `;
 
+  document.getElementById("set-donate")?.addEventListener("click", () => openExternal("https://buymeacoffee.com/Amara032"));
+  document.getElementById("set-gh")?.addEventListener("click", () => openExternal("https://github.com/AmarA032/Amara-Suite"));
   document.getElementById("set-lang")?.addEventListener("change", (e) => patchSettings({ language: e.target.value }));
-  document.getElementById("sw-ufuk")?.addEventListener("click", () => { sounds.toggle(!s.ufuk); patchSettings({ ufuk: !s.ufuk, uwu: false }); });
+  document.getElementById("set-theme")?.addEventListener("change", (e) => patchSettings({ theme: e.target.value, uwu: e.target.value === "uwu" }));
+  document.getElementById("set-font")?.addEventListener("change", (e) => patchSettings({ font_family: e.target.value }));
+  ws.querySelectorAll("[data-fsz]").forEach((b) => b.addEventListener("click", () => { sounds.click(); patchSettings({ font_size: Number(b.dataset.fsz) }); }));
+  document.getElementById("set-pstyle")?.addEventListener("change", (e) => {
+    const v = e.target.value;
+    patchSettings(v === "off" ? { particles: false } : { particles: true, particle_style: v });
+  });
+  document.getElementById("set-start")?.addEventListener("change", (e) => patchSettings({ start_page: e.target.value }));
+  document.getElementById("set-smooth")?.addEventListener("change", (e) => patchSettings({ smoothness: e.target.value }));
+  document.getElementById("set-shape")?.addEventListener("change", (e) => { sounds.click(); patchSettings({ ufuk_shape: e.target.value }); });
+
+  document.getElementById("sw-ufuk")?.addEventListener("click", () => { sounds.toggle(!isUfuk); patchSettings({ ufuk: !isUfuk, uwu: false }); });
   document.getElementById("sw-glassbox")?.addEventListener("click", () => { sounds.toggle(!s.glass_box); patchSettings({ glass_box: !s.glass_box }); });
   document.getElementById("sw-viz")?.addEventListener("click", () => { const next = s.visualizer === false; sounds.toggle(next); patchSettings({ visualizer: next }); });
   document.getElementById("set-vizs")?.addEventListener("input", (e) => {
@@ -697,8 +818,6 @@ function renderSettings(ws) {
     ufuk.configure({ vizSensitivity: v });
   });
   document.getElementById("set-vizs")?.addEventListener("change", (e) => patchSettings({ viz_sensitivity: Number(e.target.value) }));
-  document.getElementById("sw-part")?.addEventListener("click", () => { sounds.toggle(!s.particles); patchSettings({ particles: !s.particles }); });
-  document.getElementById("set-pstyle")?.addEventListener("change", (e) => patchSettings({ particle_style: e.target.value, particles: true }));
   document.getElementById("sw-calm")?.addEventListener("click", () => { sounds.toggle(!s.calm); patchSettings({ calm: !s.calm }); });
   document.getElementById("sw-anim")?.addEventListener("click", () => patchSettings({ animations: s.animations === false }));
   document.getElementById("sw-morph")?.addEventListener("click", () => patchSettings({ morph: s.morph === false }));
@@ -709,9 +828,6 @@ function renderSettings(ws) {
   document.getElementById("sw-openafter")?.addEventListener("click", () => { sounds.toggle(!s.open_folder_after); patchSettings({ open_folder_after: !s.open_folder_after }); });
   document.getElementById("sw-tray")?.addEventListener("click", () => { sounds.toggle(!s.close_to_tray); patchSettings({ close_to_tray: !s.close_to_tray }); });
 
-  ws.querySelectorAll("[data-shape]").forEach((b) => {
-    b.addEventListener("click", () => { sounds.click(); patchSettings({ ufuk_shape: b.dataset.shape }); });
-  });
   ws.querySelectorAll("[data-theme]").forEach((b) => {
     b.addEventListener("click", () => { sounds.click(); patchSettings({ theme: b.dataset.theme, uwu: b.dataset.theme === "uwu" }); });
   });
@@ -725,7 +841,7 @@ function renderSettings(ws) {
     const f = await pickFile({ title: "ffmpeg.exe", filters: [{ name: "Executable", extensions: ["exe", "*"] }] });
     if (f) { await patchSettings({ ffmpeg_path: f }); state.ffmpeg = null; await loadFfmpegStatus(true); }
   });
-  document.getElementById("btn-recheck-ff")?.addEventListener("click", async () => { state.ffmpeg = null; renderPage(); await loadFfmpegStatus(true); });
+  document.getElementById("btn-recheck-ff")?.addEventListener("click", async () => { state.ffmpeg = null; renderPage(false); await loadFfmpegStatus(true); });
   document.getElementById("btn-ff-url")?.addEventListener("click", () => {
     openExternal(state.ffmpeg?.pinned_url || "https://github.com/GyanD/codexffmpeg/releases/download/8.0.1/ffmpeg-8.0.1-essentials_build.zip");
   });
@@ -733,39 +849,47 @@ function renderSettings(ws) {
 
 function renderPage() {
   const ws = document.getElementById("workspace");
-  ufuk.setGlassTarget(null);
   switch (state.activePage) {
-    case "home": return renderHome(ws);
-    case "download": return renderDownload(ws);
-    case "compress": return renderCompress(ws);
-    case "convert": return renderConvert(ws);
-    case "cut": return renderCut(ws);
-    case "speed": return renderSpeed(ws);
-    case "vertical": return renderVertical(ws);
-    case "gif": return renderGif(ws);
-    case "normalize": return renderNormalize(ws);
-    case "images": return renderImages(ws);
-    case "qr": return renderQr(ws);
-    case "enhance": return renderEnhance(ws);
-    case "subtitles": return renderSubtitles(ws);
-    case "interpolate": return renderInterpolate(ws);
-    case "upscale": return renderUpscale(ws);
-    case "vocals": return renderVocals(ws);
-    case "bgremove": return renderBgRemove(ws);
-    case "erase": return renderErase(ws);
-    case "clicker": return renderClicker(ws);
-    case "pomodoro": return renderPomodoro(ws);
-    case "calculator": return renderCalculator(ws);
-    case "drive": return renderDrive(ws);
-    case "love": return renderLove(ws);
-    case "coin": return renderCoin(ws);
-    case "random": return renderRandom(ws);
-    case "wheel": return renderWheel(ws);
-    case "mines": return renderMines(ws);
-    case "snake": return renderSnake(ws);
-    case "settings": return renderSettings(ws);
-    default: return renderHome(ws);
+    case "home": renderHome(ws); break;
+    case "download": renderDownload(ws); break;
+    case "compress": renderCompress(ws); break;
+    case "convert": renderConvert(ws); break;
+    case "cut": renderCut(ws); break;
+    case "speed": renderSpeed(ws); break;
+    case "vertical": renderVertical(ws); break;
+    case "gif": renderGif(ws); break;
+    case "normalize": renderNormalize(ws); break;
+    case "images": renderImages(ws); break;
+    case "qr": renderQr(ws); break;
+    case "enhance": renderEnhance(ws); break;
+    case "subtitles": renderSubtitles(ws); break;
+    case "interpolate": renderInterpolate(ws); break;
+    case "upscale": renderUpscale(ws); break;
+    case "vocals": renderVocals(ws); break;
+    case "bgremove": renderBgRemove(ws); break;
+    case "erase": renderErase(ws); break;
+    case "clicker": renderClicker(ws); break;
+    case "pomodoro": renderPomodoro(ws); break;
+    case "calculator": renderCalculator(ws); break;
+    case "drive": renderDrive(ws); break;
+    case "love": renderLove(ws); break;
+    case "coin": renderCoin(ws); break;
+    case "random": renderRandom(ws); break;
+    case "wheel": renderWheel(ws); break;
+    case "mines": renderMines(ws); break;
+    case "snake": renderSnake(ws); break;
+    case "settings": renderSettings(ws); break;
+    default: renderHome(ws); break;
   }
+
+  // Bind real WebGL2 8-wavelength optical glass bevel to Home OR any empty tool DropZone!
+  const glassTarget = ws.querySelector("[data-glass-box='1']");
+  ufuk.setGlassTarget(glassTarget || null, { lens: 1.0, boost: 0.0 });
+
+  // Mount live procedural vector demos, gliding Segmented underlines & filled slider tracks
+  mountDemos(ws);
+  syncAllRanges(ws);
+  requestAnimationFrame(() => syncSegmentedBars(ws));
 }
 
 /* --------------------------------------------------------------------------
@@ -808,7 +932,7 @@ function renderPaletteList() {
         <span>${esc(t(`nav.${p.id}`))}</span>
         <span class="pal-sub">${esc(t(`page.${p.id}.sub`))}</span>
       </div>
-      <span class="pal-tag">${p.live ? "live" : `faz ${p.phase}`}</span>
+      <span class="pal-tag">${p.cat && p.cat !== "top" ? esc(t(`cat.${p.cat}`)) : ""}</span>
     </button>`).join("");
 
   el.querySelectorAll("[data-pal-idx]").forEach((btn) => {
@@ -821,7 +945,7 @@ function renderPaletteList() {
 }
 
 /* --------------------------------------------------------------------------
-   Global Chrome, Events & Boot
+   Global Chrome, Tactile Feel Hooks, Events & Boot
    -------------------------------------------------------------------------- */
 function bindChrome() {
   document.getElementById("win-min").addEventListener("click", () => winApi.minimize());
@@ -846,13 +970,25 @@ function bindChrome() {
     patchSettings({ particles: next });
   });
 
-  bindCardRimLight(document.getElementById("workspace"));
+  const ws = document.getElementById("workspace");
+  const nav = document.getElementById("side-nav");
+  bindGlobalFeel();
+  bindFocusRing();
+  bindSmoothScroll(ws);
+  bindSmoothScroll(nav);
+  bindCardRimLight(ws);
+
   document.addEventListener("click", (e) => {
     if (state.settings.uwu && e.clientX > 0 && e.clientY > 0) spawnUwuBubble(e.clientX, e.clientY);
   });
 
-  document.getElementById("side-nav").addEventListener("scroll", updateGlowBar, { passive: true });
-  window.addEventListener("resize", () => requestAnimationFrame(updateGlowBar), { passive: true });
+  nav.addEventListener("scroll", () => updateGlowBar(false), { passive: true });
+  window.addEventListener("resize", () => {
+    requestAnimationFrame(() => {
+      updateGlowBar(false);
+      syncSegmentedBars(ws);
+    });
+  }, { passive: true });
 
   const ov = document.getElementById("palette-overlay");
   const inp = document.getElementById("palette-input");
@@ -877,13 +1013,16 @@ function bindChrome() {
       else if (e.key === "Enter") { e.preventDefault(); const tg = state.palette.results[state.palette.idx]; closePalette(); if (tg) { sounds.nav(); navigate(tg.id); } }
       return;
     }
-    if (e.key === "Escape" && state.drawerOpen) {
-      setDrawerOpen(false);
-      return;
-    }
+    if (e.key === "Escape" && state.drawerOpen) { setDrawerOpen(false); return; }
     if (!e.target.closest?.("input, textarea, select")) {
       if (handleSnakeKey(e.key)) { e.preventDefault(); return; }
       if (handleCalcKey(e.key)) { e.preventDefault(); return; }
+      // Cut & Trim Studio shortcuts (`S` = split, `Delete` = remove)
+      if (state.activePage === "cut" && state.cut.file) {
+        if (e.key.toLowerCase() === "s") { document.getElementById("cut-split")?.click(); e.preventDefault(); return; }
+        if (e.key === "Delete") { document.getElementById("cut-toggle")?.click(); e.preventDefault(); return; }
+        if (e.key === " ") { document.getElementById("cut-play")?.click(); e.preventDefault(); return; }
+      }
     }
   });
 }
@@ -905,10 +1044,10 @@ async function boot() {
 
   applyLocale();
   applyTheme();
-  renderSidebar();
-  renderPage();
+  syncSidebarState();
+  renderPage(false);
 
-  // Route live Rust job-progress & job-log events to the owning tool slot + Task Drawer + Windows taskbar
+  // Route live Rust job-progress & job-log events to owning slot + Task Drawer + Windows taskbar
   let lastTaskbarTs = 0;
   await listen("job-progress", (p) => {
     for (const [toolId, slot] of Object.entries(state.jobs)) {
@@ -925,10 +1064,7 @@ async function boot() {
       const tk = state.tasks.find((x) => x.jobId === p.job_id);
       if (tk) { tk.pct = p.pct; if (state.drawerOpen) renderTaskDrawer(); }
       const now = performance.now();
-      if (now - lastTaskbarTs >= 300) {
-        lastTaskbarTs = now;
-        updateTaskIndicator();
-      }
+      if (now - lastTaskbarTs >= 300) { lastTaskbarTs = now; updateTaskIndicator(); }
     }
   });
 
@@ -942,7 +1078,6 @@ async function boot() {
     }
   });
 
-  // Live Win32 Auto Clicker events (including background F6 hotkey toggles!)
   await listen("clicker-state", (cs) => {
     const prev = state.clicker.running;
     state.clicker.running = Boolean(cs.running);
@@ -950,32 +1085,41 @@ async function boot() {
     state.clicker.countdown = Number(cs.countdown || 0);
     if (prev !== state.clicker.running) {
       sounds.toggle(state.clicker.running);
-      if (state.activePage === "clicker") renderPage();
+      if (state.activePage === "clicker") renderPage(false);
     } else {
+      const big = document.getElementById("clk-big");
+      if (big) big.textContent = state.clicker.countdown > 0 ? String(state.clicker.countdown) : state.clicker.count.toLocaleString();
       const el = document.getElementById("clk-status");
       if (el) {
+        const hk = (state.clicker.hotkey || "f6").toUpperCase();
         el.textContent = state.clicker.countdown > 0
           ? `Starting in ${state.clicker.countdown}…`
-          : `Active · ${state.clicker.count.toLocaleString()} clicks`;
+          : `Running · press ${hk} to stop`;
       }
     }
   });
 
-  // Native OS Drag-and-Drop
+  // Native OS Drag-and-Drop -> drives liquid glass Droplet (`u_drop`) + pulsing window edge DragGlow!
   await winApi.onDragDrop((payload) => {
     const target = document.getElementById("home-stage") || document.querySelector(".drop-zone");
+    const px = payload.position?.x;
+    const py = payload.position?.y;
     if (payload.type === "enter" || payload.type === "over") {
       target?.classList.add("is-drag");
-      if (state.activePage === "home" && target) ufuk.setGlassTarget(target, { lens: 1.0, boost: 1.0 });
+      if (target?.dataset.glassBox === "1") ufuk.setGlassTarget(target, { lens: 1.0, boost: 1.0 });
+      dragFx.track(px, py);
     } else if (payload.type === "leave") {
       target?.classList.remove("is-drag");
-      if (state.activePage === "home" && target) ufuk.setGlassTarget(target, { lens: 1.0, boost: 0.0 });
+      if (target?.dataset.glassBox === "1") ufuk.setGlassTarget(target, { lens: 1.0, boost: 0.0 });
+      dragFx.leave();
     } else if (payload.type === "drop") {
       target?.classList.remove("is-drag");
-      if (state.activePage === "home" && target) ufuk.setGlassTarget(target, { lens: 1.0, boost: 0.0 });
-      if (payload.paths?.length) handleDroppedPaths(payload.paths, payload.position?.x, payload.position?.y);
+      if (target?.dataset.glassBox === "1") ufuk.setGlassTarget(target, { lens: 1.0, boost: 0.0 });
+      dragFx.drop();
+      if (payload.paths?.length) handleDroppedPaths(payload.paths, px, py);
     }
   });
 }
 
+void tOr;
 boot();

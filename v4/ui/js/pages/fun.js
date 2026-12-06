@@ -1,754 +1,1045 @@
 /**
- * Fun & Mini-Games (all 6 interactive pages, 1:1 Amara Suite editorial styling):
- *  - Love Match (`love`)
- *  - Coin Flip (`coin`)
- *  - Random Generator (`random`)
- *  - Decision Wheel (`wheel`)
- *  - Minesweeper (`mines`)
- *  - Snake (`snake`)
+ * Amara Suite v4.0 — Exact 1:1 v3.0.0 Fun Mini-Games:
+ *  - Love Match (`23_love.png`) — 2 stacked cards, pink heart divider, centered Calculate, giant serif `?` -> rolling %
+ *  - Coin Flip (`24_coin.png`) — exact `amara/widgets/coin.py` brushed metallic gold coin + embossed double rim + Flip
+ *  - Random & Dice (`25_random.png`) — 2 stacked cards (Random number + crisp vector Dice 1..6)
+ *  - Name Wheel (`26_wheel.png`) — 2-col 3:2 lush HSV wheel, teardrop top pin, dark hub, radial bold text, Shuffle
+ *  - Minesweeper (`27_mines.png`) — 2 stacked cards (Difficulty Easy/Medium/Hard/Custom + New game, raised dark tiles)
+ *  - Snake (`28_snake.png`) — 2 stacked cards, capsule snake with 2 tiny dark eyes, glowing orb, serif overlay
  */
-import { sounds } from "../feel.js";
-import { copyTextSafe } from "../ipc.js";
-import { esc, hooks, pageWrapClass, primaryLabel, showToast, state, t } from "../core.js";
+import { shakeError, sounds } from "../feel.js";
+import {
+  esc,
+  hooks,
+  iconSpan,
+  pageHeaderHtml,
+  pageWrapClass,
+  primaryLabel,
+  showToast,
+  state,
+  tOr,
+  toggleRowHtml,
+} from "../core.js";
 
-// Initialize local fun sub-state once
 function funState() {
   if (!state.fun) {
     state.fun = {
-      love: { a: "", b: "", pct: null },
-      coin: { heads: 0, tails: 0, last: null, flipping: false, angle: 0 },
-      rand: { mode: "num", min: 1, max: 100, count: 1, dice: 2, list: "Pizza\nBurger\nSushi\nDöner", passLen: 16, passSym: true, result: "—" },
+      love: { a: "", b: "", pct: null, shownPct: 0, msg: "" },
+      coin: { heads: 0, tails: 0, angle: 0, lift: 0, flipping: false, side: "heads" },
+      rand: { min: 1, max: 100, count: 1, noRepeat: true, result: "—", diceCount: 2, dice: [1, 6], rolling: false },
       wheel: {
-        raw: "Pizza\nBurger\nSushi\nPasta\nTacos\nSalad",
-        items: ["Pizza", "Burger", "Sushi", "Pasta", "Tacos", "Salad"],
-        removed: [],
-        removeAfter: false,
-        angle: 0,
+        text: "Pizza\nBurger\nSushi\nTacos\nPasta\nSalad",
+        rotation: 0,
         spinning: false,
         winner: "",
-        lastWinnerIdx: -1,
-        history: [],
+        removeWin: false,
+        flap: 0,
       },
-      mines: { level: "easy", rows: 9, cols: 9, mineCount: 10, board: [], state: "ready", firstClick: true, flags: 0, elapsed: 0, timer: 0 },
-      snake: { speed: "normal", wrap: false, grid: 20, body: [], dir: [1, 0], nextDir: [1, 0], food: [12, 10], score: 0, best: 0, status: "ready", timer: 0 },
+      mines: {
+        diff: "easy",
+        rows: 9,
+        cols: 9,
+        total: 10,
+        grid: [],
+        started: false,
+        over: false,
+        won: false,
+        sec: 0,
+        best: { easy: null, medium: null, hard: null, custom: null },
+        timerId: 0,
+      },
+      snake: {
+        speed: "normal",
+        walls: true,
+        grid: 20,
+        body: [{ x: 10, y: 12 }, { x: 9, y: 12 }, { x: 8, y: 12 }],
+        dir: { x: 1, y: 0 },
+        nextDir: { x: 1, y: 0 },
+        food: { x: 15, y: 12 },
+        started: false,
+        paused: false,
+        over: false,
+        score: 0,
+        best: 0,
+        timerId: 0,
+      },
     };
-    resetMines("easy", false);
-    resetSnake(false);
   }
   return state.fun;
 }
 
-// ========================================================================= 1. LOVE MATCH
-function computeLovePct(a, b) {
-  const s1 = a.trim().toLowerCase();
-  const s2 = b.trim().toLowerCase();
-  const pair = s1 <= s2 ? `${s1}+${s2}` : `${s2}+${s1}`;
-  let h = 2166136261 >>> 0;
+/* =========================================================================
+   1. LOVE MATCH (`23_love.png`)
+   ========================================================================= */
+function loveHash(a, b) {
+  const pair = [a.trim().toLowerCase(), b.trim().toLowerCase()].sort().join("|");
+  let h = 2166136261;
   for (let i = 0; i < pair.length; i++) {
     h ^= pair.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
+    h = Math.imul(h, 16777619);
   }
-  return h % 101;
+  return ((h >>> 0) % 101);
+}
+
+function loveVerdict(pct) {
+  if (pct >= 90) return "Made for each other — sparks everywhere.";
+  if (pct >= 75) return "Strong chemistry and natural harmony.";
+  if (pct >= 55) return "Good match with plenty of fun potential.";
+  if (pct >= 35) return "Different vibes — opposites can still attract.";
+  return "Better as great friends (or chaotic rivals).";
 }
 
 export function renderLove(ws) {
-  const l = funState().love;
-  const noteKey = l.pct == null ? "love.enter" : l.pct < 25 ? "love.l1" : l.pct < 45 ? "love.l2" : l.pct < 68 ? "love.l3" : l.pct < 88 ? "love.l4" : "love.l5";
+  const lv = funState().love;
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.love.title"))}</h1>
-        <p class="page-sub">${esc(t("page.love.sub"))}</p>
-      </header>
-      <div class="card">
-        <div class="form-grid" style="margin-bottom:20px">
-          <div>
-            <label class="field-label" for="lv-a">${esc(t("love.you"))}</label>
-            <input type="text" id="lv-a" class="line-input" style="width:100%" value="${esc(l.a)}" />
-          </div>
-          <div>
-            <label class="field-label" for="lv-b">${esc(t("love.them"))}</label>
-            <input type="text" id="lv-b" class="line-input" style="width:100%" value="${esc(l.b)}" />
-          </div>
-        </div>
-        <button type="button" class="btn-primary" id="lv-go">${esc(primaryLabel(t("love.calc")))}</button>
+      ${pageHeaderHtml("love")}
 
-        <div style="text-align:center;padding:28px 0 10px">
-          <div class="mono" id="lv-num" style="font-size:56px;font-weight:300;line-height:1.1">${l.pct == null ? "—" : `${l.pct}%`}</div>
-          <div class="progress-track" style="max-width:340px;margin:14px auto 12px;height:4px">
-            <div class="progress-fill" id="lv-bar" style="width:${l.pct ?? 0}%"></div>
-          </div>
-          <p class="muted-text" id="lv-msg" style="margin:0">${esc(t(noteKey))}</p>
+      <div class="card">
+        <div class="love-input-row">
+          <input type="text" id="lv-a" class="line-input" value="${esc(lv.a)}" placeholder="${esc(tOr("love.a_ph", "Your name"))}" autocomplete="off" />
+          <svg class="love-heart-badge" width="22" height="22" viewBox="0 0 24 24" fill="#ff5d9e" aria-hidden="true">
+            <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
+          </svg>
+          <input type="text" id="lv-b" class="line-input" value="${esc(lv.b)}" placeholder="${esc(tOr("love.b_ph", "Their name"))}" autocomplete="off" />
         </div>
+        <div style="text-align:center">
+          <button type="button" class="btn-primary" id="lv-go" data-morph="primary">${esc(primaryLabel(tOr("love.calc", "Calculate")))}</button>
+        </div>
+      </div>
+
+      <div class="card love-result-card">
+        <div class="love-hero-mark" id="lv-num" style="${lv.pct !== null ? "color:#ff6392" : ""}">
+          ${lv.pct === null ? "?" : `${lv.shownPct}%`}
+        </div>
+        ${
+          lv.pct !== null
+            ? `<div class="progress-track" style="max-width:300px;margin:4px 0"><div class="progress-fill" id="lv-bar" style="width:${lv.shownPct}%;background:linear-gradient(90deg,#ff5d9e,#ff9472)"></div></div>`
+            : `<div id="lv-bar" hidden></div>`
+        }
+        <p class="muted-text" id="lv-msg" style="margin:0;font-size:12.6px">
+          ${lv.pct === null ? esc(tOr("love.empty", "Type both names to see the result…")) : esc(lv.msg)}
+        </p>
       </div>
     </div>
   `;
 
-  const run = () => {
-    const a = document.getElementById("lv-a").value;
-    const b = document.getElementById("lv-b").value;
-    l.a = a; l.b = b;
-    if (!a.trim() || !b.trim()) { l.pct = null; hooks.renderPage(); return; }
-    const target = computeLovePct(a, b);
+  const inA = document.getElementById("lv-a");
+  const inB = document.getElementById("lv-b");
+  inA.addEventListener("input", () => { lv.a = inA.value; });
+  inB.addEventListener("input", () => { lv.b = inB.value; });
+
+  const runCalc = () => {
+    if (!lv.a.trim() || !lv.b.trim()) {
+      shakeError(!lv.a.trim() ? inA : inB);
+      showToast("Type both names first.");
+      return;
+    }
+    const target = loveHash(lv.a, lv.b);
+    lv.pct = target;
+    lv.msg = loveVerdict(target);
     sounds.click();
-    let cur = 0;
-    const step = () => {
-      cur = Math.min(target, cur + Math.max(1, Math.ceil((target - cur) * 0.18)));
-      const nEl = document.getElementById("lv-num");
-      const bEl = document.getElementById("lv-bar");
-      if (nEl) nEl.textContent = `${cur}%`;
-      if (bEl) bEl.style.width = `${cur}%`;
-      if (cur < target) requestAnimationFrame(step);
-      else {
-        l.pct = target;
-        const k = target < 25 ? "love.l1" : target < 45 ? "love.l2" : target < 68 ? "love.l3" : target < 88 ? "love.l4" : "love.l5";
-        const mEl = document.getElementById("lv-msg");
-        if (mEl) mEl.textContent = t(k);
-        if (target >= 75) sounds.success();
-      }
+    if (state.settings.animations === false) {
+      lv.shownPct = target;
+      hooks.renderPage();
+      return;
+    }
+    lv.shownPct = 0;
+    hooks.renderPage();
+    const start = performance.now();
+    const DUR = 720;
+    const step = (now) => {
+      const k = Math.min(1, (now - start) / DUR);
+      const e = 1 - Math.pow(1 - k, 3);
+      lv.shownPct = Math.round(target * e);
+      const numEl = document.getElementById("lv-num");
+      const barEl = document.getElementById("lv-bar");
+      if (numEl) numEl.textContent = `${lv.shownPct}%`;
+      if (barEl) barEl.style.width = `${lv.shownPct}%`;
+      if (k < 1) requestAnimationFrame(step);
+      else if (target >= 75) sounds.success();
     };
     requestAnimationFrame(step);
   };
-  document.getElementById("lv-go").addEventListener("click", run);
-  document.getElementById("lv-b").addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
+
+  document.getElementById("lv-go").addEventListener("click", runCalc);
+  inA.addEventListener("keydown", (e) => { if (e.key === "Enter") inB.focus(); });
+  inB.addEventListener("keydown", (e) => { if (e.key === "Enter") runCalc(); });
 }
 
-// ========================================================================= 2. COIN FLIP
-function drawCoin(angle, showFace) {
-  const cv = document.getElementById("coin-cv");
+/* =========================================================================
+   2. COIN FLIP (`24_coin.png`) — Exact `amara/widgets/coin.py` paint math
+   ========================================================================= */
+function drawCoinCanvas(cv, angle, lift) {
   if (!cv) return;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const sz = 190;
-  cv.width = sz * dpr; cv.height = sz * dpr;
+  const w = 320, h = 280;
+  cv.width = w * dpr;
+  cv.height = h * dpr;
   const ctx = cv.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, sz, sz);
+  ctx.clearRect(0, 0, w, h);
 
-  const scaleX = Math.cos(angle);
-  const absX = Math.max(0.06, Math.abs(scaleX));
-  const isHeads = scaleX >= 0 ? showFace === "heads" : showFace !== "heads";
+  const r = Math.min(w, h) * 0.34;
+  const cx = w * 0.5;
+  const cy = h * 0.52 - lift * h * 0.22;
 
-  ctx.save();
-  ctx.translate(sz / 2, sz / 2);
-  ctx.scale(absX, 1);
-
-  const g = ctx.createRadialGradient(-22, -24, 12, 0, 0, 78);
-  if (isHeads) {
-    g.addColorStop(0, "#f5d796");
-    g.addColorStop(0.55, "#c99642");
-    g.addColorStop(1, "#6b4a18");
-  } else {
-    g.addColorStop(0, "#e5e8f0");
-    g.addColorStop(0.55, "#8e96a8");
-    g.addColorStop(1, "#3d4352");
-  }
-  ctx.fillStyle = g;
+  // Ground shadow
+  const sh = 1 - lift * 0.6;
+  ctx.fillStyle = `rgba(0,0,0,${(0.35 * sh).toFixed(3)})`;
   ctx.beginPath();
-  ctx.arc(0, 0, 74, 0, Math.PI * 2);
+  ctx.ellipse(cx, h * 0.52 + r + 18, r * 0.78 * sh, r * 0.14 * sh, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.strokeStyle = "rgba(255,255,255,0.45)";
+  const rad = (angle * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const squash = Math.abs(cos);
+  const front = cos >= 0;
+  const rx = r;
+  const ry = Math.max(2.5, r * squash);
+
+  // Edge thickness rim
+  ctx.fillStyle = "#b8860b";
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 4 * (1 - squash) + 3.5, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Metallic gold face
+  const g = ctx.createRadialGradient(cx - rx * 0.3, cy - ry * 0.4, 2, cx, cy, r * 1.38);
+  g.addColorStop(0, "#fff3b0");
+  g.addColorStop(0.5, front ? "#f6c945" : "#e9b73a");
+  g.addColorStop(1, "#c99416");
+  ctx.fillStyle = g;
+  ctx.strokeStyle = "#a87808";
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.arc(0, 0, 64, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
   ctx.stroke();
 
-  if (absX > 0.25) {
-    ctx.fillStyle = "rgba(15,12,8,0.85)";
-    ctx.font = "600 18px AmaraDisplay, Georgia, serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText((isHeads ? t("coin.heads") : t("coin.tails")).slice(0, 10), 0, 1);
-  }
-  ctx.restore();
-}
-
-export function renderCoin(ws) {
-  const c = funState().coin;
-  ws.innerHTML = `
-    <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.coin.title"))}</h1>
-        <p class="page-sub">${esc(t("page.coin.sub"))}</p>
-      </header>
-      <div class="card" style="text-align:center;padding:34px 20px">
-        <canvas id="coin-cv" style="width:190px;height:190px;display:block;margin:0 auto 18px;cursor:pointer"></canvas>
-        <p id="coin-res" style="font-size:22px;font-family:var(--f-display);margin:0 0 18px;min-height:30px">
-          ${c.last ? esc(t(`coin.${c.last}`)) : "—"}
-        </p>
-        <div class="row-inline" style="justify-content:center">
-          <button type="button" class="btn-primary" id="coin-go" ${c.flipping ? "disabled" : ""}>${esc(primaryLabel(t("coin.flip")))}</button>
-          <button type="button" class="btn-ghost" id="coin-rst">${esc(t("pomo.reset"))}</button>
-        </div>
-        <p class="muted-text mono" id="coin-st" style="margin:16px 0 0">${esc(t("coin.stats", { h: c.heads, t: c.tails }))}</p>
-      </div>
-    </div>
-  `;
-
-  drawCoin(0, c.last || "heads");
-
-  const flip = () => {
-    if (c.flipping) return;
-    c.flipping = true;
-    sounds.click();
-    const outcome = Math.random() < 0.5 ? "heads" : "tails";
-    const start = performance.now();
-    const dur = 820;
-    const spins = Math.PI * 10; // lands face-front
-    const anim = (now) => {
-      const p = Math.min(1, (now - start) / dur);
-      const ease = 1 - Math.pow(1 - p, 3);
-      drawCoin(ease * spins, outcome);
-      if (p < 1) requestAnimationFrame(anim);
-      else {
-        c.flipping = false;
-        c.last = outcome;
-        if (outcome === "heads") c.heads += 1; else c.tails += 1;
-        sounds.success();
-        const r = document.getElementById("coin-res");
-        const st = document.getElementById("coin-st");
-        if (r) r.textContent = t(`coin.${outcome}`);
-        if (st) st.textContent = t("coin.stats", { h: c.heads, t: c.tails });
-      }
-    };
-    requestAnimationFrame(anim);
-  };
-  document.getElementById("coin-go").addEventListener("click", flip);
-  document.getElementById("coin-cv").addEventListener("click", flip);
-  document.getElementById("coin-rst").addEventListener("click", () => { c.heads = 0; c.tails = 0; c.last = null; hooks.renderPage(); });
-}
-
-// ========================================================================= 3. RANDOM GENERATOR
-export function renderRandom(ws) {
-  const r = funState().rand;
-  ws.innerHTML = `
-    <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.random.title"))}</h1>
-        <p class="page-sub">${esc(t("page.random.sub"))}</p>
-      </header>
-      <div class="card">
-        <div class="segmented">
-          ${[["num", "Number"], ["dice", "Dice"], ["pick", "List picker"], ["pass", "Password"]]
-            .map(([k, lbl]) => `<button type="button" class="seg-btn" data-rm="${k}" aria-pressed="${r.mode === k}">${lbl}</button>`)
-            .join("")}
-        </div>
-        ${
-          r.mode === "num"
-            ? `<div class="form-grid">
-                <div><label class="field-label" for="rn-min">Min</label><input type="number" id="rn-min" class="line-input mono" style="width:100%" value="${r.min}" /></div>
-                <div><label class="field-label" for="rn-max">Max</label><input type="number" id="rn-max" class="line-input mono" style="width:100%" value="${r.max}" /></div>
-                <div><label class="field-label" for="rn-cnt">Count</label><input type="number" id="rn-cnt" class="line-input mono" style="width:100%" min="1" max="50" value="${r.count}" /></div>
-              </div>`
-            : r.mode === "dice"
-              ? `<div style="max-width:200px"><label class="field-label" for="rn-d">Dice (1–10)</label><input type="number" id="rn-d" class="line-input mono" style="width:100%" min="1" max="10" value="${r.dice}" /></div>`
-              : r.mode === "pick"
-                ? `<label class="field-label" for="rn-l">${esc(t("wheel.placeholder"))}</label>
-                   <textarea id="rn-l" rows="4" style="width:100%;background:rgba(255,255,255,0.03);border:1px solid var(--line);border-radius:10px;padding:10px;color:var(--text)">${esc(r.list)}</textarea>`
-                : `<div class="row-inline" style="gap:20px">
-                     <div style="width:200px"><label class="field-label" for="rn-pl">Length (<span class="mono" id="rn-plv">${r.passLen}</span>)</label><input type="range" id="rn-pl" class="range-slider" min="8" max="64" value="${r.passLen}" /></div>
-                     <label class="row-inline" style="gap:8px;font-size:12.5px"><input type="checkbox" id="rn-ps" ${r.passSym ? "checked" : ""} /> Symbols (!@#$%)</label>
-                   </div>`
-        }
-
-        <div class="row-inline" style="margin-top:20px">
-          <button type="button" class="btn-primary" id="rn-go">${esc(primaryLabel("Generate"))}</button>
-          <button type="button" class="btn-outline" id="rn-copy">${esc(t("drive.copy"))}</button>
-        </div>
-        <div class="mono selectable" id="rn-out" style="margin-top:22px;padding:18px;border-radius:12px;background:rgba(0,0,0,0.3);font-size:24px;text-align:center;word-break:break-all">${esc(r.result)}</div>
-      </div>
-    </div>
-  `;
-
-  ws.querySelectorAll("[data-rm]").forEach((b) => b.addEventListener("click", () => { sounds.click(); r.mode = b.dataset.rm; hooks.renderPage(); }));
-  document.getElementById("rn-min")?.addEventListener("input", (e) => { r.min = Number(e.target.value) || 0; });
-  document.getElementById("rn-max")?.addEventListener("input", (e) => { r.max = Number(e.target.value) || 100; });
-  document.getElementById("rn-cnt")?.addEventListener("input", (e) => { r.count = Math.max(1, Math.min(50, Number(e.target.value) || 1)); });
-  document.getElementById("rn-d")?.addEventListener("input", (e) => { r.dice = Math.max(1, Math.min(10, Number(e.target.value) || 1)); });
-  document.getElementById("rn-l")?.addEventListener("input", (e) => { r.list = e.target.value; });
-  document.getElementById("rn-pl")?.addEventListener("input", (e) => { r.passLen = Number(e.target.value); document.getElementById("rn-plv").textContent = String(r.passLen); });
-  document.getElementById("rn-ps")?.addEventListener("change", (e) => { r.passSym = e.target.checked; });
-
-  document.getElementById("rn-go").addEventListener("click", () => {
-    sounds.click();
-    if (r.mode === "num") {
-      const lo = Math.min(r.min, r.max), hi = Math.max(r.min, r.max);
-      const arr = Array.from({ length: r.count }, () => Math.floor(Math.random() * (hi - lo + 1)) + lo);
-      r.result = arr.join(", ");
-    } else if (r.mode === "dice") {
-      const rolls = Array.from({ length: r.dice }, () => 1 + Math.floor(Math.random() * 6));
-      r.result = `${rolls.join(" + ")} = ${rolls.reduce((a, b) => a + b, 0)}`;
-    } else if (r.mode === "pick") {
-      const items = r.list.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-      r.result = items.length ? items[Math.floor(Math.random() * items.length)] : "—";
-    } else {
-      const chars = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789" + (r.passSym ? "!@#$%^&*_-+=" : "");
-      const bytes = new Uint32Array(r.passLen);
-      crypto.getRandomValues(bytes);
-      r.result = Array.from(bytes, (b) => chars[b % chars.length]).join("");
-    }
-    document.getElementById("rn-out").textContent = r.result;
-  });
-  document.getElementById("rn-copy").addEventListener("click", async () => {
-    await copyTextSafe(r.result);
-    showToast(t("job.copied"));
-  });
-}
-
-// ========================================================================= 4. DECISION WHEEL
-const WHEEL_COLORS = ["#c94c4c", "#3b6fd8", "#2d936c", "#c98a2e", "#7c52d8", "#b8457a", "#2e8b99", "#6d8c32"];
-
-function drawWheel(w) {
-  const cv = document.getElementById("wheel-cv");
-  if (!cv) return;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const sz = 290;
-  cv.width = sz * dpr; cv.height = sz * dpr;
-  const ctx = cv.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, sz, sz);
-
-  const cx = sz / 2, cy = sz / 2, r = 128;
-  const n = w.items.length;
-  if (!n) {
-    ctx.strokeStyle = "rgba(255,255,255,0.18)";
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
-    return;
-  }
-
-  const slice = (Math.PI * 2) / n;
-  for (let i = 0; i < n; i++) {
-    const a0 = w.angle + i * slice;
-    const a1 = a0 + slice;
-    ctx.fillStyle = WHEEL_COLORS[i % WHEEL_COLORS.length];
+  if (squash > 0.14) {
+    ctx.strokeStyle = "rgba(120, 80, 0, 0.62)";
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.arc(cx, cy, r, a0, a1);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = "rgba(0,0,0,0.45)";
-    ctx.lineWidth = 1.5;
+    ctx.ellipse(cx, cy, rx * 0.82, ry * 0.82, 0, 0, Math.PI * 2);
     ctx.stroke();
 
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.rotate(a0 + slice / 2);
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "600 12px Montserrat, sans-serif";
-    ctx.textAlign = "right";
+    ctx.scale(1, squash);
+    ctx.fillStyle = "rgb(110, 70, 0)";
+    ctx.font = `400 ${Math.round(r * 0.31)}px "AmaraDisplay", Georgia, serif`;
+    ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(w.items[i].slice(0, 14), r - 12, 0);
+    ctx.fillText(front ? tOr("coin.heads", "HEADS").toUpperCase() : tOr("coin.tails", "TAILS").toUpperCase(), 0, 2);
     ctx.restore();
   }
-
-  // Center cap
-  ctx.fillStyle = "#111113";
-  ctx.beginPath(); ctx.arc(cx, cy, 16, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = "rgba(255,255,255,0.5)";
-  ctx.lineWidth = 2; ctx.stroke();
-
-  // Top pointer
-  ctx.fillStyle = "#f5f5f7";
-  ctx.beginPath();
-  ctx.moveTo(cx - 9, cy - r - 8);
-  ctx.lineTo(cx + 9, cy - r - 8);
-  ctx.lineTo(cx, cy - r + 10);
-  ctx.closePath();
-  ctx.fill();
 }
 
-export function renderWheel(ws) {
-  const w = funState().wheel;
+export function renderCoin(ws) {
+  const cn = funState().coin;
+
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.wheel.title"))}</h1>
-        <p class="page-sub">${esc(t("page.wheel.sub"))}</p>
-      </header>
-      <div class="qr-layout" style="grid-template-columns:320px 1fr">
-        <div class="card" style="text-align:center">
-          <canvas id="wheel-cv" style="width:290px;height:290px;max-width:100%;display:block;margin:0 auto 12px;cursor:pointer"></canvas>
-          <p id="wh-win" style="font-family:var(--f-display);font-size:21px;margin:4px 0 14px;min-height:28px">
-            ${esc(w.winner || t("wheel.ready"))}
-          </p>
-          <div class="row-inline" style="justify-content:center">
-            <button type="button" class="btn-primary" id="wh-spin" ${w.spinning || w.items.length < 2 ? "disabled" : ""}>${esc(primaryLabel("Spin"))}</button>
-            <button type="button" class="btn-outline" id="wh-rst">${esc(t("wheel.reset"))}</button>
-          </div>
-        </div>
-        <div class="card">
-          <label class="field-label" for="wh-txt">${esc(t("wheel.names"))} (${esc(t("wheel.count", { n: w.items.length }))})</label>
-          <textarea id="wh-txt" rows="9" placeholder="${esc(t("wheel.placeholder"))}" style="width:100%;background:rgba(255,255,255,0.03);border:1px solid var(--line);border-radius:10px;padding:10px;color:var(--text)">${esc(w.raw)}</textarea>
-          <label class="row-inline" style="margin-top:12px;gap:8px;font-size:12.5px">
-            <input type="checkbox" id="wh-rm" ${w.removeAfter ? "checked" : ""} />
-            ${esc(t("wheel.remove"))}
-          </label>
-          ${w.history.length ? `<p class="muted-text" style="margin:12px 0 0;font-size:12px">${esc(t("wheel.history", { list: w.history.join(", ") }))}</p>` : ""}
-        </div>
+      ${pageHeaderHtml("coin")}
+
+      <div class="card" style="display:flex;flex-direction:column;align-items:center;padding:34px 24px 22px">
+        <canvas id="coin-cv" style="width:320px;height:280px;cursor:pointer"></canvas>
+        <p class="muted-text" id="coin-st" style="margin:6px 0 0;font-size:12.4px">
+          Heads: ${cn.heads} · Tails: ${cn.tails}
+        </p>
+      </div>
+
+      <div class="page-primary-row" data-morph="primary">
+        <button type="button" class="btn-primary" id="coin-go" ${cn.flipping ? "disabled" : ""}>${esc(primaryLabel(tOr("coin.flip", "Flip")))}</button>
+        ${cn.heads + cn.tails > 0 ? `<button type="button" class="btn-ghost" id="coin-rst">Reset</button>` : ""}
       </div>
     </div>
   `;
 
-  drawWheel(w);
+  const cv = document.getElementById("coin-cv");
+  drawCoinCanvas(cv, cn.angle, cn.lift);
 
-  document.getElementById("wh-txt").addEventListener("input", (e) => {
-    w.raw = e.target.value;
-    w.items = w.raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-    drawWheel(w);
-    document.getElementById("wh-spin").disabled = w.spinning || w.items.length < 2;
-  });
-  document.getElementById("wh-rm").addEventListener("change", (e) => { w.removeAfter = e.target.checked; });
-  document.getElementById("wh-rst").addEventListener("click", () => {
-    if (w.removed.length) {
-      w.raw = [...w.items, ...w.removed].join("\n");
-      w.items = w.raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  const flip = () => {
+    if (cn.flipping) return;
+    cn.flipping = true;
+    sounds.click();
+    const res = Math.random() < 0.5 ? "heads" : "tails";
+    const spins = (4 + Math.floor(Math.random() * 3)) * 360;
+    const base = ((cn.angle % 360) + 360) % 360;
+    const target = res === "heads" ? 0 : 180;
+    const to = base + spins + ((target - base + 360) % 360);
+    const dur = state.settings.animations === false ? 80 : 1280;
+    const start = performance.now();
+    document.getElementById("coin-go").disabled = true;
+
+    const step = (now) => {
+      const v = Math.min(1, (now - start) / dur);
+      const ease = 1 - Math.pow(1 - v, 3);
+      cn.angle = base + (to - base) * ease;
+      cn.lift = Math.sin(Math.PI * Math.min(1, v * 1.15));
+      drawCoinCanvas(document.getElementById("coin-cv"), cn.angle, cn.lift);
+      if (v < 1) requestAnimationFrame(step);
+      else {
+        cn.flipping = false;
+        cn.lift = 0;
+        cn.side = res;
+        if (res === "heads") cn.heads += 1;
+        else cn.tails += 1;
+        sounds.success();
+        if (state.activePage === "coin") hooks.renderPage();
+      }
+    };
+    requestAnimationFrame(step);
+  };
+
+  cv.addEventListener("click", flip);
+  document.getElementById("coin-go").addEventListener("click", flip);
+  document.getElementById("coin-rst")?.addEventListener("click", () => { cn.heads = 0; cn.tails = 0; hooks.renderPage(); });
+}
+
+/* =========================================================================
+   3. RANDOM & DICE (`25_random.png`) — Exact 2 stacked cards
+   ========================================================================= */
+const DIE_PIPS = {
+  1: [[24, 24]],
+  2: [[14, 14], [34, 34]],
+  3: [[14, 14], [24, 24], [34, 34]],
+  4: [[14, 14], [34, 14], [14, 34], [34, 34]],
+  5: [[14, 14], [34, 14], [24, 24], [14, 34], [34, 34]],
+  6: [[14, 13], [34, 13], [14, 24], [34, 24], [14, 35], [34, 35]],
+};
+
+function dieSvg(face) {
+  const pips = DIE_PIPS[face] || DIE_PIPS[1];
+  return `
+    <svg class="die-svg-v3" viewBox="0 0 48 48" aria-label="Die ${face}">
+      <rect x="4" y="4" width="40" height="40" rx="4" fill="none" stroke="var(--text)" stroke-width="3.4" />
+      ${pips.map(([cx, cy]) => `<circle cx="${cx}" cy="${cy}" r="3.4" fill="var(--text)" />`).join("")}
+    </svg>`;
+}
+
+export function renderRandom(ws) {
+  const r = funState().rand;
+
+  ws.innerHTML = `
+    <div class="${pageWrapClass()}">
+      ${pageHeaderHtml("random")}
+
+      <div class="card">
+        <h2 class="section-title">Random number</h2>
+        <div class="row-inline" style="gap:24px;margin-bottom:16px">
+          <div class="row-inline" style="gap:10px">
+            <span class="muted-text" style="font-size:12.4px">Min</span>
+            <input type="number" id="rn-min" class="line-input mono" value="${r.min}" style="width:108px" />
+          </div>
+          <div class="row-inline" style="gap:10px">
+            <span class="muted-text" style="font-size:12.4px">Max</span>
+            <input type="number" id="rn-max" class="line-input mono" value="${r.max}" style="width:108px" />
+          </div>
+          <div class="row-inline" style="gap:10px">
+            <span class="muted-text" style="font-size:12.4px">Count</span>
+            <input type="number" id="rn-cnt" class="line-input mono" min="1" max="50" value="${r.count}" style="width:74px" />
+          </div>
+        </div>
+
+        ${toggleRowHtml("rn-nr", "No repeats", r.noRepeat)}
+
+        <div class="v3-big-num" id="rn-out" style="font-size:${r.result.length > 16 ? "24px" : "44px"};min-height:56px;margin:20px 0 22px">
+          ${esc(r.result)}
+        </div>
+
+        <button type="button" class="btn-primary" id="rn-go" data-morph="primary">${esc(primaryLabel("Generate"))}</button>
+      </div>
+
+      <div class="card">
+        <h2 class="section-title">Dice</h2>
+        <div class="inline-seg-row">
+          <span class="inline-lbl">Number of dice</span>
+          <div class="segmented" data-seg-key="rn-dc">
+            ${[1, 2, 3, 4, 5, 6].map((n) => `<button type="button" class="seg-btn" data-dc="${n}" aria-pressed="${r.diceCount === n}">${n}</button>`).join("")}
+          </div>
+        </div>
+
+        <div class="dice-row-v3" id="rn-dice-row">
+          ${r.dice.slice(0, r.diceCount).map((f) => dieSvg(f)).join("")}
+        </div>
+
+        <button type="button" class="btn-primary" id="rn-roll">${esc(primaryLabel("Roll"))}</button>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("rn-min").addEventListener("change", (e) => { r.min = parseInt(e.target.value, 10) || 0; });
+  document.getElementById("rn-max").addEventListener("change", (e) => { r.max = parseInt(e.target.value, 10) || 100; });
+  document.getElementById("rn-cnt").addEventListener("change", (e) => { r.count = Math.max(1, Math.min(50, parseInt(e.target.value, 10) || 1)); });
+  document.getElementById("rn-nr").addEventListener("click", () => { r.noRepeat = !r.noRepeat; sounds.toggle(r.noRepeat); hooks.renderPage(); });
+
+  document.getElementById("rn-go").addEventListener("click", () => {
+    const lo = Math.min(r.min, r.max);
+    const hi = Math.max(r.min, r.max);
+    const span = hi - lo + 1;
+    const n = r.noRepeat ? Math.min(r.count, span) : r.count;
+    const out = [];
+    const used = new Set();
+    while (out.length < n) {
+      const v = lo + Math.floor(Math.random() * span);
+      if (r.noRepeat && used.has(v)) continue;
+      used.add(v);
+      out.push(v);
     }
-    w.removed = []; w.history = []; w.winner = ""; w.lastWinnerIdx = -1;
+    r.result = out.join(" · ");
+    sounds.click();
     hooks.renderPage();
   });
 
-  const spin = () => {
-    if (w.spinning) return;
-    if (w.removeAfter && w.lastWinnerIdx >= 0 && w.items.length > 1) {
-      const [gone] = w.items.splice(w.lastWinnerIdx, 1);
-      if (gone) w.removed.push(gone);
-      w.raw = w.items.join("\n");
-      w.lastWinnerIdx = -1;
-    }
-    if (w.items.length < 1) return;
-    w.spinning = true;
-    const startA = w.angle;
-    const total = Math.PI * (8 + Math.random() * 6);
-    const dur = 3200;
-    const t0 = performance.now();
-    let lastSlice = -1;
+  ws.querySelectorAll("[data-dc]").forEach((b) => {
+    b.addEventListener("click", () => {
+      r.diceCount = Number(b.dataset.dc);
+      while (r.dice.length < r.diceCount) r.dice.push(1 + Math.floor(Math.random() * 6));
+      sounds.click();
+      hooks.renderPage();
+    });
+  });
 
-    const anim = (now) => {
-      const p = Math.min(1, (now - t0) / dur);
-      const ease = 1 - Math.pow(1 - p, 4);
-      w.angle = startA + total * ease;
-      const n = w.items.length;
-      const ptr = (((-Math.PI / 2 - w.angle) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-      const curIdx = Math.floor(ptr / ((Math.PI * 2) / n)) % n;
-      if (curIdx !== lastSlice) { lastSlice = curIdx; if (p < 0.96) sounds.click(); }
-      drawWheel(w);
-      if (p < 1) requestAnimationFrame(anim);
-      else {
-        w.spinning = false;
-        w.lastWinnerIdx = curIdx;
-        w.winner = w.items[curIdx];
-        w.history.push(w.winner);
-        sounds.success();
-        if (state.activePage === "wheel") hooks.renderPage();
-      }
+  document.getElementById("rn-roll").addEventListener("click", () => {
+    sounds.click();
+    let ticks = state.settings.animations === false ? 1 : 9;
+    const run = () => {
+      r.dice = Array.from({ length: r.diceCount }, () => 1 + Math.floor(Math.random() * 6));
+      const row = document.getElementById("rn-dice-row");
+      if (row) row.innerHTML = r.dice.map((f) => dieSvg(f)).join("");
+      ticks -= 1;
+      if (ticks > 0) { sounds.tick(); setTimeout(run, 48); }
+      else sounds.success();
     };
-    requestAnimationFrame(anim);
-  };
-  document.getElementById("wh-spin").addEventListener("click", spin);
-  document.getElementById("wheel-cv").addEventListener("click", spin);
+    run();
+  });
 }
 
-// ========================================================================= 5. MINESWEEPER
-function resetMines(level, rerender = true) {
-  const m = state.fun.mines;
-  clearInterval(m.timer); m.timer = 0;
-  m.level = level;
-  const presets = { easy: [9, 9, 10], medium: [12, 12, 22], hard: [14, 18, 42] };
-  [m.rows, m.cols, m.mineCount] = presets[level] || presets.easy;
-  m.board = Array.from({ length: m.rows * m.cols }, () => ({ mine: false, open: false, flag: false, adj: 0 }));
-  m.state = "ready"; m.firstClick = true; m.flags = 0; m.elapsed = 0;
-  if (rerender && state.activePage === "mines") hooks.renderPage();
+/* =========================================================================
+   4. NAME WHEEL (`26_wheel.png`) — Exact `amara/widgets/wheel.py` HSV palette + teardrop pin
+   ========================================================================= */
+function hsvToCss(h, s, v) {
+  const i = Math.floor(h * 6);
+  const f = h * 6 - i;
+  const p = v * (1 - s);
+  const q = v * (1 - f * s);
+  const t = v * (1 - (1 - f) * s);
+  let r, g, b;
+  switch (i % 6) {
+    case 0: r = v; g = t; b = p; break;
+    case 1: r = q; g = v; b = p; break;
+    case 2: r = p; g = v; b = t; break;
+    case 3: r = p; g = q; b = v; break;
+    case 4: r = t; g = p; b = v; break;
+    default: r = v; g = p; b = q; break;
+  }
+  return `rgb(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)})`;
 }
 
-function mineNeighbors(m, idx) {
-  const r = Math.floor(idx / m.cols), c = idx % m.cols, out = [];
-  for (let dr = -1; dr <= 1; dr++) {
-    for (let dc = -1; dc <= 1; dc++) {
-      if (!dr && !dc) continue;
-      const nr = r + dr, nc = c + dc;
-      if (nr >= 0 && nr < m.rows && nc >= 0 && nc < m.cols) out.push(nr * m.cols + nc);
-    }
+function wheelPalette(n) {
+  const h0 = 0.07; // exact Horizon warm orange anchor from `wheel.py`!
+  const out = [];
+  for (let k = 0; k < Math.max(1, n); k++) {
+    const h = (h0 + k / Math.max(1, n)) % 1;
+    const s = k % 2 === 0 ? 0.64 : 0.50;
+    const v = k % 2 === 0 ? 0.84 : 0.74;
+    out.push(hsvToCss(h, s, v));
   }
   return out;
 }
 
-function placeMinesSafe(m, safeIdx) {
-  const banned = new Set([safeIdx, ...mineNeighbors(m, safeIdx)]);
-  let placed = 0;
-  while (placed < m.mineCount) {
-    const k = Math.floor(Math.random() * m.board.length);
-    if (!banned.has(k) && !m.board[k].mine) { m.board[k].mine = true; placed++; }
-  }
-  for (let i = 0; i < m.board.length; i++) {
-    if (!m.board[i].mine) m.board[i].adj = mineNeighbors(m, i).filter((j) => m.board[j].mine).length;
-  }
+function getWheelNames() {
+  return funState().wheel.text.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
 }
 
-function openMineCell(m, idx) {
-  if (m.state === "won" || m.state === "lost") return;
-  const cell = m.board[idx];
-  if (cell.flag) return;
-  if (m.firstClick) {
-    m.firstClick = false;
-    m.state = "play";
-    placeMinesSafe(m, idx);
-    m.timer = setInterval(() => {
-      if (m.state !== "play") return;
-      m.elapsed += 1;
-      const el = document.getElementById("mn-time");
-      if (el) el.textContent = `${m.elapsed}s`;
-    }, 1000);
-  }
-  if (cell.open) {
-    // Chord reveal if matching flag count
-    const ns = mineNeighbors(m, idx);
-    if (cell.adj > 0 && ns.filter((j) => m.board[j].flag).length === cell.adj) {
-      for (const j of ns) if (!m.board[j].open && !m.board[j].flag) openMineCell(m, j);
+function drawWheelCanvas(cv, names, rotDeg, flap = 0) {
+  if (!cv) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const size = 370;
+  cv.width = size * dpr;
+  cv.height = size * dpr;
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, size, size);
+
+  const cx = size * 0.5, cy = size * 0.52, r = size * 0.415;
+
+  // Soft outer luminous halo shadow matching `26_wheel.png`
+  const halo = ctx.createRadialGradient(cx, cy, r * 0.85, cx, cy, r * 1.18);
+  halo.addColorStop(0, "rgba(255,255,255,0.16)");
+  halo.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 1.18, 0, Math.PI * 2);
+  ctx.fill();
+
+  const list = names.length ? names : ["Add names"];
+  const n = list.length;
+  const step = (Math.PI * 2) / n;
+  const cols = wheelPalette(n);
+  const startBase = -Math.PI * 0.5 + (rotDeg * Math.PI) / 180;
+
+  for (let i = 0; i < n; i++) {
+    const a0 = startBase + i * step;
+    const a1 = a0 + step;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, r, a0, a1);
+    ctx.closePath();
+    ctx.fillStyle = cols[i];
+    ctx.fill();
+    ctx.strokeStyle = "rgba(0,0,0,0.45)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Bold readable radial dark/white label
+    ctx.save();
+    ctx.translate(cx, cy);
+    const mid = (a0 + a1) * 0.5;
+    ctx.rotate(mid);
+    const isLeft = Math.cos(mid) < 0;
+    const lbl = list[i].length > 16 ? `${list[i].slice(0, 15)}…` : list[i];
+    const fsz = n <= 6 ? 17 : n <= 12 ? 13.5 : 10.5;
+    ctx.font = `600 ${fsz}px "Montserrat", sans-serif`;
+    ctx.fillStyle = i % 2 === 1 && n >= 4 && cols[i].includes("rgb(12") ? "#ffffff" : "#0e0e11";
+    ctx.textBaseline = "middle";
+    if (isLeft) {
+      ctx.rotate(Math.PI);
+      ctx.textAlign = "center";
+      ctx.fillText(lbl, -r * 0.58, 0);
+    } else {
+      ctx.textAlign = "center";
+      ctx.fillText(lbl, r * 0.58, 0);
     }
-    return;
+    ctx.restore();
   }
-  if (cell.mine) {
-    cell.open = true;
-    m.state = "lost";
-    clearInterval(m.timer);
-    m.board.forEach((c) => { if (c.mine) c.open = true; });
-    sounds.error();
-    return;
-  }
-  const stack = [idx];
-  while (stack.length) {
-    const cur = stack.pop();
-    const cc = m.board[cur];
-    if (cc.open || cc.flag) continue;
-    cc.open = true;
-    if (cc.adj === 0) for (const j of mineNeighbors(m, cur)) if (!m.board[j].open) stack.push(j);
-  }
-  const closedSafe = m.board.filter((c) => !c.mine && !c.open).length;
-  if (closedSafe === 0) {
-    m.state = "won";
-    clearInterval(m.timer);
-    sounds.success();
-    showToast(`Cleared in ${m.elapsed}s!`);
-  } else {
+
+  // Dark center hub with crisp white dot
+  ctx.fillStyle = "#1c1d21";
+  ctx.beginPath(); ctx.arc(cx, cy, 19, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.12)";
+  ctx.lineWidth = 1.2; ctx.stroke();
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fill();
+
+  // Teardrop white top pin with dark eyelet (`26_wheel.png`)
+  ctx.save();
+  ctx.translate(cx, cy - r - 10);
+  ctx.rotate((flap * Math.PI) / 180);
+  ctx.fillStyle = "#ffffff";
+  ctx.strokeStyle = "rgba(0,0,0,0.5)";
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(0, 22);
+  ctx.bezierCurveTo(-13, 6, -13, -10, 0, -10);
+  ctx.bezierCurveTo(13, -10, 13, 6, 0, 22);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = "#18191c";
+  ctx.beginPath(); ctx.arc(0, 0, 4.2, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+export function renderWheel(ws) {
+  const w = funState().wheel;
+  const names = getWheelNames();
+
+  ws.innerHTML = `
+    <div class="${pageWrapClass()}">
+      ${pageHeaderHtml("wheel")}
+
+      <div class="two-col-32">
+        <div class="card" style="display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 20px">
+          <canvas id="wheel-cv" style="width:370px;height:370px;max-width:100%;cursor:pointer"></canvas>
+          <p id="wh-win" style="margin:12px 0 0;font-size:${w.winner ? "22px" : "12.6px"};font-family:${w.winner ? "var(--f-display)" : "var(--f-body)"};color:${w.winner ? "var(--text)" : "var(--muted)"}">
+            ${w.winner ? esc(w.winner) : "Spin the wheel to pick one"}
+          </p>
+        </div>
+
+        <div class="card" style="display:flex;flex-direction:column">
+          <h2 class="section-title">Names</h2>
+          <textarea id="wh-txt" style="flex:1;min-height:270px;width:100%;background:rgba(255,255,255,0.025);border:1px solid var(--line);border-radius:10px;padding:12px;color:var(--text);font-size:12.8px;line-height:1.55;resize:none;outline:none">${esc(w.text)}</textarea>
+          <p class="muted-text" id="wh-cnt" style="margin:12px 0 10px;font-size:12px">${names.length} on the wheel</p>
+          ${toggleRowHtml("wh-rm", "Remove the winner after each spin", w.removeWin)}
+          <div style="margin-top:10px">
+            <button type="button" class="btn-ghost" id="wh-shuf" style="padding-inline-start:2px">${iconSpan("dices", "sm")}<span>Shuffle</span></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="page-primary-row" style="margin-top:18px" data-morph="primary">
+        <button type="button" class="btn-primary" id="wh-spin" ${w.spinning ? "disabled" : ""}>${esc(primaryLabel("Spin"))}</button>
+        <button type="button" class="btn-outline" id="wh-rst">Start over</button>
+      </div>
+    </div>
+  `;
+
+  const cv = document.getElementById("wheel-cv");
+  drawWheelCanvas(cv, names, w.rotation, 0);
+
+  const spin = () => {
+    const list = getWheelNames();
+    if (w.spinning || list.length < 2) { showToast("Add at least 2 names."); return; }
+    w.spinning = true;
+    w.winner = "";
+    document.getElementById("wh-spin").disabled = true;
+    const winIdx = Math.floor(Math.random() * list.length);
+    const sliceDeg = 360 / list.length;
+    const targetSliceCenter = winIdx * sliceDeg + sliceDeg * (0.2 + Math.random() * 0.6);
+    const from = ((w.rotation % 360) + 360) % 360;
+    const turns = state.settings.animations === false ? 1 : 5;
+    const align = (360 - targetSliceCenter - from + 720) % 360;
+    const to = from + turns * 360 + align;
+    const dur = state.settings.animations === false ? 300 : 4800;
+    const start = performance.now();
+    let lastSlice = -1;
+
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / dur);
+      const ease = 1 - Math.pow(1 - t, 4);
+      w.rotation = from + (to - from) * ease;
+      const curAngle = ((360 - (w.rotation % 360)) + 360) % 360;
+      const curSlice = Math.floor(curAngle / sliceDeg) % list.length;
+      if (curSlice !== lastSlice) {
+        lastSlice = curSlice;
+        w.flap = -16;
+        if (t < 0.96) sounds.tick();
+      } else {
+        w.flap *= 0.82;
+      }
+      drawWheelCanvas(document.getElementById("wheel-cv"), list, w.rotation, w.flap);
+      if (t < 1) requestAnimationFrame(step);
+      else {
+        w.spinning = false;
+        w.flap = 0;
+        w.winner = list[winIdx];
+        sounds.success();
+        if (w.removeWin) {
+          list.splice(winIdx, 1);
+          w.text = list.join("\n");
+        }
+        if (state.activePage === "wheel") hooks.renderPage();
+      }
+    };
+    requestAnimationFrame(step);
+  };
+
+  cv.addEventListener("click", spin);
+  document.getElementById("wh-spin").addEventListener("click", spin);
+  document.getElementById("wh-rst").addEventListener("click", () => {
+    w.text = "Pizza\nBurger\nSushi\nTacos\nPasta\nSalad";
+    w.winner = "";
+    w.rotation = 0;
+    hooks.renderPage();
+  });
+  document.getElementById("wh-shuf").addEventListener("click", () => {
+    const arr = getWheelNames();
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    w.text = arr.join("\n");
     sounds.click();
-  }
+    hooks.renderPage();
+  });
+  document.getElementById("wh-rm").addEventListener("click", () => { w.removeWin = !w.removeWin; sounds.toggle(w.removeWin); hooks.renderPage(); });
+  document.getElementById("wh-txt").addEventListener("input", (e) => {
+    w.text = e.target.value;
+    const cur = getWheelNames();
+    document.getElementById("wh-cnt").textContent = `${cur.length} on the wheel`;
+    drawWheelCanvas(cv, cur, w.rotation, 0);
+  });
+}
+
+/* =========================================================================
+   5. MINESWEEPER (`27_mines.png`) — Exact 2 stacked cards
+   ========================================================================= */
+const MN_DIFFS = { easy: [9, 9, 10], medium: [12, 14, 26], hard: [14, 20, 48] };
+const MN_COLORS = ["", "#60a5fa", "#4ade80", "#f87171", "#a78bfa", "#fbbf24", "#2dd4bf", "#f472b6", "#e5e7eb"];
+
+function resetMines(m, diff = m.diff) {
+  clearInterval(m.timerId);
+  m.timerId = 0;
+  m.diff = diff;
+  if (MN_DIFFS[diff]) [m.rows, m.cols, m.total] = MN_DIFFS[diff];
+  m.grid = Array.from({ length: m.rows * m.cols }, () => ({ mine: false, open: false, flag: false, adj: 0 }));
+  m.started = false;
+  m.over = false;
+  m.won = false;
+  m.sec = 0;
+}
+
+function fmtMinesTime(sec) {
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
 }
 
 export function renderMines(ws) {
   const m = funState().mines;
-  const numColors = ["", "#60a5fa", "#4ade80", "#f87171", "#a78bfa", "#fbbf24", "#2dd4bf", "#f472b6", "#e5e7eb"];
-  const cellSz = m.cols > 14 ? 29 : 34;
+  if (!m.grid.length) resetMines(m);
+  const flags = m.grid.filter((c) => c.flag).length;
+  const best = m.best[m.diff];
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.mines.title"))}</h1>
-        <p class="page-sub">${esc(t("page.mines.sub"))}</p>
-      </header>
-      <div class="card">
-        <div class="row-inline" style="justify-content:space-between;margin-bottom:14px">
-          <div class="row-inline" style="gap:6px">
-            ${[["easy", t("mines.easy")], ["medium", "Medium"], ["hard", t("mines.hard")]]
-              .map(([k, lbl]) => `<button type="button" class="btn-outline" data-mlvl="${k}" style="${m.level === k ? "border-color:var(--accent)" : "color:var(--muted)"}">${esc(lbl)}</button>`)
-              .join("")}
+      ${pageHeaderHtml("mines")}
+
+      <div class="card" style="padding:18px 26px">
+        <div class="row-inline" style="justify-content:space-between;margin-bottom:10px">
+          <div class="inline-seg-row" style="margin-bottom:0">
+            <span class="inline-lbl">Difficulty</span>
+            <div class="segmented" data-seg-key="mn-d">
+              ${[["easy", "Easy"], ["medium", "Medium"], ["hard", "Hard"], ["custom", "Custom"]].map(([k, lbl]) => `
+                <button type="button" class="seg-btn" data-md="${k}" aria-pressed="${m.diff === k}">${lbl}</button>`).join("")}
+            </div>
           </div>
-          <div class="row-inline mono" style="gap:16px;font-size:12.5px">
-            <span>${esc(t("mines.left", { n: m.mineCount - m.flags }))}</span>
-            <span id="mn-time">${m.elapsed}s</span>
-            <button type="button" class="btn-ghost" id="mn-new">${esc(t("snake.new"))}</button>
-          </div>
+          <button type="button" class="btn-ghost" id="mn-new">${iconSpan("rotate-ccw", "sm")}<span>New game</span></button>
         </div>
 
-        <div style="overflow-x:auto;text-align:center;padding:6px 0">
-          <div id="mn-grid" style="display:inline-grid;grid-template-columns:repeat(${m.cols}, ${cellSz}px);gap:3px">
-            ${m.board
-              .map((c, i) => {
-                const bg = c.open ? (c.mine ? "rgba(248,113,113,0.35)" : "rgba(255,255,255,0.03)") : "rgba(255,255,255,0.11)";
-                const label = c.open ? (c.mine ? "×" : c.adj || "") : c.flag ? "⚑" : "";
-                const col = c.open ? (c.mine ? "#f87171" : numColors[c.adj] || "var(--text)") : "#fbbf24";
-                return `<button type="button" data-mc="${i}" style="width:${cellSz}px;height:${cellSz}px;border-radius:5px;border:1px solid rgba(255,255,255,0.08);background:${bg};color:${col};font-family:var(--f-mono);font-size:13px;font-weight:700;padding:0">${label}</button>`;
-              })
-              .join("")}
-          </div>
+        ${
+          m.diff === "custom"
+            ? `<div class="row-inline" style="gap:16px;margin:8px 0 10px">
+                 <span class="muted-text" style="font-size:12px">Rows <input type="number" id="mn-r" class="line-input mono" min="5" max="20" value="${m.rows}" style="width:48px" /></span>
+                 <span class="muted-text" style="font-size:12px">Cols <input type="number" id="mn-c" class="line-input mono" min="5" max="24" value="${m.cols}" style="width:48px" /></span>
+                 <span class="muted-text" style="font-size:12px">Mines <input type="number" id="mn-m" class="line-input mono" min="1" max="120" value="${m.total}" style="width:54px" /></span>
+               </div>`
+            : ""
+        }
+
+        <div class="row-inline" style="gap:24px;font-size:12.6px">
+          <span>Mines left: <strong class="mono">${Math.max(0, m.total - flags)}</strong></span>
+          <span>Time: <strong class="mono" id="mn-time">${fmtMinesTime(m.sec)}</strong></span>
+          <span class="muted-text">Best: <span class="mono">${best != null ? fmtMinesTime(best) : "—"}</span></span>
+          ${m.won ? `<span class="status-ok" style="font-weight:600">You win!</span>` : m.over ? `<span class="status-err" style="font-weight:600">Boom!</span>` : ""}
         </div>
-        ${m.state === "lost" ? `<p class="status-err" style="text-align:center;margin:12px 0 0">${esc(t("mines.lost"))}</p>` : m.state === "won" ? `<p class="status-ok" style="text-align:center;margin:12px 0 0">You won in ${m.elapsed}s!</p>` : ""}
-        <p class="muted-text" style="margin:12px 0 0;font-size:11.5px;text-align:center">${esc(t("mines.hint"))}</p>
       </div>
+
+      <div class="card" style="display:flex;justify-content:center;padding:24px;overflow-x:auto">
+        <div id="mn-grid" style="display:grid;grid-template-columns:repeat(${m.cols},30px);gap:4px">
+          ${m.grid.map((c, idx) => {
+            const cls = `mn-tile-v3 ${c.open ? "is-open" : ""} ${c.open && c.mine ? "is-mine" : ""}`;
+            const txt = c.open ? (c.mine ? "✕" : c.adj > 0 ? c.adj : "") : c.flag ? "⚑" : "";
+            const col = c.open && c.adj > 0 ? `color:${MN_COLORS[c.adj]}` : c.flag ? "color:#fbbf24" : "";
+            return `<button type="button" class="${cls}" data-mc="${idx}" style="${col}">${txt}</button>`;
+          }).join("")}
+        </div>
+      </div>
+
+      <p class="muted-text" style="font-size:12px;margin:2px 0 0">
+        Left click opens a square, right click puts a flag. Click a number whose flags are all placed to open the squares around it.
+      </p>
     </div>
   `;
 
-  ws.querySelectorAll("[data-mlvl]").forEach((b) => b.addEventListener("click", () => resetMines(b.dataset.mlvl)));
-  document.getElementById("mn-new").addEventListener("click", () => resetMines(m.level));
-  const grid = document.getElementById("mn-grid");
-  grid.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-mc]");
-    if (!btn) return;
-    openMineCell(m, Number(btn.dataset.mc));
-    hooks.renderPage();
+  const nbrs = (idx) => {
+    const r = Math.floor(idx / m.cols), c = idx % m.cols, out = [];
+    for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+      if (!dr && !dc) continue;
+      const nr = r + dr, nc = c + dc;
+      if (nr >= 0 && nr < m.rows && nc >= 0 && nc < m.cols) out.push(nr * m.cols + nc);
+    }
+    return out;
+  };
+
+  const plant = (safeIdx) => {
+    const forbid = new Set([safeIdx, ...nbrs(safeIdx)]);
+    const pool = [];
+    for (let i = 0; i < m.grid.length; i++) if (!forbid.has(i)) pool.push(i);
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    const want = Math.min(m.total, pool.length);
+    for (let i = 0; i < want; i++) m.grid[pool[i]].mine = true;
+    for (let i = 0; i < m.grid.length; i++) m.grid[i].adj = nbrs(i).filter((k) => m.grid[k].mine).length;
+    m.started = true;
+    m.timerId = setInterval(() => {
+      if (m.over || m.won) return;
+      m.sec += 1;
+      const el = document.getElementById("mn-time");
+      if (el) el.textContent = fmtMinesTime(m.sec);
+    }, 1000);
+  };
+
+  const reveal = (idx) => {
+    const q = [idx];
+    while (q.length) {
+      const cur = q.pop();
+      const cell = m.grid[cur];
+      if (cell.open || cell.flag) continue;
+      cell.open = true;
+      if (cell.mine) {
+        m.over = true;
+        clearInterval(m.timerId);
+        m.grid.forEach((x) => { if (x.mine) x.open = true; });
+        sounds.error();
+        return;
+      }
+      if (cell.adj === 0) nbrs(cur).forEach((n) => { if (!m.grid[n].open) q.push(n); });
+    }
+    const unopened = m.grid.filter((x) => !x.open).length;
+    if (unopened === m.grid.filter((x) => x.mine).length) {
+      m.won = true;
+      clearInterval(m.timerId);
+      if (m.best[m.diff] == null || m.sec < m.best[m.diff]) m.best[m.diff] = m.sec;
+      sounds.success();
+    }
+  };
+
+  ws.querySelectorAll("[data-md]").forEach((b) => b.addEventListener("click", () => { sounds.click(); resetMines(m, b.dataset.md); hooks.renderPage(); }));
+  document.getElementById("mn-new").addEventListener("click", () => { sounds.click(); resetMines(m, m.diff); hooks.renderPage(); });
+  document.getElementById("mn-r")?.addEventListener("change", (e) => { m.rows = Math.max(5, Math.min(20, parseInt(e.target.value, 10) || 9)); resetMines(m, "custom"); hooks.renderPage(); });
+  document.getElementById("mn-c")?.addEventListener("change", (e) => { m.cols = Math.max(5, Math.min(24, parseInt(e.target.value, 10) || 9)); resetMines(m, "custom"); hooks.renderPage(); });
+  document.getElementById("mn-m")?.addEventListener("change", (e) => { m.total = Math.max(1, Math.min(m.rows * m.cols - 9, parseInt(e.target.value, 10) || 10)); resetMines(m, "custom"); hooks.renderPage(); });
+
+  const gridEl = document.getElementById("mn-grid");
+  gridEl.addEventListener("contextmenu", (e) => e.preventDefault());
+  gridEl.querySelectorAll("[data-mc]").forEach((b) => {
+    const idx = Number(b.dataset.mc);
+    b.addEventListener("click", () => {
+      if (m.over || m.won) return;
+      if (!m.started) plant(idx);
+      const cell = m.grid[idx];
+      if (cell.open && cell.adj > 0) {
+        const ns = nbrs(idx);
+        if (ns.filter((k) => m.grid[k].flag).length === cell.adj) ns.forEach((k) => reveal(k));
+      } else {
+        reveal(idx);
+      }
+      sounds.tick();
+      hooks.renderPage();
+    });
+    b.addEventListener("mousedown", (e) => {
+      if (e.button !== 2 || m.over || m.won) return;
+      const cell = m.grid[idx];
+      if (!cell.open) { cell.flag = !cell.flag; sounds.tick(); hooks.renderPage(); }
+    });
   });
-  grid.addEventListener("contextmenu", (e) => {
-    e.preventDefault();
-    const btn = e.target.closest("[data-mc]");
-    if (!btn || m.state === "won" || m.state === "lost") return;
-    const c = m.board[Number(btn.dataset.mc)];
-    if (c.open) return;
-    c.flag = !c.flag;
-    m.flags += c.flag ? 1 : -1;
-    hooks.renderPage();
-  });
 }
 
-// ========================================================================= 6. SNAKE
-function spawnSnakeFood(s) {
-  const occupied = new Set(s.body.map(([x, y]) => `${x},${y}`));
-  for (let i = 0; i < 400; i++) {
-    const x = Math.floor(Math.random() * s.grid);
-    const y = Math.floor(Math.random() * s.grid);
-    if (!occupied.has(`${x},${y}`)) { s.food = [x, y]; return; }
-  }
+/* =========================================================================
+   6. SNAKE (`28_snake.png`) — Exact rounded capsule snake + tiny dark eyes + glowing orb
+   ========================================================================= */
+function resetSnake(sn) {
+  clearInterval(sn.timerId);
+  sn.timerId = 0;
+  sn.body = [{ x: 10, y: 11 }, { x: 9, y: 11 }, { x: 8, y: 11 }];
+  sn.dir = { x: 1, y: 0 };
+  sn.nextDir = { x: 1, y: 0 };
+  sn.food = { x: 15, y: 11 };
+  sn.started = false;
+  sn.paused = false;
+  sn.over = false;
+  sn.score = 0;
 }
 
-function resetSnake(rerender = true) {
-  const s = state.fun.snake;
-  clearInterval(s.timer); s.timer = 0;
-  s.body = [[9, 10], [8, 10], [7, 10]];
-  s.dir = [1, 0]; s.nextDir = [1, 0];
-  s.score = 0; s.status = "ready";
-  spawnSnakeFood(s);
-  if (rerender && state.activePage === "snake") hooks.renderPage();
-}
-
-function startSnakeLoop() {
-  const s = state.fun.snake;
-  clearInterval(s.timer);
-  const ms = s.speed === "fast" ? 82 : s.speed === "slow" ? 155 : 112;
-  s.status = "play";
-  s.timer = setInterval(() => {
-    if (s.status !== "play" || state.activePage !== "snake") return;
-    s.dir = s.nextDir;
-    let nx = s.body[0][0] + s.dir[0];
-    let ny = s.body[0][1] + s.dir[1];
-    if (s.wrap) {
-      nx = (nx + s.grid) % s.grid;
-      ny = (ny + s.grid) % s.grid;
-    } else if (nx < 0 || ny < 0 || nx >= s.grid || ny >= s.grid) {
-      s.status = "over"; clearInterval(s.timer); sounds.error(); hooks.renderPage(); return;
-    }
-    if (s.body.some(([bx, by]) => bx === nx && by === ny)) {
-      s.status = "over"; clearInterval(s.timer); sounds.error(); hooks.renderPage(); return;
-    }
-    s.body.unshift([nx, ny]);
-    if (nx === s.food[0] && ny === s.food[1]) {
-      s.score += 1;
-      if (s.score > s.best) s.best = s.score;
-      sounds.click();
-      spawnSnakeFood(s);
-      const sc = document.getElementById("sn-score");
-      const bs = document.getElementById("sn-best");
-      if (sc) sc.textContent = String(s.score);
-      if (bs) bs.textContent = t("snake.best", { n: s.best });
-    } else {
-      s.body.pop();
-    }
-    drawSnake();
-  }, ms);
-}
-
-function drawSnake() {
+function drawSnakeCanvas() {
   const cv = document.getElementById("snake-cv");
-  const s = state.fun?.snake;
-  if (!cv || !s) return;
-  const sz = 380;
+  if (!cv) return;
+  const sn = funState().snake;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  cv.width = sz * dpr; cv.height = sz * dpr;
+  const w = 640, h = 380;
+  cv.width = w * dpr;
+  cv.height = h * dpr;
   const ctx = cv.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = "rgba(6,6,8,0.92)";
-  ctx.fillRect(0, 0, sz, sz);
+  ctx.clearRect(0, 0, w, h);
 
-  const cell = sz / s.grid;
-  ctx.strokeStyle = "rgba(255,255,255,0.035)";
-  ctx.lineWidth = 1;
-  for (let i = 1; i < s.grid; i++) {
-    ctx.beginPath(); ctx.moveTo(i * cell, 0); ctx.lineTo(i * cell, sz); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(0, i * cell); ctx.lineTo(sz, i * cell); ctx.stroke();
+  const cell = 24;
+  const cols = Math.floor(w / cell);
+  const rows = Math.floor(h / cell);
+  sn.cols = cols;
+  sn.rows = rows;
+  const ox = (w - cols * cell) * 0.5;
+  const oy = (h - rows * cell) * 0.5;
+
+  // Glowing warm orange food orb matching `28_snake.png`
+  const fx = ox + (sn.food.x + 0.5) * cell;
+  const fy = oy + (sn.food.y + 0.5) * cell;
+  const glow = ctx.createRadialGradient(fx, fy, 2, fx, fy, 22);
+  glow.addColorStop(0, "rgba(255, 146, 56, 0.55)");
+  glow.addColorStop(1, "rgba(255, 146, 56, 0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(fx, fy, 22, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = sn.started ? "#ff8c2e" : "rgba(255, 140, 46, 0.65)";
+  ctx.beginPath(); ctx.arc(fx, fy, 7.5, 0, Math.PI * 2); ctx.fill();
+
+  // Continuous sleek rounded capsule body matching `28_snake.png`
+  if (sn.body.length > 1) {
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = cell - 5;
+    ctx.strokeStyle = sn.started ? "rgba(180, 182, 190, 0.58)" : "rgba(140, 142, 150, 0.48)";
+    ctx.beginPath();
+    sn.body.forEach((seg, idx) => {
+      const px = ox + (seg.x + 0.5) * cell;
+      const py = oy + (seg.y + 0.5) * cell;
+      if (idx === 0) ctx.moveTo(px, py);
+      else if (Math.abs(seg.x - sn.body[idx - 1].x) <= 1 && Math.abs(seg.y - sn.body[idx - 1].y) <= 1) ctx.lineTo(px, py);
+      else ctx.moveTo(px, py);
+    });
+    ctx.stroke();
+    ctx.restore();
+  }
+  const head = sn.body[0];
+  if (head) {
+    const cx = ox + (head.x + 0.5) * cell;
+    const cy = oy + (head.y + 0.5) * cell;
+    const r = cell * 0.45;
+    ctx.fillStyle = sn.started ? "rgba(236, 237, 242, 0.96)" : "rgba(195, 196, 204, 0.78)";
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+    if (sn.body[1] && Math.abs(head.x - sn.body[1].x) <= 1 && Math.abs(head.y - sn.body[1].y) <= 1) {
+      ctx.strokeStyle = ctx.fillStyle;
+      ctx.lineWidth = r * 2;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx - sn.dir.x * (cell * 0.48), cy - sn.dir.y * (cell * 0.48));
+      ctx.stroke();
+    }
+    const hcx = cx + sn.dir.x * 3.8;
+    const hcy = cy + sn.dir.y * 3.8;
+    const px = -sn.dir.y * 3.8;
+    const py = sn.dir.x * 3.8;
+    ctx.fillStyle = "#111215";
+    ctx.beginPath(); ctx.arc(hcx + px, hcy + py, 1.8, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(hcx - px, hcy - py, 1.8, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+function stepSnake() {
+  const sn = funState().snake;
+  if (!sn.started || sn.paused || sn.over || state.activePage !== "snake") return;
+  sn.dir = sn.nextDir;
+  const cols = sn.cols || 26;
+  const rows = sn.rows || 15;
+  let nx = sn.body[0].x + sn.dir.x;
+  let ny = sn.body[0].y + sn.dir.y;
+
+  if (sn.walls) {
+    if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) {
+      sn.over = true; clearInterval(sn.timerId); sn.timerId = 0; sounds.error(); hooks.renderPage(); return;
+    }
+  } else {
+    nx = (nx + cols) % cols;
+    ny = (ny + rows) % rows;
   }
 
-  // Food
-  ctx.fillStyle = "#ff8c2e";
-  ctx.beginPath();
-  ctx.arc(s.food[0] * cell + cell / 2, s.food[1] * cell + cell / 2, cell * 0.36, 0, Math.PI * 2);
-  ctx.fill();
+  if (sn.body.some((s) => s.x === nx && s.y === ny)) {
+    sn.over = true; clearInterval(sn.timerId); sn.timerId = 0; sounds.error(); hooks.renderPage(); return;
+  }
+  sn.body.unshift({ x: nx, y: ny });
+  if (nx === sn.food.x && ny === sn.food.y) {
+    sn.score += 1;
+    if (sn.score > sn.best) sn.best = sn.score;
+    sounds.tick();
+    const scEl = document.getElementById("sn-score");
+    const bsEl = document.getElementById("sn-best");
+    if (scEl) scEl.textContent = String(sn.score);
+    if (bsEl) bsEl.textContent = String(sn.best);
+    for (let tries = 0; tries < 200; tries++) {
+      const fx = Math.floor(Math.random() * cols);
+      const fy = Math.floor(Math.random() * rows);
+      if (!sn.body.some((s) => s.x === fx && s.y === fy)) { sn.food = { x: fx, y: fy }; break; }
+    }
+  } else {
+    sn.body.pop();
+  }
+  drawSnakeCanvas();
+}
 
-  // Snake segments
-  s.body.forEach(([x, y], i) => {
-    const a = Math.max(0.35, 1 - i * 0.03);
-    ctx.fillStyle = i === 0 ? "#f5f5f7" : `rgba(245,245,247,${a.toFixed(2)})`;
-    ctx.beginPath();
-    ctx.roundRect(x * cell + 1.5, y * cell + 1.5, cell - 3, cell - 3, i === 0 ? 5 : 4);
-    ctx.fill();
-  });
+function startSnakeLoop(sn) {
+  clearInterval(sn.timerId);
+  const ms = sn.speed === "slow" ? 145 : sn.speed === "fast" ? 72 : 104;
+  sn.timerId = setInterval(stepSnake, ms);
 }
 
 export function handleSnakeKey(key) {
   if (state.activePage !== "snake") return false;
-  const s = funState().snake;
-  const map = { ArrowUp: [0, -1], w: [0, -1], W: [0, -1], ArrowDown: [0, 1], s: [0, 1], S: [0, 1], ArrowLeft: [-1, 0], a: [-1, 0], A: [-1, 0], ArrowRight: [1, 0], d: [1, 0], D: [1, 0] };
-  if (map[key]) {
-    const [dx, dy] = map[key];
-    if (s.dir[0] + dx !== 0 || s.dir[1] + dy !== 0) s.nextDir = [dx, dy];
-    if (s.status === "ready") { startSnakeLoop(); const st = document.getElementById("sn-st"); if (st) st.textContent = ""; }
-    return true;
-  }
+  const sn = funState().snake;
+  const map = {
+    ArrowUp: { x: 0, y: -1 }, w: { x: 0, y: -1 }, W: { x: 0, y: -1 },
+    ArrowDown: { x: 0, y: 1 }, s: { x: 0, y: 1 }, S: { x: 0, y: 1 },
+    ArrowLeft: { x: -1, y: 0 }, a: { x: -1, y: 0 }, A: { x: -1, y: 0 },
+    ArrowRight: { x: 1, y: 0 }, d: { x: 1, y: 0 }, D: { x: 1, y: 0 },
+  };
   if (key === " ") {
-    if (s.status === "play") { s.status = "paused"; hooks.renderPage(); }
-    else if (s.status === "paused") { s.status = "play"; hooks.renderPage(); }
+    if (sn.started && !sn.over) { sn.paused = !sn.paused; hooks.renderPage(); }
     return true;
   }
-  if (key === "Enter" && s.status === "over") {
-    resetSnake(true);
+  if (key === "Enter" && sn.over) {
+    resetSnake(sn); hooks.renderPage(); return true;
+  }
+  const nd = map[key];
+  if (!nd) return false;
+  if (!sn.started && !sn.over) {
+    sn.started = true;
+    sn.nextDir = nd.x === -1 ? { x: 1, y: 0 } : nd;
+    startSnakeLoop(sn);
+    const ov = document.getElementById("sn-ov");
+    if (ov) ov.hidden = true;
+    const st = document.getElementById("sn-st");
+    if (st) st.textContent = "Playing";
     return true;
   }
-  return false;
+  if (nd.x !== -sn.dir.x || nd.y !== -sn.dir.y) sn.nextDir = nd;
+  return true;
 }
 
 export function renderSnake(ws) {
-  const s = funState().snake;
-  const msg = s.status === "ready" ? t("snake.ready") : s.status === "paused" ? t("snake.paused") : s.status === "over" ? `${t("snake.over", { n: s.score })} · ${t("snake.again")}` : "";
+  const sn = funState().snake;
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.snake.title"))}</h1>
-        <p class="page-sub">${esc(t("page.snake.sub"))}</p>
-      </header>
-      <div class="card" style="text-align:center">
-        <div class="row-inline" style="justify-content:space-between;margin-bottom:14px">
-          <div class="row-inline" style="gap:6px">
-            ${[["slow", "Slow"], ["normal", t("snake.normal")], ["fast", t("snake.fast")]]
-              .map(([k, lbl]) => `<button type="button" class="btn-outline" data-sspd="${k}" style="${s.speed === k ? "border-color:var(--accent)" : "color:var(--muted)"}">${esc(lbl)}</button>`)
-              .join("")}
-            <label class="row-inline" style="gap:6px;margin-inline-start:8px;font-size:12px">
-              <input type="checkbox" id="sn-wrap" ${s.wrap ? "checked" : ""} /> Wrap walls
-            </label>
+      ${pageHeaderHtml("snake")}
+
+      <div class="card" style="padding:18px 26px">
+        <div class="row-inline" style="justify-content:space-between;margin-bottom:12px">
+          <div class="inline-seg-row" style="margin-bottom:0">
+            <span class="inline-lbl">Speed</span>
+            <div class="segmented" data-seg-key="sn-sp">
+              ${[["slow", "Slow"], ["normal", "Normal"], ["fast", "Fast"]].map(([k, lbl]) => `
+                <button type="button" class="seg-btn" data-ssp="${k}" aria-pressed="${sn.speed === k}">${lbl}</button>`).join("")}
+            </div>
           </div>
-          <div class="row-inline mono" style="gap:14px;font-size:12.5px">
-            <span>Score: <strong id="sn-score">${s.score}</strong></span>
-            <span id="sn-best" class="muted-text">${esc(t("snake.best", { n: s.best }))}</span>
-            <button type="button" class="btn-ghost" id="sn-new">${esc(t("snake.new"))}</button>
+          <button type="button" class="btn-ghost" id="sn-new">${iconSpan("rotate-ccw", "sm")}<span>New game</span></button>
+        </div>
+
+        <div style="margin-bottom:12px">
+          ${toggleRowHtml("sn-walls", "Walls (hitting the edge ends the game)", sn.walls)}
+        </div>
+
+        <div class="row-inline" style="gap:24px;font-size:12.6px">
+          <span>Score: <strong class="mono" id="sn-score">${sn.score}</strong></span>
+          <span class="muted-text">Best: <span class="mono" id="sn-best">${sn.best}</span></span>
+          <span class="muted-text" id="sn-st" style="font-size:12px">${sn.over ? "Game over — press Enter" : sn.paused ? "Paused" : sn.started ? "Playing" : ""}</span>
+        </div>
+      </div>
+
+      <div class="card" style="padding:20px">
+        <div class="snake-arena-wrap">
+          <canvas id="snake-cv" style="width:640px;height:380px;max-width:100%;display:block"></canvas>
+          <div class="snake-overlay-title" id="sn-ov" ${sn.started && !sn.over && !sn.paused ? "hidden" : ""}>
+            ${sn.over ? `Game over · ${sn.score}` : sn.paused ? "Paused" : "Press an arrow key to start"}
           </div>
         </div>
-        <canvas id="snake-cv" style="width:380px;height:380px;max-width:100%;border-radius:12px;border:1px solid var(--line);display:block;margin:0 auto"></canvas>
-        <p id="sn-st" class="muted-text" style="margin:12px 0 0;min-height:18px">${esc(msg)}</p>
-        <p class="muted-text" style="margin:6px 0 0;font-size:11.5px">${esc(t("snake.hint"))}</p>
       </div>
     </div>
   `;
 
-  drawSnake();
-  ws.querySelectorAll("[data-sspd]").forEach((b) => b.addEventListener("click", () => { s.speed = b.dataset.sspd; if (s.status === "play") startSnakeLoop(); hooks.renderPage(); }));
-  document.getElementById("sn-wrap").addEventListener("change", (e) => { s.wrap = e.target.checked; });
-  document.getElementById("sn-new").addEventListener("click", () => resetSnake(true));
+  ws.querySelectorAll("[data-ssp]").forEach((b) => {
+    b.addEventListener("click", () => {
+      sn.speed = b.dataset.ssp;
+      sounds.click();
+      if (sn.started && !sn.over) startSnakeLoop(sn);
+      hooks.renderPage();
+    });
+  });
+  document.getElementById("sn-walls").addEventListener("click", () => { sn.walls = !sn.walls; sounds.toggle(sn.walls); hooks.renderPage(); });
+  document.getElementById("sn-new").addEventListener("click", () => { sounds.click(); resetSnake(sn); hooks.renderPage(); });
+  requestAnimationFrame(drawSnakeCanvas);
 }

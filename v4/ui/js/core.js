@@ -1,8 +1,13 @@
 /**
- * Shared state, page registry, formatters, live job runner & task tracker.
+ * Shared state, page registry, formatters, live job runner, task tracker,
+ * and exact 1:1 v3.0.0 shared UI builders (PageHeader + PresetButton,
+ * optical-glass DropZone + live demo slot, 2px left-accent FileChip,
+ * left-aligned liquid-glass Toggle rows, sleek chevron disclosures,
+ * and bar-to-card ResultCard + CheckDraw SVG + Burst!).
  */
 import { invoke } from "./ipc.js";
-import { sounds } from "./feel.js";
+import { sounds, spawnBurst } from "./feel.js";
+import { playBarToCard } from "./morph.js";
 
 export const CAT_ICONS = {
   video: "clapperboard",
@@ -19,7 +24,6 @@ export const AUDIO_EXTS = ["mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "w
 export const IMG_EXTS = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "ico", "tga", "ppm", "avif", "heic"];
 export const IMG_EDIT_EXTS = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"];
 
-// phase: 1/2 = LIVE in v4 right now! 3 = ONNX/Whisper AI, 4 = Mini-games
 export const PAGES = [
   { id: "home", cat: "top", icon: "house", phase: 1, live: true },
   { id: "download", cat: "top", icon: "download", phase: 2, live: true },
@@ -63,12 +67,13 @@ export function makeJobSlot() {
     result: null,
     error: "",
     logs: [],
+    justFinished: false,
   };
 }
 
 export const state = {
   bootMs: 0,
-  version: "4.0.0-alpha.2",
+  version: "4.0.0-beta.1",
   dataDir: "",
   desktopDir: "",
   settings: {},
@@ -82,7 +87,7 @@ export const state = {
   openCat: null,
   drawerOpen: false,
   homeFile: null,
-  tasks: [], // { jobId, tool, title, pct, status, outputPath, elapsed }
+  tasks: [],
 
   // Per-tool persistent state across page switches
   jobs: {
@@ -103,24 +108,23 @@ export const state = {
     bgremove: makeJobSlot(),
     erase: makeJobSlot(),
   },
-  compress: { file: null, mode: "balanced", targetMb: 10, encMode: "auto" },
-  download: { url: "", meta: null, fetching: false, quality: "best", h264: true, playlist: false, cookies: "none" },
-  convert: { file: null, format: "h264", crf: 21, resolution: 0, fps: 0, abitrate: 192, encMode: "auto" },
-  cut: { file: null, peaks: [], loadingPeaks: false, segments: [], selectedIdx: 0, playhead: 0, lossless: false, mute: false, fade: false, undoStack: [] },
-  speed: { file: null, speed: 1.5, direction: "forward", loops: 1, keepPitch: true, mute: false },
-  vertical: { file: null, mode: "center", pan: 0, height: 1920 },
-  gif: { file: null, start: 0, end: 0, fps: 15, width: 480, dither: "floyd_steinberg" },
-  normalize: { file: null, preset: "podcast" },
-  images: { files: [], format: "webp", quality: 86, resizeMode: "none", resizeValue: 100, rotate: 0, flipH: false, flipV: false, grayscale: false, bgColor: "#ffffff" },
-  qr: { kind: "link", link: "https://amara032.github.io/Amara-Suite/", text: "", ssid: "", pass: "", sec: "WPA", hidden: false, fg: "#000000", bg: "#ffffff", ecc: "M", sizePx: 512, svg: "", modules: 0, chars: 0 },
-  clicker: { kind: "mouse", button: "left", key: "space", cpsMin: 8, cpsMax: 12, jitterMs: 35, delay3s: false, limit: 0, hotkey: "f6", running: false, count: 0, countdown: 0 },
-  pomo: { phase: "work", running: false, leftSec: 25 * 60, totalSec: 25 * 60, doneCount: 0, timerId: 0 },
+  compress: { file: null, uiMode: "classic", mode: "balanced", targetMb: 10, encMode: "auto", crf: 26, preset: "medium", audioK: 128 },
+  download: { url: "", meta: null, fetching: false, quality: "1080p", h264: true, playlist: false, cookies: "none", advOpen: false },
+  convert: { file: null, uiMode: "classic", format: "h264", crf: 23, resolution: 0, fps: 0, abitrate: 192, encMode: "auto", preset: "medium" },
+  cut: { file: null, peaks: [], thumbs: [], loadingPeaks: false, segments: [], selectedIdx: 0, playhead: 0, volume: 0.85, muted: false, lossless: false, mute: false, fade: false, undoStack: [], redoStack: [] },
+  speed: { file: null, speed: 2, direction: "forward", loops: 1, keepPitch: true, mute: false },
+  vertical: { file: null, mode: "auto", pan: 0, height: 1920 },
+  gif: { file: null, start: 0, end: 0, fps: 15, width: 480, discord: true, dither: "floyd_steinberg" },
+  normalize: { file: null, preset: "youtube" },
+  images: { files: [], format: "png", quality: 86, compression: 9, colors: "full", keepExif: false, resizeMode: "none", resizeValue: 100, rotate: 0, flipH: false, flipV: false, grayscale: false, bgColor: "#ffffff" },
+  qr: { kind: "link", link: "", text: "", ssid: "", pass: "", sec: "WPA", hidden: false, fg: "#000000", colorName: "black", bg: "#ffffff", ecc: "M", sizePx: 512, svg: "", modules: 0, chars: 0 },
+  clicker: { kind: "mouse", button: "left", key: "space", cpsMin: 7.0, cpsMax: 9.5, jitterMs: 40, delay3s: true, limit: 0, hotkey: "f6", running: false, count: 0, countdown: 0 },
+  pomo: { phase: "work", running: false, leftSec: 25 * 60, totalSec: 25 * 60, doneCount: 0, timerId: 0, soundMode: "default" },
   calc: { expr: "", value: "0", justEvaluated: false },
   drive: { input: "", output: "", status: "" },
   palette: { open: false, query: "", idx: 0, results: [] },
 };
 
-// Registered by app.js during boot to avoid circular imports
 export const hooks = {
   ufuk: null,
   particles: null,
@@ -135,6 +139,13 @@ export function t(key, vars = {}) {
   for (const [k, v] of Object.entries(vars)) {
     s = s.replaceAll(`{${k}}`, String(v));
   }
+  return s;
+}
+
+export function tOr(key, fallback, vars = {}) {
+  if (key in state.locale.strings) return t(key, vars);
+  let s = fallback;
+  for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v));
   return s;
 }
 
@@ -155,7 +166,7 @@ export function fmtBytes(b) {
   const n = Number(b || 0);
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
   return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
@@ -173,29 +184,223 @@ export function fmtDurPrecise(sec) {
   const v = Math.max(0, Number(sec || 0));
   const m = Math.floor(v / 60);
   const s = v - m * 60;
-  return `${String(m).padStart(2, "0")}:${s < 10 ? "0" : ""}${s.toFixed(1)}`;
+  return `${String(m).padStart(2, "0")}:${s < 10 ? "0" : ""}${s.toFixed(2)}`;
 }
 
 export function fmtMediaLine(info) {
   if (!info) return "";
   const parts = [];
+  if (info.size_bytes) parts.push(fmtBytes(info.size_bytes));
   if (info.width && info.height) parts.push(`${info.width}×${info.height}`);
   if (info.fps > 0.1) parts.push(`${info.fps >= 10 ? Math.round(info.fps) : info.fps.toFixed(1)} fps`);
   if (info.duration > 0.05) parts.push(fmtDur(info.duration));
   if (info.vcodec) parts.push(info.vcodec);
+  else if (info.ext) parts.push(String(info.ext).toUpperCase().replace(".", ""));
   if (info.hdr) parts.push("HDR");
-  if (info.size_bytes) parts.push(fmtBytes(info.size_bytes));
   return parts.join(" · ");
 }
 
 export function pageWrapClass(extra = "") {
-  const anim = state.settings.animations !== false;
-  const morph = anim && state.settings.morph !== false ? "morph-in" : "";
-  return `page-wrap ${morph} ${extra}`.trim();
+  return `page-wrap ${extra}`.trim();
 }
 
 export function primaryLabel(text) {
-  return state.settings.uwu ? `${text} ♡` : text;
+  const clean = String(text || "").replace(/\s*→\s*$/u, "").trim();
+  return state.settings.uwu ? `${clean} ♡` : clean;
+}
+
+/* --------------------------------------------------------------------------
+   Exact 1:1 v3.0.0 Shared UI Component Builders
+   -------------------------------------------------------------------------- */
+
+/** PageHeader with optional right-aligned `Saved settings v` PresetButton (`amara/widgets/presets.py`). */
+export function pageHeaderHtml(pid, { presets = false } = {}) {
+  const presetBtn = presets
+    ? `
+      <div class="preset-btn-wrap" data-morph="action">
+        <button type="button" class="btn-outline preset-btn" id="preset-btn-${pid}">
+          ${iconSpan("save", "sm")}
+          <span>${esc(tOr("preset.btn", "Saved settings"))}</span>
+          ${iconSpan("chevron-down", "xs muted-ic")}
+        </button>
+        <div class="preset-menu" id="preset-menu-${pid}" hidden></div>
+      </div>`
+    : "";
+  return `
+    <header class="page-header ${presets ? "has-action" : ""}">
+      <div class="page-header-text">
+        <h1 class="page-title" data-morph="title">${esc(t(`page.${pid}.title`))}</h1>
+        <p class="page-sub" data-morph="sub">${esc(t(`page.${pid}.sub`))} </p>
+      </div>
+      ${presetBtn}
+    </header>`;
+}
+
+export function bindPresetMenu(ws, pid, getSnapshot, applySnapshot) {
+  const btn = document.getElementById(`preset-btn-${pid}`);
+  const menu = document.getElementById(`preset-menu-${pid}`);
+  if (!btn || !menu) return;
+
+  const renderMenu = () => {
+    const all = state.settings.presets || {};
+    const list = all[pid] || {};
+    const names = Object.keys(list);
+    menu.innerHTML = `
+      <div class="preset-save-row">
+        <input type="text" class="preset-name-in" id="preset-in-${pid}" placeholder="${esc(tOr("preset.name_ph", "Preset name…"))}" />
+        <button type="button" class="btn-ghost" id="preset-save-${pid}" style="font-size:11.5px;color:var(--text)">${esc(tOr("preset.save", "Save"))}</button>
+      </div>
+      ${
+        names.length
+          ? `<div class="preset-sep"></div>` +
+            names
+              .map(
+                (nm) => `
+              <div class="preset-item-row">
+                <button type="button" class="preset-load-btn" data-pload="${esc(nm)}">${esc(nm)}</button>
+                <button type="button" class="icon-btn xs" data-pdel="${esc(nm)}" aria-label="Delete">${iconSpan("x", "xs")}</button>
+              </div>`
+              )
+              .join("")
+          : `<div class="muted-text" style="font-size:11.5px;padding:8px 10px">${esc(tOr("preset.empty", "No saved settings yet"))}</div>`
+      }`;
+
+    document.getElementById(`preset-save-${pid}`)?.addEventListener("click", async () => {
+      const inp = document.getElementById(`preset-in-${pid}`);
+      const nm = (inp?.value || "").trim();
+      if (!nm) return;
+      const next = { ...(state.settings.presets || {}) };
+      next[pid] = { ...(next[pid] || {}), [nm]: getSnapshot() };
+      state.settings = await invoke("save_settings", { patch: { presets: next } });
+      sounds.click();
+      showToast(`${tOr("preset.saved", "Saved")}: ${nm}`);
+      menu.hidden = true;
+    });
+    document.getElementById(`preset-in-${pid}`)?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") document.getElementById(`preset-save-${pid}`)?.click();
+    });
+    menu.querySelectorAll("[data-pload]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const snap = (state.settings.presets?.[pid] || {})[b.dataset.pload];
+        if (snap) {
+          applySnapshot(snap);
+          sounds.click();
+          showToast(b.dataset.pload);
+          menu.hidden = true;
+          hooks.renderPage();
+        }
+      });
+    });
+    menu.querySelectorAll("[data-pdel]").forEach((b) => {
+      b.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const next = { ...(state.settings.presets || {}) };
+        const copy = { ...(next[pid] || {}) };
+        delete copy[b.dataset.pdel];
+        next[pid] = copy;
+        state.settings = await invoke("save_settings", { patch: { presets: next } });
+        renderMenu();
+      });
+    });
+  };
+
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    sounds.click();
+    const willOpen = menu.hidden;
+    menu.hidden = !willOpen;
+    if (willOpen) {
+      renderMenu();
+      requestAnimationFrame(() => document.getElementById(`preset-in-${pid}`)?.focus());
+    }
+  });
+
+  const closeOutside = (e) => {
+    if (!menu.isConnected) { document.removeEventListener("click", closeOutside); return; }
+    if (!menu.hidden && !menu.contains(e.target) && !btn.contains(e.target)) menu.hidden = true;
+  };
+  document.addEventListener("click", closeOutside);
+  void ws;
+}
+
+/**
+ * Exact 1:1 v3 DropZone:
+ *  - Empty: optical glass box (`is-glass-drop` -> synced to `ufuk.setGlassTarget`!) with optional left live canvas demo.
+ *  - Loaded (`slim: true`): compact dashed 44px swap bar matching `05_cut_trim.webp` & `09_magic_eraser.webp`.
+ */
+export function dropZoneHtml({
+  id,
+  demo = "",
+  multiple = false,
+  exts = "MP4, MKV, MOV, WEBM, AVI +14",
+  pickFolderId = "",
+  slim = false,
+}) {
+  if (slim) {
+    return `
+      <div class="drop-zone compact" id="${esc(id)}" data-morph="drop" tabindex="0" role="button">
+        <span>${esc(tOr("drop.swap", "Drop another file here or click to swap"))}</span>
+      </div>`;
+  }
+  const title = multiple
+    ? tOr("drop.files_here", "Drop files here")
+    : tOr("drop.file_here", "Drop a file here");
+  const orClick = tOr("drop.or_click", "or click");
+  const folderBtn = pickFolderId
+    ? `<button type="button" class="drop-folder-link" id="${esc(pickFolderId)}">${esc(tOr("drop.pick_folder", "Pick a folder"))}</button>`
+    : "";
+
+  return `
+    <div class="drop-zone is-glass-drop ${demo ? "has-demo" : "is-centered"}" id="${esc(id)}" data-morph="drop" data-glass-box="1" tabindex="0" role="button">
+      ${demo ? `<canvas class="drop-demo-cv" data-demo="${esc(demo)}" data-w="222" data-h="116" aria-hidden="true"></canvas>` : ""}
+      <div class="drop-copy">
+        <span class="drop-title">${esc(title)}</span>
+        <span class="drop-sub-row"><span>${esc(orClick)}</span>${folderBtn}</span>
+        <span class="drop-exts">${esc(exts)}</span>
+      </div>
+    </div>`;
+}
+
+/** Exact editorial `FileChip` with 2px left accent bar + right `×` icon (no grey box!). */
+export function fileChipHtml(info, clearId, disabled = false) {
+  return `
+    <div class="file-chip" data-morph="chip">
+      <div style="min-width:0">
+        <span class="file-chip-name">${esc(info.name)}</span>
+        <span class="file-chip-meta">${esc(fmtMediaLine(info))}</span>
+      </div>
+      <button type="button" class="icon-btn chip-close" id="${esc(clearId)}" ${disabled ? "disabled" : ""} aria-label="${esc(t("common.clear"))}">
+        ${iconSpan("x", "sm")}
+      </button>
+    </div>`;
+}
+
+/** Exact LEFT-aligned v3 Toggle switch row (`[●  ] Label`). */
+export function toggleRowHtml(id, labelText, checked, { extraStyle = "" } = {}) {
+  return `
+    <label class="v3-toggle-row" ${extraStyle ? `style="${extraStyle}"` : ""}>
+      <button type="button" class="switch" id="${esc(id)}" role="switch" aria-checked="${Boolean(checked)}"></button>
+      <span class="v3-toggle-label">${esc(labelText)}</span>
+    </label>`;
+}
+
+/** Sleek `Advanced v` disclosure without browser triangle (matches every v3 screenshot!). */
+export function advDetailsHtml(labelText, innerHtml, { open = false, cls = "v3-details" } = {}) {
+  return `
+    <details class="${cls}" ${open ? "open" : ""}>
+      <summary><span>${esc(labelText)}</span>${iconSpan("chevron-down", "xs det-chev")}</summary>
+      <div class="v3-details-body">${innerHtml}</div>
+    </details>`;
+}
+
+/** Self-drawing CheckDraw SVG (`amara/widgets/rise.py`). */
+export function checkDrawSvg(animate = true) {
+  return `
+    <svg class="check-draw ${animate ? "is-anim" : ""}" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+      <circle class="cd-fill" cx="12" cy="12" r="10" />
+      <circle class="cd-ring" cx="12" cy="12" r="10" pathLength="100" />
+      <path class="cd-tick" d="M7.2 12.4 L10.6 15.8 L17.0 8.9" pathLength="100" />
+    </svg>`;
 }
 
 let toastTimer = 0;
@@ -226,7 +431,6 @@ export function updateTaskIndicator() {
   hooks.renderDrawer();
 }
 
-/** Shared async job lifecycle wrapper for all Rust backend tools. */
 export async function executeToolJob(toolId, title, command, buildPayload) {
   const slot = state.jobs[toolId];
   if (slot.running) return;
@@ -237,6 +441,7 @@ export async function executeToolJob(toolId, title, command, buildPayload) {
   slot.pct = 2;
   slot.result = null;
   slot.error = "";
+  slot.justFinished = false;
   slot.statusText = t("job.started");
   slot.etaText = "";
   slot.logs = [t("job.started")];
@@ -255,6 +460,7 @@ export async function executeToolJob(toolId, title, command, buildPayload) {
     slot.state = "ok";
     slot.pct = 100;
     slot.result = res;
+    slot.justFinished = true;
     slot.statusText = t("job.done_title", { name: t(`nav.${toolId}`) });
     slot.etaText = res?.elapsed_sec != null ? t("job.took", { s: res.elapsed_sec.toFixed(1) }) : "";
 
@@ -305,8 +511,8 @@ export function renderJobFooterHtml(toolId) {
     slot.state !== "idle"
       ? `
       <div class="progress-wrap">
-        <div class="progress-track">
-          <div class="progress-fill ${slot.state === "ok" ? "ok" : slot.state === "err" ? "err" : ""}" id="pfill-${toolId}" style="width:${slot.pct.toFixed(1)}%"></div>
+        <div class="progress-track" id="ptrack-${toolId}">
+          <div class="progress-fill ${slot.state === "run" ? "is-shimmer" : ""} ${slot.state === "ok" ? "ok" : slot.state === "err" ? "err" : ""}" id="pfill-${toolId}" style="width:${slot.pct.toFixed(1)}%"></div>
         </div>
         <div class="progress-meta">
           <span id="pstatus-${toolId}">${esc(slot.statusText)}</span>
@@ -318,6 +524,7 @@ export function renderJobFooterHtml(toolId) {
   let resHtml = "";
   if (slot.result) {
     const r = slot.result;
+    const anim = slot.justFinished && state.settings.animations !== false;
     if (r.output_path) {
       const hero =
         r.saved_pct != null
@@ -325,36 +532,52 @@ export function renderJobFooterHtml(toolId) {
           : `${r.output_name} (${fmtBytes(r.after_bytes)})`;
       const subParts = [r.summary || r.encoder_used || "", r.elapsed_sec != null ? t("job.took", { s: r.elapsed_sec.toFixed(1) }) : ""].filter(Boolean);
       resHtml = `
-        <div class="result-card">
-          <div>
-            <p class="result-hero">${esc(hero)}</p>
-            <p class="result-sub">${esc(subParts.join(" · "))}</p>
+        <div class="result-card" id="rescard-${toolId}">
+          <div class="result-card-left">
+            ${checkDrawSvg(anim)}
+            <div>
+              <p class="result-hero">${esc(hero)}</p>
+              <p class="result-sub">${esc(subParts.join(" · "))}</p>
+            </div>
           </div>
-          <button type="button" class="btn-outline" data-reveal-out="${esc(r.output_path)}">${esc(t("job.show"))}</button>
+          <button type="button" class="btn-outline" data-reveal-out="${esc(r.output_path)}">${iconSpan("folder-open", "sm")}<span>${esc(t("job.show"))}</span></button>
         </div>`;
     } else if (r.ok_count != null) {
       resHtml = `
-        <div class="result-card">
-          <div>
-            <p class="result-hero">${esc(t("img.done", { ok: r.ok_count, fail: r.fail_count }))}</p>
-            <p class="result-sub">${esc(fmtBytes(r.before_total))} → ${esc(fmtBytes(r.after_total))} · ${esc(t("job.took", { s: r.elapsed_sec.toFixed(1) }))}</p>
+        <div class="result-card" id="rescard-${toolId}">
+          <div class="result-card-left">
+            ${checkDrawSvg(anim)}
+            <div>
+              <p class="result-hero">${esc(t("img.done", { ok: r.ok_count, fail: r.fail_count }))}</p>
+              <p class="result-sub">${esc(fmtBytes(r.before_total))} → ${esc(fmtBytes(r.after_total))} · ${esc(t("job.took", { s: r.elapsed_sec.toFixed(1) }))}</p>
+            </div>
           </div>
-          ${r.last_output ? `<button type="button" class="btn-outline" data-reveal-out="${esc(r.last_output)}">${esc(t("job.show"))}</button>` : ""}
+          ${r.last_output ? `<button type="button" class="btn-outline" data-reveal-out="${esc(r.last_output)}">${iconSpan("folder-open", "sm")}<span>${esc(t("job.show"))}</span></button>` : ""}
         </div>`;
     }
   }
 
   const errHtml = slot.error ? `<p class="status-err" style="margin-top:12px;font-size:12.5px;white-space:pre-wrap">${esc(slot.error)}</p>` : "";
+  const countSuffix = slot.logs.length > 0 ? ` (${slot.logs.length})` : "";
   const logHtml = `
-    <details class="log-details" ${slot.logs.length > 1 && slot.state === "err" ? "open" : ""}>
-      <summary>${esc(t("log.title"))} (${slot.logs.length})</summary>
-      <pre class="log-box" id="plog-${toolId}">${esc(slot.logs.join("\n"))}</pre>
+    <details class="v3-details log-details" ${slot.logs.length > 1 && slot.state === "err" ? "open" : ""}>
+      <summary><span>${esc(t("log.title"))}${countSuffix}</span>${iconSpan("chevron-down", "xs det-chev")}</summary>
+      <pre class="log-box" id="plog-${toolId}">${esc(slot.logs.join("\n") || tOr("log.empty", "No activity yet."))}</pre>
     </details>`;
 
   return `${prog}${resHtml}${errHtml}${logHtml}`;
 }
 
 export function bindJobFooter(ws, toolId) {
+  const slot = state.jobs[toolId];
+  if (slot?.justFinished) {
+    slot.justFinished = false;
+    const animOn = state.settings.animations !== false;
+    const track = document.getElementById(`ptrack-${toolId}`);
+    const card = document.getElementById(`rescard-${toolId}`);
+    if (track && animOn) spawnBurst(track);
+    if (card && animOn) playBarToCard(track, card, true);
+  }
   ws.querySelectorAll("[data-reveal-out]").forEach((btn) => {
     btn.addEventListener("click", () => {
       sounds.click();
@@ -362,7 +585,6 @@ export function bindJobFooter(ws, toolId) {
     });
   });
   document.getElementById(`cancel-${toolId}`)?.addEventListener("click", async () => {
-    const slot = state.jobs[toolId];
     if (slot.jobId) {
       await invoke("cancel_job", { jobId: slot.jobId });
       slot.logs.push(t("job.cancelled"));

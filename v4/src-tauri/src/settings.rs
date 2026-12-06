@@ -110,6 +110,10 @@ pub fn default_settings() -> Map<String, Value> {
     m.insert("calm".into(), Value::Bool(false));
     m.insert("animations".into(), Value::Bool(true));
     m.insert("morph".into(), Value::Bool(true));
+    m.insert("morph_ms".into(), Value::from(540));
+    m.insert("smoothness".into(), Value::String("quality".into()));
+    m.insert("font_family".into(), Value::String("auto".into()));
+    m.insert("presets".into(), Value::Object(Map::new()));
     m.insert("ui_sounds".into(), Value::Bool(true));
     m.insert("ui_volume".into(), Value::from(8));
     m.insert("sound_style".into(), Value::String("new".into()));

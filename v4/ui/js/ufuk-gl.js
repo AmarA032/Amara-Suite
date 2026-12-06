@@ -293,6 +293,8 @@ export class UfukEngine {
     this.glassEl = null;
     this.glassLens = 1.0;
     this.glassBoost = 0.0;
+    this._boxCur = { x: 0, y: 0, hw: 0, hh: 0, a: 0, init: false };
+    this._drop = { x: 0, y: 0, r: 0, a: 0 };
     this.jobActive = false;
 
     this.time = 0;
@@ -522,6 +524,13 @@ export class UfukEngine {
     this.glassBoost = boost;
   }
 
+  setDrop(x, y, r, a) {
+    this._drop.x = x || 0;
+    this._drop.y = y || 0;
+    this._drop.r = r || 0;
+    this._drop.a = a || 0;
+  }
+
   setJobActive(active) {
     this.jobActive = Boolean(active);
   }
@@ -663,18 +672,36 @@ export class UfukEngine {
       this.dustBuf[off + 3] = m.amp * tw;
     }
 
-    // Active optical glass box (DOM -> GL device pixels, bottom-left origin)
-    let bx = 0, by = 0, bhw = 0, bhh = 0, ba = 0;
+    // Active optical glass box (DOM -> GL device pixels, smoothly interpolated between pages!)
+    let tx = 0, ty = 0, thw = 0, thh = 0, ta = 0;
     if (this.glassBox && this.glassEl && this.glassEl.isConnected) {
       const rect = this.glassEl.getBoundingClientRect();
       if (rect.width > 10 && rect.height > 10 && rect.bottom > 0 && rect.top < h) {
-        bx = (rect.left + rect.width * 0.5) * dpr;
-        by = (h - (rect.top + rect.height * 0.5)) * dpr;
-        bhw = rect.width * 0.5 * dpr;
-        bhh = rect.height * 0.5 * dpr;
-        ba = 1.0;
+        tx = (rect.left + rect.width * 0.5) * dpr;
+        ty = (h - (rect.top + rect.height * 0.5)) * dpr;
+        thw = rect.width * 0.5 * dpr;
+        thh = rect.height * 0.5 * dpr;
+        ta = 1.0;
       }
     }
+    const bc = this._boxCur;
+    const smoothGlass = !document.body.classList.contains("no-anim");
+    if (ta > 0.5) {
+      if (!bc.init || bc.a < 0.05 || !smoothGlass) {
+        bc.x = tx; bc.y = ty; bc.hw = thw; bc.hh = thh; bc.init = true;
+      } else {
+        const kb = 1 - Math.exp(-dt * 15.0);
+        bc.x += (tx - bc.x) * kb;
+        bc.y += (ty - bc.y) * kb;
+        bc.hw += (thw - bc.hw) * kb;
+        bc.hh += (thh - bc.hh) * kb;
+      }
+      bc.a += (1.0 - bc.a) * (smoothGlass ? Math.min(1, dt * 11.0) : 1.0);
+    } else {
+      bc.a *= smoothGlass ? Math.exp(-dt * 14.0) : 0.0;
+      if (bc.a < 0.004) bc.a = 0;
+    }
+    const bx = bc.x, by = bc.y, bhw = bc.hw, bhh = bc.hh, ba = bc.a;
 
     // Horizontal span of shape on screen (0..1)
     let sp0 = 0.0, sp1 = 1.0;
@@ -744,7 +771,13 @@ export class UfukEngine {
     gl.uniform1f(this.u.u_boxm, this.glassLens);
     gl.uniform1f(this.u.u_boxb, 46.0);
     gl.uniform1f(this.u.u_boxa, ba);
-    gl.uniform4f(this.u.u_drop, 0, 0, 0, 0);
+    gl.uniform4f(
+      this.u.u_drop,
+      this._drop.x * dpr,
+      (h - this._drop.y) * dpr,
+      this._drop.r * dpr,
+      this._drop.a
+    );
     gl.uniform1f(this.u.u_live, live);
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

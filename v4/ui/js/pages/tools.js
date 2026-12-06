@@ -1,499 +1,457 @@
 /**
- * Utility Tools: Native Win32 Auto Clicker, Pomodoro Timer, Calculator & Drive Link.
+ * Amara Suite v4.0 — Exact 1:1 v3.0.0 Utility Tools:
+ *  - Auto Clicker (`19_clicker.png`) — native Win32 SendInput + F6 global hotkey
+ *  - Pomodoro (`20_pomodoro.png`) — 2-col 3:2 split, coral ring, 4 dots, duration + alert sound
+ *  - Calculator (`21_calculator.png`) — 2-col 3:2 split, light editorial display + rounded keys + History
+ *  - Drive Link Maker (`22_drive.png`) — clean 2-underline card + Copy button
  */
-import { copyTextSafe, invoke, openExternal } from "../ipc.js";
-import { sounds } from "../feel.js";
-import { esc, hooks, pageWrapClass, primaryLabel, showToast, state, t } from "../core.js";
+import { copyTextSafe, invoke } from "../ipc.js";
+import { shakeError, sounds } from "../feel.js";
+import {
+  esc,
+  hooks,
+  iconSpan,
+  pageHeaderHtml,
+  pageWrapClass,
+  primaryLabel,
+  renderJobFooterHtml,
+  showToast,
+  state,
+  t,
+  tOr,
+  toggleRowHtml,
+} from "../core.js";
 
-// ========================================================================= AUTO CLICKER (Win32 SendInput)
-function buildClickerCfg() {
-  const c = state.clicker;
+/* =========================================================================
+   1. AUTO CLICKER (`19_clicker.png`)
+   ========================================================================= */
+function clickerCfg(c) {
   return {
     kind: c.kind,
     button: c.button,
-    key: c.key || "space",
-    cps_min: Number(c.cpsMin) || 8,
-    cps_max: Math.max(Number(c.cpsMin) || 8, Number(c.cpsMax) || 12),
+    key: c.key,
+    cps_min: Number(c.cpsMin) || 7.0,
+    cps_max: Math.max(Number(c.cpsMin) || 7.0, Number(c.cpsMax) || 9.5),
     jitter_ms: Number(c.jitterMs) || 0,
     delay_3s: Boolean(c.delay3s),
-    limit: Math.max(0, Math.floor(Number(c.limit) || 0)),
-    hotkey: (c.hotkey || "f6").toLowerCase(),
+    limit: Number(c.limit) || 0,
+    hotkey: c.hotkey || "f6",
   };
 }
 
 export function renderClicker(ws) {
   const c = state.clicker;
-  const hkLabel = c.hotkey.toUpperCase();
-  const statusLine = c.running
-    ? c.countdown > 0
-      ? `Starting in ${c.countdown}…`
-      : `Active · ${c.count.toLocaleString()} clicks`
-    : c.count > 0
-      ? `Stopped · last run ${c.count.toLocaleString()} clicks`
-      : `Idle · ready`;
+  const hk = (c.hotkey || "f6").toUpperCase();
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.clicker.title"))}</h1>
-        <p class="page-sub">${esc(t("page.clicker.sub"))}</p>
-      </header>
+      ${pageHeaderHtml("clicker")}
 
       <div class="card">
-        <div class="segmented" role="group">
-          <button type="button" class="seg-btn" data-ckind="mouse" aria-pressed="${c.kind === "mouse"}" ${c.running ? "disabled" : ""}>${esc(t("clk.mouse"))}</button>
-          <button type="button" class="seg-btn" data-ckind="key" aria-pressed="${c.kind === "key"}" ${c.running ? "disabled" : ""}>${esc(t("clk.keyboard"))}</button>
+        <span class="field-label">Target</span>
+        <div class="segmented" data-seg-key="clk-k">
+          <button type="button" class="seg-btn" data-ck="mouse" aria-pressed="${c.kind === "mouse"}">Mouse click</button>
+          <button type="button" class="seg-btn" data-ck="key" aria-pressed="${c.kind === "key"}">Keyboard key</button>
         </div>
 
-        <div class="form-grid">
-          ${
-            c.kind === "mouse"
-              ? `
-            <div>
-              <label class="field-label" for="clk-btn">${esc(t("clk.mouse"))}</label>
-              <select id="clk-btn" class="line-select" style="width:100%" ${c.running ? "disabled" : ""}>
-                <option value="left" ${c.button === "left" ? "selected" : ""}>${esc(t("clk.left"))}</option>
-                <option value="right" ${c.button === "right" ? "selected" : ""}>${esc(t("clk.right"))}</option>
-                <option value="middle" ${c.button === "middle" ? "selected" : ""}>${esc(t("clk.middle"))}</option>
-              </select>
-            </div>`
-              : `
-            <div>
-              <label class="field-label" for="clk-key">${esc(t("clk.keyboard"))}</label>
-              <input type="text" id="clk-key" class="line-input mono" style="width:100%" placeholder="${esc(t("clk.key_ph"))}" value="${esc(c.key)}" ${c.running ? "disabled" : ""} />
-            </div>`
-          }
+        ${
+          c.kind === "mouse"
+            ? `<div class="segmented" data-seg-key="clk-b">
+                 <button type="button" class="seg-btn" data-cb="left" aria-pressed="${c.button === "left"}">Left click</button>
+                 <button type="button" class="seg-btn" data-cb="right" aria-pressed="${c.button === "right"}">Right click</button>
+                 <button type="button" class="seg-btn" data-cb="middle" aria-pressed="${c.button === "middle"}">Middle click</button>
+               </div>`
+            : `<div style="margin-bottom:18px;max-width:240px">
+                 <label class="field-label" for="clk-key">Key name</label>
+                 <input type="text" id="clk-key" class="line-input mono" value="${esc(c.key)}" placeholder="space / e / enter" style="width:100%" />
+               </div>`
+        }
+
+        <div class="row-inline" style="gap:34px;margin-bottom:20px;align-items:flex-end">
           <div>
-            <label class="field-label" for="clk-hk">Global hotkey</label>
-            <select id="clk-hk" class="line-select mono" style="width:100%" ${c.running ? "disabled" : ""}>
-              ${["f4", "f5", "f6", "f7", "f8", "f9", "f10", "insert", "pause"]
-                .map((k) => `<option value="${k}" ${c.hotkey === k ? "selected" : ""}>${k.toUpperCase()}</option>`)
-                .join("")}
-            </select>
+            <span class="field-label">CPS (min – max)</span>
+            <div class="row-inline" style="gap:10px">
+              <input type="number" id="clk-min" class="line-input mono" min="0.5" max="100" step="0.5" value="${Number(c.cpsMin).toFixed(1)}" style="width:86px" />
+              <span class="muted-text">—</span>
+              <input type="number" id="clk-max" class="line-input mono" min="0.5" max="100" step="0.5" value="${Number(c.cpsMax).toFixed(1)}" style="width:86px" />
+            </div>
           </div>
           <div>
-            <label class="field-label" for="clk-lo">${esc(t("clk.cps"))} — min</label>
-            <input type="number" id="clk-lo" class="line-input mono" style="width:100%" min="0.2" max="60" step="0.5" value="${c.cpsMin}" ${c.running ? "disabled" : ""} />
-          </div>
-          <div>
-            <label class="field-label" for="clk-hi">${esc(t("clk.cps"))} — max</label>
-            <input type="number" id="clk-hi" class="line-input mono" style="width:100%" min="0.2" max="60" step="0.5" value="${c.cpsMax}" ${c.running ? "disabled" : ""} />
-          </div>
-          <div>
-            <label class="field-label" for="clk-jit">${esc(t("clk.jitter"))} (<span class="mono" id="clk-jit-v">${c.jitterMs}</span> ms)</label>
-            <input type="range" id="clk-jit" class="range-slider" min="0" max="150" value="${c.jitterMs}" ${c.running ? "disabled" : ""} />
-          </div>
-          <div>
-            <label class="field-label" for="clk-lim">${esc(t("clk.limit"))} (0 = ∞)</label>
-            <input type="number" id="clk-lim" class="line-input mono" style="width:100%" min="0" max="1000000" value="${c.limit}" ${c.running ? "disabled" : ""} />
+            <label class="field-label" for="clk-lim">Click limit</label>
+            <input type="text" id="clk-lim" class="line-input" value="${c.limit > 0 ? c.limit : ""}" placeholder="Unlimited" style="width:116px" />
           </div>
         </div>
 
-        <label class="row-inline" style="margin-top:16px;gap:8px;font-size:12.5px">
-          <input type="checkbox" id="clk-del" ${c.delay3s ? "checked" : ""} ${c.running ? "disabled" : ""} />
-          ${esc(t("clk.delay"))}
-        </label>
-        <p class="muted-text" style="margin:10px 0 0">${esc(t("clk.jitter_hint"))}</p>
-        <p class="muted-text" style="margin:6px 0 0">${esc(t("clk.hotkey", { key: hkLabel }))}</p>
+        <div class="row-inline" style="gap:18px;margin-bottom:16px">
+          <span class="muted-text" style="font-size:12.4px">Jitter (random variation)</span>
+          <input type="range" id="clk-jit" class="range-slider" min="0" max="150" value="${c.jitterMs}" style="flex:1" />
+          <span class="muted-text mono" id="clk-jitv" style="font-size:12.2px;min-width:44px;text-align:right">${c.jitterMs} ms</span>
+        </div>
+
+        ${toggleRowHtml("clk-d3", "Wait 3 seconds before starting", c.delay3s)}
       </div>
 
-      <div class="row-inline" style="justify-content:space-between">
-        <div class="row-inline">
-          ${
-            c.running
-              ? `<button type="button" class="btn-danger" id="clk-stop" style="padding:10px 26px">${esc(t("clk.stop"))}</button>`
-              : `<button type="button" class="btn-primary" id="clk-start">${esc(primaryLabel(t("clk.start")))}</button>`
-          }
-          <span class="mono ${c.running ? "status-ok" : "muted-text"}" id="clk-status">${esc(statusLine)}</span>
-        </div>
-        <span class="muted-text mono" style="font-size:11px">Native Win32 SendInput</span>
+      <div class="v3-big-num" id="clk-big">${c.countdown > 0 ? c.countdown : c.count.toLocaleString()}</div>
+      <p class="muted-text" id="clk-status" style="text-align:center;margin:0 0 22px;font-size:12.5px">
+        ${
+          c.running
+            ? c.countdown > 0
+              ? `Starting in ${c.countdown}…`
+              : `Running · press ${hk} to stop`
+            : `Global hotkey: ${hk} to start / stop (even when the app is in the background)`
+        }
+      </p>
+
+      <div class="page-primary-row" data-morph="primary">
+        <button type="button" class="${c.running ? "btn-danger" : "btn-primary"}" id="clk-go">
+          ${c.running ? esc(tOr("clk.stop", "Stop")) : `▸ ${esc(primaryLabel(tOr("clk.start", "Start")))}`}
+        </button>
       </div>
+
+      <p style="color:var(--warning);font-size:11.8px;margin:16px 0 4px">
+        Careful: misuse in games can get your account banned. Only use it where it's allowed, with human-like settings (jitter on, reasonable CPS).
+      </p>
+
+      <details class="v3-details log-details">
+        <summary><span>${esc(t("log.title"))}</span>${iconSpan("chevron-down", "xs det-chev")}</summary>
+        <pre class="log-box">Ready · Native Win32 SendInput + ${hk} global hotkey active.</pre>
+      </details>
     </div>
   `;
 
-  const sync = () => invoke("clicker_update", { cfg: buildClickerCfg() }).catch(() => {});
-
-  ws.querySelectorAll("[data-ckind]").forEach((b) => {
-    b.addEventListener("click", () => { sounds.click(); c.kind = b.dataset.ckind; sync(); hooks.renderPage(); });
-  });
-  document.getElementById("clk-btn")?.addEventListener("change", (e) => { c.button = e.target.value; sync(); });
-  document.getElementById("clk-key")?.addEventListener("input", (e) => { c.key = e.target.value; sync(); });
-  document.getElementById("clk-hk").addEventListener("change", (e) => {
-    c.hotkey = e.target.value;
-    sync();
-    hooks.patchSettings({ clicker_hotkey: c.hotkey });
-  });
-  document.getElementById("clk-lo").addEventListener("input", (e) => { c.cpsMin = parseFloat(e.target.value) || 1; sync(); });
-  document.getElementById("clk-hi").addEventListener("input", (e) => { c.cpsMax = parseFloat(e.target.value) || 1; sync(); });
+  const sync = () => invoke("clicker_update", { cfg: clickerCfg(c) }).catch(() => {});
+  ws.querySelectorAll("[data-ck]").forEach((b) => b.addEventListener("click", () => { c.kind = b.dataset.ck; sounds.click(); sync(); hooks.renderPage(); }));
+  ws.querySelectorAll("[data-cb]").forEach((b) => b.addEventListener("click", () => { c.button = b.dataset.cb; sounds.click(); sync(); hooks.renderPage(); }));
+  document.getElementById("clk-key")?.addEventListener("input", (e) => { c.key = e.target.value.trim() || "space"; sync(); });
+  document.getElementById("clk-min").addEventListener("change", (e) => { c.cpsMin = Math.max(0.5, Number(e.target.value) || 7); sync(); });
+  document.getElementById("clk-max").addEventListener("change", (e) => { c.cpsMax = Math.max(c.cpsMin, Number(e.target.value) || 9.5); sync(); });
+  document.getElementById("clk-lim").addEventListener("input", (e) => { c.limit = Math.max(0, parseInt(e.target.value, 10) || 0); sync(); });
   document.getElementById("clk-jit").addEventListener("input", (e) => {
     c.jitterMs = Number(e.target.value);
-    document.getElementById("clk-jit-v").textContent = String(c.jitterMs);
+    document.getElementById("clk-jitv").textContent = `${c.jitterMs} ms`;
     sync();
   });
-  document.getElementById("clk-lim").addEventListener("input", (e) => { c.limit = Math.max(0, Number(e.target.value) || 0); sync(); });
-  document.getElementById("clk-del").addEventListener("change", (e) => { c.delay3s = e.target.checked; sync(); });
-
-  document.getElementById("clk-start")?.addEventListener("click", () => {
-    sounds.click();
-    invoke("clicker_start", { cfg: buildClickerCfg() });
-  });
-  document.getElementById("clk-stop")?.addEventListener("click", () => {
-    sounds.click();
-    invoke("clicker_stop");
+  document.getElementById("clk-d3").addEventListener("click", () => { c.delay3s = !c.delay3s; sounds.toggle(c.delay3s); sync(); hooks.renderPage(); });
+  document.getElementById("clk-go").addEventListener("click", () => {
+    if (c.running) invoke("clicker_stop").catch((e) => showToast(String(e)));
+    else invoke("clicker_start", { cfg: clickerCfg(c) }).catch((e) => showToast(String(e)));
   });
 }
 
-// ========================================================================= POMODORO TIMER
-function pomoDurationSec(phase) {
+/* =========================================================================
+   2. POMODORO (`20_pomodoro.png`) — Exact 2-col 3:2 layout + coral ring + 4 dots
+   ========================================================================= */
+function pomoPhaseSec(phase) {
   const s = state.settings;
   if (phase === "short") return (Number(s.pomo_short) || 5) * 60;
   if (phase === "long") return (Number(s.pomo_long) || 15) * 60;
   return (Number(s.pomo_work) || 25) * 60;
 }
 
-function setPomoPhase(phase) {
-  const p = state.pomo;
-  p.running = false;
-  clearInterval(p.timerId);
-  p.timerId = 0;
-  p.phase = phase;
-  p.totalSec = pomoDurationSec(phase);
-  p.leftSec = p.totalSec;
+function pomoFmt(sec) {
+  const v = Math.max(0, Math.round(sec));
+  return `${String(Math.floor(v / 60)).padStart(2, "0")}:${String(v % 60).padStart(2, "0")}`;
 }
 
-function drawPomoRing() {
-  const cv = document.getElementById("pomo-ring");
-  if (!cv) return;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const sz = 228;
-  cv.width = sz * dpr;
-  cv.height = sz * dpr;
-  const ctx = cv.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, sz, sz);
-
-  const cx = sz / 2, cy = sz / 2, r = 98;
-  const cs = getComputedStyle(document.documentElement);
-  const line = cs.getPropertyValue("--line").trim() || "rgba(255,255,255,0.14)";
-  const accent = cs.getPropertyValue("--accent").trim() || "#f5f5f7";
-
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = line;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.stroke();
-
+function setPomoPhase(phase, stop = true) {
   const p = state.pomo;
-  const frac = p.totalSec > 0 ? Math.max(0, Math.min(1, p.leftSec / p.totalSec)) : 0;
-  ctx.lineWidth = 4;
-  ctx.lineCap = "round";
-  if (state.settings.ufuk) {
-    const g = ctx.createLinearGradient(0, cy, sz, cy);
-    g.addColorStop(0, "#ff8c2e");
-    g.addColorStop(0.5, "#ffffff");
-    g.addColorStop(1, "#4d85ff");
-    ctx.strokeStyle = g;
-  } else {
-    ctx.strokeStyle = accent;
-  }
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
-  ctx.stroke();
+  if (stop && p.timerId) { clearInterval(p.timerId); p.timerId = 0; p.running = false; }
+  p.phase = phase;
+  p.totalSec = pomoPhaseSec(phase);
+  p.leftSec = p.totalSec;
 }
 
 function tickPomo() {
   const p = state.pomo;
   if (!p.running) return;
-  p.leftSec -= 1;
+  p.leftSec = Math.max(0, p.leftSec - 1);
   if (p.leftSec <= 0) {
-    sounds.bell();
+    if (p.soundMode !== "off") sounds.bell();
     const goal = Number(state.settings.pomo_goal) || 4;
     if (p.phase === "work") {
       p.doneCount += 1;
-      const next = p.doneCount % goal === 0 ? "long" : "short";
-      showToast(next === "long" ? t("pomo.n.long_title") : t("pomo.n.short_title"));
-      setPomoPhase(next);
+      setPomoPhase(p.doneCount % goal === 0 ? "long" : "short", true);
+      showToast("Focus session complete — take a break!");
     } else {
-      showToast(t("pomo.n.work_title"));
-      setPomoPhase("work");
+      setPomoPhase("work", true);
+      showToast("Break over — back to focus!");
     }
     if (state.activePage === "pomodoro") hooks.renderPage();
     return;
   }
-  const el = document.getElementById("pomo-clock");
-  if (el) {
-    const m = Math.floor(p.leftSec / 60);
-    const s = p.leftSec % 60;
-    el.textContent = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-    drawPomoRing();
+  const timeEl = document.getElementById("pm-time");
+  const arcEl = document.getElementById("pm-arc");
+  if (timeEl) timeEl.textContent = pomoFmt(p.leftSec);
+  if (arcEl) {
+    const C = 2 * Math.PI * 102;
+    const frac = p.totalSec > 0 ? p.leftSec / p.totalSec : 1;
+    arcEl.style.strokeDashoffset = (C * (1 - frac)).toFixed(2);
   }
 }
 
 export function renderPomodoro(ws) {
   const p = state.pomo;
   const s = state.settings;
-  if (!p.running && p.leftSec === 25 * 60 && p.phase === "work" && Number(s.pomo_work) && Number(s.pomo_work) !== 25) {
-    p.totalSec = pomoDurationSec("work");
-    p.leftSec = p.totalSec;
-  }
-  const mm = String(Math.floor(p.leftSec / 60)).padStart(2, "0");
-  const ss = String(p.leftSec % 60).padStart(2, "0");
+  const workMin = Number(s.pomo_work) || 25;
+  const goal = Math.max(1, Math.min(8, Number(s.pomo_goal) || 4));
+  const C = 2 * Math.PI * 102;
+  const frac = p.totalSec > 0 ? p.leftSec / p.totalSec : 1;
+  const ringCol = p.phase === "work" ? "#f26b7a" : p.phase === "short" ? "#4ade80" : "#60a5fa";
+  const phaseLbl = p.phase === "work" ? "FOCUS" : p.phase === "short" ? "SHORT BREAK" : "LONG BREAK";
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.pomodoro.title"))}</h1>
-        <p class="page-sub">${esc(t("page.pomodoro.sub"))}</p>
-      </header>
+      ${pageHeaderHtml("pomodoro")}
 
-      <div class="card pomo-stage">
-        <div class="segmented" style="justify-content:center">
-          <button type="button" class="seg-btn" data-pphase="work" aria-pressed="${p.phase === "work"}">Focus</button>
-          <button type="button" class="seg-btn" data-pphase="short" aria-pressed="${p.phase === "short"}">${esc(t("pomo.short") || "Short break")}</button>
-          <button type="button" class="seg-btn" data-pphase="long" aria-pressed="${p.phase === "long"}">${esc(t("pomo.long"))}</button>
+      <div class="two-col-32">
+        <div class="card" style="display:flex;flex-direction:column;align-items:center;justify-content:center;padding:30px 24px">
+          <div style="position:relative;width:232px;height:232px;display:grid;place-items:center;margin-bottom:24px">
+            <svg viewBox="0 0 232 232" width="232" height="232" style="transform:rotate(-90deg)">
+              <circle cx="116" cy="116" r="102" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3" />
+              <circle id="pm-arc" cx="116" cy="116" r="102" fill="none" stroke="${ringCol}" stroke-width="3.2"
+                stroke-linecap="round" stroke-dasharray="${C.toFixed(2)}" stroke-dashoffset="${(C * (1 - frac)).toFixed(2)}"
+                style="transition:stroke-dashoffset 0.35s linear, stroke 0.25s ease" />
+            </svg>
+            <div style="position:absolute;text-align:center">
+              <div id="pm-time" style="font-size:42px;font-weight:300;letter-spacing:0.02em;line-height:1.05">${pomoFmt(p.leftSec)}</div>
+              <div style="font-size:11px;font-weight:500;letter-spacing:0.22em;color:${ringCol};margin-top:6px">${phaseLbl}</div>
+            </div>
+          </div>
+
+          <div class="segmented" data-seg-key="pm-ph" style="margin-bottom:18px;border-bottom:0">
+            <button type="button" class="seg-btn" data-pp="work" aria-pressed="${p.phase === "work"}">Focus</button>
+            <button type="button" class="seg-btn" data-pp="short" aria-pressed="${p.phase === "short"}">Short break</button>
+            <button type="button" class="seg-btn" data-pp="long" aria-pressed="${p.phase === "long"}">Long break</button>
+          </div>
+
+          <div class="row-inline" style="gap:12px">
+            <button type="button" class="btn-primary" id="pm-go" style="min-width:136px" data-morph="primary">
+              ${p.running ? "❚❚ Pause" : `▸ ${esc(primaryLabel("Start"))}`}
+            </button>
+            <button type="button" class="btn-outline" id="pm-rst" style="min-width:118px;padding:10px 18px">
+              ${iconSpan("rotate-ccw", "sm")}<span>Reset</span>
+            </button>
+            <button type="button" class="btn-ghost" id="pm-skip">${iconSpan("chevrons-right", "xs")}<span>Skip</span></button>
+          </div>
+
+          <div class="pomo-dots">
+            ${Array.from({ length: goal }, (_, i) => `<span class="pomo-dot ${i < (p.doneCount % goal) || (p.doneCount > 0 && p.doneCount % goal === 0) ? "is-done" : ""}"></span>`).join("")}
+          </div>
+          <p class="muted-text" style="margin:8px 0 0;font-size:12px">${p.doneCount} pomodoro${p.doneCount === 1 ? "" : "s"} completed</p>
         </div>
 
-        <div class="pomo-ring-wrap">
-          <canvas id="pomo-ring"></canvas>
-          <span class="pomo-time mono" id="pomo-clock">${mm}:${ss}</span>
-        </div>
+        <div class="card">
+          <h2 class="section-title">Duration</h2>
+          <div class="segmented" data-seg-key="pm-dur">
+            ${[15, 25, 50].map((m) => `<button type="button" class="seg-btn" data-pm="${m}" aria-pressed="${workMin === m}">${m} min</button>`).join("")}
+          </div>
 
-        <div class="row-inline" style="gap:10px">
-          <button type="button" class="btn-primary" id="pomo-toggle">
-            ${esc(primaryLabel(p.running ? t("pomo.pause") : t("clk.start")))}
-          </button>
-          <button type="button" class="btn-outline" id="pomo-reset">${esc(t("pomo.reset"))}</button>
-        </div>
-        <p class="muted-text" style="margin:14px 0 0">${esc(t("pomo.done", { n: p.doneCount }))}</p>
-      </div>
+          <div class="row-inline" style="gap:16px;margin-bottom:16px">
+            <span class="muted-text" style="font-size:12.4px;min-width:108px">Custom duration</span>
+            <input type="number" id="pm-cust" class="line-input mono" min="1" max="120" value="${workMin}" style="width:94px" />
+          </div>
+          <div class="row-inline" style="gap:16px;margin-bottom:26px">
+            <span class="muted-text" style="font-size:12.4px;min-width:108px">Until long break</span>
+            <input type="number" id="pm-goal" class="line-input mono" min="1" max="8" value="${goal}" style="width:72px" />
+          </div>
 
-      <div class="card">
-        <div class="form-grid">
-          <div>
-            <label class="field-label" for="pm-w">Focus (${esc(t("pomo.min"))})</label>
-            <input type="number" id="pm-w" class="line-input mono" style="width:100%" min="1" max="120" value="${Number(s.pomo_work) || 25}" />
+          <h2 class="section-title">Alert sound</h2>
+          <div class="segmented" data-seg-key="pm-snd">
+            <button type="button" class="seg-btn" data-ps="default" aria-pressed="${(p.soundMode || "default") === "default"}">Default</button>
+            <button type="button" class="seg-btn" data-ps="custom" aria-pressed="${p.soundMode === "custom"}">My own file</button>
+            <button type="button" class="seg-btn" data-ps="off" aria-pressed="${p.soundMode === "off"}">Off</button>
           </div>
-          <div>
-            <label class="field-label" for="pm-s">Short break (${esc(t("pomo.min"))})</label>
-            <input type="number" id="pm-s" class="line-input mono" style="width:100%" min="1" max="60" value="${Number(s.pomo_short) || 5}" />
-          </div>
-          <div>
-            <label class="field-label" for="pm-l">${esc(t("pomo.long"))} (${esc(t("pomo.min"))})</label>
-            <input type="number" id="pm-l" class="line-input mono" style="width:100%" min="1" max="90" value="${Number(s.pomo_long) || 15}" />
-          </div>
-          <div>
-            <label class="field-label" for="pm-g">${esc(t("pomo.goal"))}</label>
-            <input type="number" id="pm-g" class="line-input mono" style="width:100%" min="1" max="12" value="${Number(s.pomo_goal) || 4}" />
-          </div>
+          <button type="button" class="btn-outline" id="pm-test" style="width:100%;padding:9px 14px">${iconSpan("play", "sm")}<span>Test sound</span></button>
         </div>
       </div>
     </div>
   `;
 
-  drawPomoRing();
-
-  ws.querySelectorAll("[data-pphase]").forEach((b) => {
-    b.addEventListener("click", () => { sounds.click(); setPomoPhase(b.dataset.pphase); hooks.renderPage(); });
-  });
-  document.getElementById("pomo-toggle").addEventListener("click", () => {
-    sounds.click();
-    if (p.running) {
-      p.running = false;
-      clearInterval(p.timerId);
-      p.timerId = 0;
-    } else {
-      p.running = true;
-      p.timerId = setInterval(tickPomo, 1000);
-    }
+  ws.querySelectorAll("[data-pp]").forEach((b) => b.addEventListener("click", () => { setPomoPhase(b.dataset.pp, true); sounds.click(); hooks.renderPage(); }));
+  document.getElementById("pm-go").addEventListener("click", () => {
+    p.running = !p.running;
+    if (p.running) { clearInterval(p.timerId); p.timerId = setInterval(tickPomo, 1000); }
+    else { clearInterval(p.timerId); p.timerId = 0; }
+    sounds.toggle(p.running);
     hooks.renderPage();
   });
-  document.getElementById("pomo-reset").addEventListener("click", () => {
+  document.getElementById("pm-rst").addEventListener("click", () => { setPomoPhase(p.phase, true); sounds.click(); hooks.renderPage(); });
+  document.getElementById("pm-skip").addEventListener("click", () => {
+    setPomoPhase(p.phase === "work" ? "short" : "work", true);
     sounds.click();
-    setPomoPhase(p.phase);
     hooks.renderPage();
   });
 
-  const bindDur = (id, key, phase) => {
-    document.getElementById(id).addEventListener("change", async (e) => {
-      const v = Math.max(1, Math.min(120, Math.floor(Number(e.target.value) || 1)));
-      await hooks.patchSettings({ [key]: v });
-      if (!p.running && p.phase === phase) {
-        setPomoPhase(phase);
-        hooks.renderPage();
-      }
-    });
+  const applyWork = async (m) => {
+    state.settings = await invoke("save_settings", { patch: { pomo_work: m } });
+    if (p.phase === "work" && !p.running) setPomoPhase("work", true);
+    hooks.renderPage();
   };
-  bindDur("pm-w", "pomo_work", "work");
-  bindDur("pm-s", "pomo_short", "short");
-  bindDur("pm-l", "pomo_long", "long");
-  document.getElementById("pm-g").addEventListener("change", (e) => {
-    hooks.patchSettings({ pomo_goal: Math.max(1, Math.min(12, Math.floor(Number(e.target.value) || 4))) });
+  ws.querySelectorAll("[data-pm]").forEach((b) => b.addEventListener("click", () => { sounds.click(); applyWork(Number(b.dataset.pm)); }));
+  document.getElementById("pm-cust").addEventListener("change", (e) => applyWork(Math.max(1, Math.min(120, Number(e.target.value) || 25))));
+  document.getElementById("pm-goal").addEventListener("change", async (e) => {
+    const g = Math.max(1, Math.min(8, Number(e.target.value) || 4));
+    state.settings = await invoke("save_settings", { patch: { pomo_goal: g } });
+    hooks.renderPage();
   });
+  ws.querySelectorAll("[data-ps]").forEach((b) => b.addEventListener("click", () => { p.soundMode = b.dataset.ps; sounds.click(); hooks.renderPage(); }));
+  document.getElementById("pm-test").addEventListener("click", () => sounds.bell());
 }
 
-// ========================================================================= CALCULATOR (Safe recursive descent parser — zero eval!)
-function safeEvalExpr(raw) {
-  const s = raw.replaceAll("×", "*").replaceAll("÷", "/").replaceAll("−", "-").replaceAll(" ", "");
-  if (!s || !/^[0-9+\-*/().%]+$/.test(s)) throw new Error("INVALID");
-  let pos = 0;
-  const peek = () => s[pos];
-  const eat = (ch) => { if (s[pos] === ch) { pos++; return true; } return false; };
-
-  function parseExpr() {
+/* =========================================================================
+   3. CALCULATOR (`21_calculator.png`) — Exact safe recursive-descent parser
+   ========================================================================= */
+function evalExprSafe(raw) {
+  const s = String(raw || "")
+    .replaceAll("×", "*")
+    .replaceAll("÷", "/")
+    .replaceAll("−", "-")
+    .replaceAll(",", ".")
+    .replace(/\s+/g, "");
+  if (!s) return 0;
+  let i = 0;
+  const peek = () => s[i];
+  const parseExpr = () => {
     let v = parseTerm();
     while (peek() === "+" || peek() === "-") {
-      const op = s[pos++];
+      const op = s[i++];
       const r = parseTerm();
       v = op === "+" ? v + r : v - r;
     }
     return v;
-  }
-  function parseTerm() {
+  };
+  const parseTerm = () => {
     let v = parseUnary();
     while (peek() === "*" || peek() === "/") {
-      const op = s[pos++];
+      const op = s[i++];
       const r = parseUnary();
-      if (op === "/") {
-        if (Math.abs(r) < 1e-15) throw new Error("DIV0");
-        v /= r;
-      } else {
-        v *= r;
-      }
+      if (op === "/" && r === 0) throw new Error("Division by zero");
+      v = op === "*" ? v * r : v / r;
     }
     return v;
-  }
-  function parseUnary() {
-    if (eat("+")) return parseUnary();
-    if (eat("-")) return -parseUnary();
-    let v = parsePrimary();
-    while (eat("%")) v /= 100;
-    return v;
-  }
-  function parsePrimary() {
-    if (eat("(")) {
-      const v = parseExpr();
-      if (!eat(")")) throw new Error("INVALID");
-      return v;
+  };
+  const parseUnary = () => {
+    if (peek() === "-") { i++; return -parseUnary(); }
+    if (peek() === "+") { i++; return parseUnary(); }
+    return parsePrimary();
+  };
+  const parsePrimary = () => {
+    let v;
+    if (peek() === "(") {
+      i++;
+      v = parseExpr();
+      if (peek() !== ")") throw new Error("Unclosed paren");
+      i++;
+    } else {
+      const start = i;
+      while (i < s.length && ((s[i] >= "0" && s[i] <= "9") || s[i] === ".")) i++;
+      if (i === start) throw new Error("Invalid syntax");
+      v = Number(s.slice(start, i));
+      if (!Number.isFinite(v)) throw new Error("Invalid number");
     }
-    const start = pos;
-    while (pos < s.length && ((s[pos] >= "0" && s[pos] <= "9") || s[pos] === ".")) pos++;
-    if (pos === start) throw new Error("INVALID");
-    const num = Number(s.slice(start, pos));
-    if (!Number.isFinite(num)) throw new Error("INVALID");
-    return num;
-  }
+    while (peek() === "%") { i++; v /= 100; }
+    return v;
+  };
+  const res = parseExpr();
+  if (i !== s.length) throw new Error("Unexpected token");
+  return res;
+}
 
-  const out = parseExpr();
-  if (pos !== s.length || !Number.isFinite(out)) throw new Error("INVALID");
-  return Number(out.toPrecision(12));
+function fmtCalcNum(n) {
+  if (!Number.isFinite(n)) return "Error";
+  const rounded = Math.abs(n) < 1e-12 ? 0 : Number(n.toPrecision(12));
+  return String(rounded);
+}
+
+function calcPress(tok) {
+  const c = state.calc;
+  if (tok === "C") { c.expr = ""; c.value = "0"; c.justEvaluated = false; }
+  else if (tok === "BS") {
+    c.expr = c.expr.slice(0, -1);
+    c.value = c.expr || "0";
+    c.justEvaluated = false;
+  } else if (tok === "()") {
+    const opens = (c.expr.match(/\(/g) || []).length;
+    const closes = (c.expr.match(/\)/g) || []).length;
+    const last = c.expr.slice(-1);
+    c.expr += opens > closes && /[\d)%]/.test(last) ? ")" : "(";
+    c.value = c.expr;
+    c.justEvaluated = false;
+  } else if (tok === "=") {
+    if (!c.expr.trim()) return;
+    try {
+      const out = fmtCalcNum(evalExprSafe(c.expr));
+      const hist = Array.isArray(state.settings.calc_history) ? [...state.settings.calc_history] : [];
+      hist.unshift(`${c.expr} = ${out}`);
+      if (hist.length > 30) hist.pop();
+      state.settings.calc_history = hist;
+      invoke("save_settings", { patch: { calc_history: hist } }).catch(() => {});
+      c.value = out;
+      c.expr = out === "Error" ? "" : out;
+      c.justEvaluated = true;
+    } catch {
+      c.value = "Error";
+      c.justEvaluated = true;
+    }
+  } else {
+    const isOp = ["+", "−", "×", "÷", "%"].includes(tok);
+    if (c.justEvaluated && !isOp && tok !== "(" && tok !== ")") c.expr = "";
+    c.justEvaluated = false;
+    c.expr += tok;
+    c.value = c.expr;
+  }
+  if (state.activePage === "calculator") hooks.renderPage();
 }
 
 export function handleCalcKey(key) {
   if (state.activePage !== "calculator") return false;
-  const c = state.calc;
-  if (/^[0-9.()+\-*/%]$/.test(key)) {
-    if (c.justEvaluated && /[0-9.]/.test(key)) c.expr = "";
-    c.justEvaluated = false;
-    c.expr += key;
-    c.value = c.expr;
-    updateCalcDom();
-    return true;
-  }
-  if (key === "Backspace") {
-    c.justEvaluated = false;
-    c.expr = c.expr.slice(0, -1);
-    c.value = c.expr || "0";
-    updateCalcDom();
-    return true;
-  }
-  if (key === "Escape") {
-    c.expr = "";
-    c.value = "0";
-    c.justEvaluated = false;
-    updateCalcDom();
-    return true;
-  }
-  if (key === "Enter" || key === "=") {
-    evalCalcNow();
-    return true;
-  }
+  if (/^[0-9.()%]$/.test(key)) { calcPress(key); return true; }
+  if (key === "+") { calcPress("+"); return true; }
+  if (key === "-") { calcPress("−"); return true; }
+  if (key === "*") { calcPress("×"); return true; }
+  if (key === "/") { calcPress("÷"); return true; }
+  if (key === "Enter" || key === "=") { calcPress("="); return true; }
+  if (key === "Backspace") { calcPress("BS"); return true; }
+  if (key === "Escape" || key.toLowerCase() === "c") { calcPress("C"); return true; }
   return false;
-}
-
-function updateCalcDom() {
-  const e = document.getElementById("calc-expr");
-  const v = document.getElementById("calc-val");
-  if (e) e.textContent = state.calc.expr || " ";
-  if (v) v.textContent = state.calc.value;
-}
-
-function evalCalcNow() {
-  const c = state.calc;
-  if (!c.expr.trim()) return;
-  try {
-    const res = safeEvalExpr(c.expr);
-    const entry = `${c.expr} = ${res}`;
-    c.value = String(res);
-    c.expr = String(res);
-    c.justEvaluated = true;
-    const hist = Array.isArray(state.settings.calc_history) ? [...state.settings.calc_history] : [];
-    hist.unshift(entry);
-    if (hist.length > 20) hist.length = 20;
-    sounds.click();
-    hooks.patchSettings({ calc_history: hist });
-  } catch (err) {
-    sounds.error();
-    c.value = err.message === "DIV0" ? t("calc.div_zero") : t("calc.invalid");
-    c.justEvaluated = true;
-    updateCalcDom();
-  }
 }
 
 export function renderCalculator(ws) {
   const c = state.calc;
   const hist = Array.isArray(state.settings.calc_history) ? state.settings.calc_history : [];
   const keys = [
-    ["C", "op"], ["(", "op"], [")", "op"], ["÷", "op"],
-    ["7", "n"], ["8", "n"], ["9", "n"], ["×", "op"],
-    ["4", "n"], ["5", "n"], ["6", "n"], ["−", "op"],
-    ["1", "n"], ["2", "n"], ["3", "n"], ["+", "op"],
-    ["0", "n"], [".", "n"], ["⌫", "op"], ["=", "eq"],
+    ["C", "op"], ["BS", "op", "⌫"], ["()", "op"], ["÷", "op"],
+    ["7", ""], ["8", ""], ["9", ""], ["×", "op"],
+    ["4", ""], ["5", ""], ["6", ""], ["−", "op"],
+    ["1", ""], ["2", ""], ["3", ""], ["+", "op"],
+    ["%", ""], ["0", ""], [".", ""], ["=", "eq"],
   ];
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.calculator.title"))}</h1>
-        <p class="page-sub">${esc(t("page.calculator.sub"))}</p>
-      </header>
+      ${pageHeaderHtml("calculator")}
 
-      <div class="calc-layout">
+      <div class="two-col-32">
         <div class="card">
-          <div class="calc-screen">
-            <div class="calc-expr" id="calc-expr">${esc(c.expr || " ")}</div>
-            <div class="calc-val mono" id="calc-val">${esc(c.value)}</div>
+          <div class="calc-display-v3">
+            <div class="calc-expr-v3">${c.justEvaluated ? "" : esc(c.expr && c.expr !== c.value ? c.expr : "")}</div>
+            <div class="calc-val-v3" id="calc-val">${esc(c.value || "0")}</div>
           </div>
-          <div class="calc-grid">
-            ${keys
-              .map(([k, kind]) => {
-                const cls = kind === "eq" ? "calc-eq" : kind === "op" ? "calc-op" : "calc-btn";
-                return `<button type="button" class="${cls}" data-ck="${esc(k)}">${esc(k)}</button>`;
-              })
-              .join("")}
+          <div class="calc-grid-v3">
+            ${keys.map(([tok, cls, lbl]) => `<button type="button" class="calc-key calc-key-v3 ${cls}" data-ckey="${esc(tok)}">${esc(lbl || tok)}</button>`).join("")}
           </div>
-          <p class="muted-text" style="margin:14px 0 0;font-size:11.5px">${esc(t("calc.keys"))}</p>
         </div>
 
-        <div class="card" style="min-height:320px;display:flex;flex-direction:column">
-          <div class="row-inline" style="justify-content:space-between;margin-bottom:8px">
-            <span class="section-title" style="margin:0">${esc(t("calc.history"))}</span>
-            ${hist.length ? `<button type="button" class="btn-ghost" id="calc-ch" style="font-size:11.5px">${esc(t("calc.clear_hist"))}</button>` : ""}
+        <div class="card" style="display:flex;flex-direction:column">
+          <div class="row-inline" style="justify-content:space-between;margin-bottom:10px">
+            <h2 class="section-title" style="margin:0">History</h2>
+            <button type="button" class="btn-ghost" id="calc-hclr" style="font-size:12px">${esc(t("common.clear"))}</button>
           </div>
-          <div style="flex:1;overflow-y:auto;max-height:300px">
+          <div style="flex:1;overflow-y:auto;max-height:360px">
             ${
               hist.length
-                ? hist.map((h) => `<button type="button" class="calc-hist-item" data-use="${esc(h.split("=").pop()?.trim() || "")}">${esc(h)}</button>`).join("")
-                : `<span class="muted-text" style="font-size:12px">—</span>`
+                ? hist.map((line) => `<button type="button" class="calc-hist-item" data-ch="${esc(line)}">${esc(line)}</button>`).join("")
+                : ""
             }
           </div>
         </div>
@@ -501,92 +459,81 @@ export function renderCalculator(ws) {
     </div>
   `;
 
-  ws.querySelectorAll("[data-ck]").forEach((b) => {
+  ws.querySelectorAll("[data-ckey]").forEach((b) => {
+    b.addEventListener("click", () => { sounds.tick(); calcPress(b.dataset.ckey); });
+  });
+  ws.querySelectorAll("[data-ch]").forEach((b) => {
     b.addEventListener("click", () => {
-      sounds.click();
-      const k = b.dataset.ck;
-      if (k === "C") handleCalcKey("Escape");
-      else if (k === "⌫") handleCalcKey("Backspace");
-      else if (k === "=") evalCalcNow();
-      else if (k === "×") handleCalcKey("*");
-      else if (k === "÷") handleCalcKey("/");
-      else if (k === "−") handleCalcKey("-");
-      else handleCalcKey(k);
+      const rhs = (b.dataset.ch.split("=")[1] || "").trim();
+      if (rhs) { c.expr = rhs; c.value = rhs; c.justEvaluated = false; hooks.renderPage(); }
     });
   });
-  document.getElementById("calc-ch")?.addEventListener("click", () => hooks.patchSettings({ calc_history: [] }));
-  ws.querySelectorAll("[data-use]").forEach((b) => {
-    b.addEventListener("click", () => {
-      c.expr = b.dataset.use;
-      c.value = b.dataset.use;
-      c.justEvaluated = false;
-      updateCalcDom();
-    });
+  document.getElementById("calc-hclr").addEventListener("click", () => {
+    state.settings.calc_history = [];
+    invoke("save_settings", { patch: { calc_history: [] } }).catch(() => {});
+    hooks.renderPage();
   });
 }
 
-// ========================================================================= DRIVE LINK CONVERTER
+/* =========================================================================
+   4. DRIVE LINK MAKER (`22_drive.png`)
+   ========================================================================= */
 function convertDriveUrl(raw) {
-  const u = raw.trim();
-  if (!u) return { out: "", msg: "" };
-  const doc = u.match(/docs\.google\.com\/(document|spreadsheets|presentation)\/d\/([a-zA-Z0-9_-]{20,})/);
-  if (doc) {
-    const ext = { document: "docx", spreadsheets: "xlsx", presentation: "pptx" }[doc[1]];
-    return { out: `https://docs.google.com/${doc[1]}/d/${doc[2]}/export?format=${ext}`, msg: t("drive.ok"), ok: true };
-  }
-  if (u.includes("folders/")) return { out: "", msg: t("drive.folder"), ok: false };
-  const file = u.match(/(?:file\/d\/|open\?id=|uc\?(?:[^#]*&)?id=|\/d\/)([a-zA-Z0-9_-]{20,})/);
-  if (file) return { out: `https://drive.google.com/uc?export=download&id=${file[1]}`, msg: t("drive.ok"), ok: true };
-  return { out: "", msg: t("drive.bad"), ok: false };
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const doc = s.match(/docs\.google\.com\/document\/d\/([a-zA-Z0-9_-]+)/);
+  if (doc) return `https://docs.google.com/document/d/${doc[1]}/export?format=docx`;
+  const sheet = s.match(/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
+  if (sheet) return `https://docs.google.com/spreadsheets/d/${sheet[1]}/export?format=xlsx`;
+  const slide = s.match(/docs\.google\.com\/presentation\/d\/([a-zA-Z0-9_-]+)/);
+  if (slide) return `https://docs.google.com/presentation/d/${slide[1]}/export/pptx`;
+  const file = s.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/) || s.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (file) return `https://drive.google.com/uc?export=download&id=${file[1]}`;
+  return "";
 }
 
 export function renderDrive(ws) {
   const d = state.drive;
+  const out = convertDriveUrl(d.input);
+  d.output = out;
+
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.drive.title"))}</h1>
-        <p class="page-sub">${esc(t("page.drive.sub"))}</p>
-      </header>
+      ${pageHeaderHtml("drive")}
 
       <div class="card">
-        <label class="field-label" for="drv-in">${esc(t("drive.share"))}</label>
-        <input type="text" id="drv-in" class="line-input" style="width:100%;margin-bottom:20px" placeholder="https://drive.google.com/file/d/…/view?usp=sharing" value="${esc(d.input)}" />
-
-        <label class="field-label" for="drv-out">${esc(t("drive.direct"))}</label>
-        <input type="text" id="drv-out" class="line-input mono" style="width:100%" readonly placeholder="${esc(t("drive.auto"))}" value="${esc(d.output)}" />
-
-        <p class="muted-text" id="drv-st" style="margin:12px 0 0">${esc(d.status || t("drive.hint"))}</p>
-        <p class="muted-text" style="margin:6px 0 0;font-size:11.5px">${esc(t("drive.types"))}</p>
+        <div style="margin-bottom:22px">
+          <label class="field-label" for="drv-in">Share link</label>
+          <input type="text" id="drv-in" class="line-input" value="${esc(d.input)}"
+            placeholder="https://drive.google.com/file/d/…/view?usp=sharing" style="width:100%" autocomplete="off" />
+        </div>
+        <div>
+          <label class="field-label" for="drv-out">Direct download link</label>
+          <input type="text" id="drv-out" class="line-input mono" value="${esc(out)}" readonly
+            placeholder="Appears here automatically…" style="width:100%" />
+        </div>
       </div>
 
-      <div class="row-inline">
-        <button type="button" class="btn-primary" id="drv-copy" ${!d.output ? "disabled" : ""}>${esc(primaryLabel(t("drive.copy")))}</button>
-        <button type="button" class="btn-outline" id="drv-open" ${!d.output ? "disabled" : ""}>Open</button>
+      <div class="page-primary-row" data-morph="primary">
+        <button type="button" class="btn-primary" id="drv-copy" ${!out ? "disabled" : ""}>${esc(primaryLabel("Copy"))}</button>
       </div>
     </div>
   `;
 
   document.getElementById("drv-in").addEventListener("input", (e) => {
     d.input = e.target.value;
-    const r = convertDriveUrl(d.input);
-    d.output = r.out;
-    d.status = r.msg;
-    document.getElementById("drv-out").value = d.output;
-    const st = document.getElementById("drv-st");
-    st.textContent = d.status || t("drive.hint");
-    st.className = r.out ? "status-ok" : d.input.trim() ? "status-warn" : "muted-text";
-    document.getElementById("drv-copy").disabled = !d.output;
-    document.getElementById("drv-open").disabled = !d.output;
+    d.output = convertDriveUrl(d.input);
+    const outEl = document.getElementById("drv-out");
+    const cpBtn = document.getElementById("drv-copy");
+    if (outEl) outEl.value = d.output;
+    if (cpBtn) cpBtn.disabled = !d.output;
   });
-
   document.getElementById("drv-copy").addEventListener("click", async () => {
-    if (!d.output) return;
+    if (!d.output) { shakeError(document.getElementById("drv-in")); return; }
     await copyTextSafe(d.output);
     sounds.success();
-    showToast(t("drive.copied"));
-  });
-  document.getElementById("drv-open").addEventListener("click", () => {
-    if (d.output) openExternal(d.output);
+    showToast("Direct link copied!");
   });
 }
+
+void renderJobFooterHtml;

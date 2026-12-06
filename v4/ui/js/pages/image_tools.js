@@ -1,140 +1,163 @@
 /**
- * Pure Rust Image Tools (multi-file batch) & instant QR Studio.
+ * Amara Suite v4.0 — Exact 1:1 v3.0.0 Image & QR Pages:
+ *  - Image Tools (`15_images.png`) — pure Rust batch convert/resize/rotate
+ *  - QR Studio (`18_qr.png`) — 2-column 3:2 split, crisp white preview card, live pure Rust SVG/PNG
  */
-import { copyTextSafe, invoke, isTauri, pickFiles, saveFileDialog } from "../ipc.js";
-import { sounds } from "../feel.js";
+import { copyTextSafe, invoke, isTauri, pickFiles, pickFolder, saveFileDialog } from "../ipc.js";
+import { shakeError, sounds } from "../feel.js";
 import {
-  IMG_EDIT_EXTS,
+  IMG_EXTS,
+  advDetailsHtml,
   bindJobFooter,
+  bindPresetMenu,
+  dropZoneHtml,
   esc,
   executeToolJob,
   hooks,
+  iconSpan,
+  pageHeaderHtml,
   pageWrapClass,
   primaryLabel,
   renderJobFooterHtml,
   showToast,
   state,
   t,
+  tOr,
+  toggleRowHtml,
 } from "../core.js";
 
-// ========================================================================= BATCH IMAGE TOOLS
 export function addImagesToBatch(paths) {
-  const existing = new Set(state.images.files);
-  for (const p of paths) {
-    const ext = p.split(".").pop()?.toLowerCase() || "";
-    if (IMG_EDIT_EXTS.includes(ext) && !existing.has(p)) {
-      state.images.files.push(p);
-      existing.add(p);
-    }
+  const im = state.images;
+  const set = new Set(im.files);
+  for (const p of paths || []) {
+    const ext = String(p).split(".").pop()?.toLowerCase() || "";
+    if (IMG_EXTS.includes(ext)) set.add(p);
   }
-  hooks.renderPage();
+  im.files = Array.from(set);
+  if (state.activePage === "images") hooks.renderPage();
 }
 
+/* =========================================================================
+   1. IMAGE TOOLS (`15_images.png`)
+   ========================================================================= */
 export function renderImages(ws) {
-  const s = state.images;
+  const im = state.images;
   const slot = state.jobs.images;
-  const formats = [
-    ["same", t("comp.img.same")],
-    ["webp", "WEBP"],
-    ["jpg", "JPG"],
-    ["png", "PNG"],
-    ["bmp", "BMP"],
-    ["tiff", "TIFF"],
-    ["ico", "ICO (icon)"],
-  ];
+  const isLosslessPng = im.format === "png";
+  const compLabel = im.compression >= 9 ? "maximum" : im.compression <= 2 ? "fast" : `level ${im.compression}`;
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.images.title"))}</h1>
-        <p class="page-sub">${esc(t("page.images.sub"))}</p>
-      </header>
+      ${pageHeaderHtml("images", { presets: true })}
 
-      <div class="drop-zone ${s.files.length ? "compact" : ""}" id="img-drop" tabindex="0" role="button">
-        ${s.files.length ? esc(t("drop.swap_multi")) : esc(t("drop.images"))}
-      </div>
+      ${dropZoneHtml({
+        id: "im-drop",
+        demo: "images",
+        multiple: true,
+        exts: "PNG, JPG, JPEG, WEBP, GIF +8",
+        pickFolderId: "im-pick-dir",
+        slim: im.files.length > 0,
+      })}
 
       ${
-        s.files.length
+        im.files.length
           ? `
-        <div class="row-inline" style="justify-content:space-between;margin-bottom:8px">
-          <span class="muted-text">${esc(t("files.selected", { n: s.files.length }))} · Pure Rust engine</span>
-          <button type="button" class="btn-ghost" id="img-clear-all" ${slot.running ? "disabled" : ""}>${esc(t("common.clear"))}</button>
-        </div>
-        <div class="batch-list">
-          ${s.files
-            .map((p, i) => {
-              const name = p.split(/[\\/]/).pop() || p;
-              return `
-              <div class="batch-row">
-                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(p)}">${esc(name)}</span>
-                <button type="button" class="btn-ghost" data-rm-img="${i}" ${slot.running ? "disabled" : ""} style="padding:2px 6px">×</button>
-              </div>`;
-            })
-            .join("")}
-        </div>`
+          <div class="card" style="padding:14px 20px">
+            <div class="row-inline" style="justify-content:space-between;margin-bottom:8px">
+              <span style="font-weight:500;font-size:13px">${im.files.length} image${im.files.length === 1 ? "" : "s"} queued</span>
+              <div class="row-inline" style="gap:8px">
+                <button type="button" class="btn-ghost" id="im-add-more" style="font-size:12px">+ Add more</button>
+                <button type="button" class="btn-ghost" id="im-clr-all" style="font-size:12px">${esc(t("common.clear"))}</button>
+              </div>
+            </div>
+            <div style="max-height:140px;overflow-y:auto;display:flex;flex-direction:column;gap:4px">
+              ${im.files.slice(0, 40).map((p, i) => `
+                <div class="batch-row">
+                  <span class="mono" style="font-size:11.8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.split(/[\\/]/).pop())}</span>
+                  <button type="button" class="icon-btn xs" data-im-rm="${i}" aria-label="Remove">${iconSpan("x", "xs")}</button>
+                </div>`).join("")}
+            </div>
+          </div>`
           : ""
       }
 
       <div class="card">
-        <div class="form-grid">
+        <div class="form-grid-2" style="margin-bottom:20px">
           <div>
-            <label class="field-label" for="img-fmt">${esc(t("img.format"))}</label>
-            <select id="img-fmt" class="line-select" style="width:100%" ${slot.running ? "disabled" : ""}>
-              ${formats.map(([k, lbl]) => `<option value="${k}" ${s.format === k ? "selected" : ""}>${esc(lbl)}</option>`).join("")}
+            <label class="field-label" for="im-fmt">${esc(tOr("conv.format", "Target format"))}</label>
+            <select id="im-fmt" class="line-select" style="width:100%">
+              <option value="png" ${im.format === "png" ? "selected" : ""}>PNG</option>
+              <option value="jpg" ${im.format === "jpg" ? "selected" : ""}>JPG</option>
+              <option value="webp" ${im.format === "webp" ? "selected" : ""}>WEBP</option>
+              <option value="bmp" ${im.format === "bmp" ? "selected" : ""}>BMP</option>
+              <option value="tiff" ${im.format === "tiff" ? "selected" : ""}>TIFF</option>
+              <option value="ico" ${im.format === "ico" ? "selected" : ""}>ICO</option>
+              <option value="same" ${im.format === "same" ? "selected" : ""}>Same as source</option>
             </select>
           </div>
           <div>
-            <label class="field-label" for="img-q">Quality (<span class="mono" id="img-q-val">${s.quality}</span>)</label>
-            <input type="range" id="img-q" class="range-slider" min="15" max="100" value="${s.quality}" ${slot.running ? "disabled" : ""} />
-          </div>
-          <div>
-            <label class="field-label" for="img-rmode">Resize</label>
-            <select id="img-rmode" class="line-select" style="width:100%" ${slot.running ? "disabled" : ""}>
-              <option value="none" ${s.resizeMode === "none" ? "selected" : ""}>${esc(t("conv.same"))}</option>
-              <option value="percent" ${s.resizeMode === "percent" ? "selected" : ""}>Percentage (%)</option>
-              <option value="max_side" ${s.resizeMode === "max_side" ? "selected" : ""}>Max side (px)</option>
-              <option value="width" ${s.resizeMode === "width" ? "selected" : ""}>Exact width (px)</option>
+            <label class="field-label" for="im-rsz">Resize</label>
+            <select id="im-rsz" class="line-select" style="width:100%">
+              <option value="none" ${im.resizeMode === "none" ? "selected" : ""}>Original size</option>
+              <option value="percent" ${im.resizeMode === "percent" ? "selected" : ""}>Scale by percentage (%)</option>
+              <option value="max_side" ${im.resizeMode === "max_side" ? "selected" : ""}>Fit max side (px)</option>
+              <option value="width" ${im.resizeMode === "width" ? "selected" : ""}>Exact width (px)</option>
             </select>
-          </div>
-          ${
-            s.resizeMode !== "none"
-              ? `
-            <div>
-              <label class="field-label" for="img-rval">${s.resizeMode === "percent" ? "Percent (%)" : "Pixels (px)"}</label>
-              <input type="number" id="img-rval" class="line-input mono" style="width:100%" min="1" max="12000" value="${s.resizeValue}" ${slot.running ? "disabled" : ""} />
-            </div>`
-              : ""
-          }
-          <div>
-            <label class="field-label" for="img-rot">Rotate</label>
-            <select id="img-rot" class="line-select" style="width:100%" ${slot.running ? "disabled" : ""}>
-              ${[0, 90, 180, 270].map((d) => `<option value="${d}" ${s.rotate === d ? "selected" : ""}>${d}°</option>`).join("")}
-            </select>
-          </div>
-          <div>
-            <label class="field-label" for="img-bg">Background (for JPG/BMP)</label>
-            <input type="color" id="img-bg" value="${esc(s.bgColor)}" style="width:48px;height:30px;border:1px solid var(--line);background:transparent;border-radius:6px;padding:2px" />
           </div>
         </div>
 
-        <div class="row-inline" style="margin-top:18px;gap:18px">
-          <label class="row-inline" style="gap:8px;font-size:12.5px">
-            <input type="checkbox" id="img-fh" ${s.flipH ? "checked" : ""} /> Flip horizontal
-          </label>
-          <label class="row-inline" style="gap:8px;font-size:12.5px">
-            <input type="checkbox" id="img-fv" ${s.flipV ? "checked" : ""} /> Flip vertical
-          </label>
-          <label class="row-inline" style="gap:8px;font-size:12.5px">
-            <input type="checkbox" id="img-gray" ${s.grayscale ? "checked" : ""} /> Grayscale
-          </label>
+        ${
+          im.resizeMode !== "none"
+            ? `<div class="row-inline" style="gap:12px;margin:-6px 0 18px">
+                 <span class="muted-text" style="font-size:12px">${im.resizeMode === "percent" ? "Scale (%)" : "Pixels"}</span>
+                 <input type="number" id="im-rval" class="line-input mono" min="1" max="16000" value="${im.resizeValue}" style="width:100px" />
+               </div>`
+            : ""
+        }
+
+        <h3 class="section-title" style="font-size:13.4px;margin:2px 0 14px">Format settings</h3>
+
+        <div class="form-grid-2" style="margin-bottom:18px;align-items:end">
+          <div>
+            <span class="field-label">${isLosslessPng ? "Compression" : "Quality"}</span>
+            <div class="row-inline" style="gap:14px;padding-bottom:6px">
+              ${
+                isLosslessPng
+                  ? `<input type="range" id="im-comp" class="range-slider" min="1" max="9" value="${im.compression}" style="flex:1" />
+                     <span class="muted-text" id="im-compv" style="font-size:12px;min-width:68px">${esc(compLabel)}</span>`
+                  : `<input type="range" id="im-qual" class="range-slider" min="10" max="100" value="${im.quality}" style="flex:1" />
+                     <span class="muted-text mono" id="im-qualv" style="font-size:12px;min-width:40px">${im.quality}%</span>`
+              }
+            </div>
+          </div>
+          <div>
+            <label class="field-label" for="im-col">Colors</label>
+            <select id="im-col" class="line-select" style="width:100%">
+              <option value="full" ${!im.grayscale ? "selected" : ""}>Full color</option>
+              <option value="gray" ${im.grayscale ? "selected" : ""}>Grayscale (black &amp; white)</option>
+            </select>
+          </div>
         </div>
+
+        ${toggleRowHtml("im-exif", "Keep EXIF (camera, date, location)", im.keepExif)}
+
+        ${advDetailsHtml(
+          "Transform (rotate / flip)",
+          `<div class="row-inline" style="gap:18px">
+             <div>
+               <label class="field-label" for="im-rot">Rotate</label>
+               <select id="im-rot" class="line-select" style="min-width:110px">
+                 ${[0, 90, 180, 270].map((d) => `<option value="${d}" ${im.rotate === d ? "selected" : ""}>${d}°</option>`).join("")}
+               </select>
+             </div>
+             ${toggleRowHtml("im-fh", "Flip horizontal", im.flipH)}
+             ${toggleRowHtml("im-fv", "Flip vertical", im.flipV)}
+           </div>`
+        )}
       </div>
 
-      <div class="row-inline">
-        <button type="button" class="btn-primary" id="img-start" ${!s.files.length || slot.running ? "disabled" : ""}>
-          ${esc(primaryLabel(`${t("conv.start")} (${s.files.length})`))}
-        </button>
+      <div class="page-primary-row" data-morph="primary">
+        <button type="button" class="btn-primary" id="im-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("img.start", "Convert")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-images">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -142,239 +165,209 @@ export function renderImages(ws) {
     </div>
   `;
 
-  document.getElementById("img-drop").addEventListener("click", async () => {
-    if (slot.running) return;
-    const picked = await pickFiles({ title: t("drop.choose"), filters: [{ name: "Images", extensions: IMG_EDIT_EXTS }] });
-    if (picked.length) addImagesToBatch(picked);
-    else if (!isTauri()) showToast("Multi-file dialog active in native Tauri app.");
+  const browse = async () => {
+    const list = await pickFiles({ title: t("drop.choose"), filters: [{ name: "Images", extensions: IMG_EXTS }] });
+    if (list.length) { sounds.drop(); addImagesToBatch(list); }
+    else if (!isTauri()) showToast("Desktop file dialog active in native Tauri app.");
+  };
+
+  const dropEl = document.getElementById("im-drop");
+  dropEl.addEventListener("click", (e) => {
+    if (e.target.closest?.("#im-pick-dir")) return;
+    browse();
   });
-  document.getElementById("img-clear-all")?.addEventListener("click", () => { s.files = []; hooks.renderPage(); });
-  ws.querySelectorAll("[data-rm-img]").forEach((b) => {
-    b.addEventListener("click", () => { s.files.splice(Number(b.dataset.rmImg), 1); hooks.renderPage(); });
+  document.getElementById("im-pick-dir")?.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    const dir = await pickFolder({ title: t("drop.pick_folder") });
+    if (!dir) { if (!isTauri()) showToast("Desktop folder picker active in native Tauri app."); return; }
+    showToast(`Selected folder: ${dir}`);
   });
-  document.getElementById("img-fmt").addEventListener("change", (e) => { s.format = e.target.value; });
-  document.getElementById("img-q").addEventListener("input", (e) => {
-    s.quality = Number(e.target.value);
-    document.getElementById("img-q-val").textContent = String(s.quality);
+  document.getElementById("im-add-more")?.addEventListener("click", browse);
+  document.getElementById("im-clr-all")?.addEventListener("click", () => { im.files = []; hooks.renderPage(); });
+  ws.querySelectorAll("[data-im-rm]").forEach((b) => {
+    b.addEventListener("click", () => { im.files.splice(Number(b.dataset.imRm), 1); hooks.renderPage(); });
   });
-  document.getElementById("img-rmode").addEventListener("change", (e) => {
-    s.resizeMode = e.target.value;
-    if (s.resizeMode === "percent") s.resizeValue = 50;
-    else if (s.resizeMode !== "none" && s.resizeValue <= 100) s.resizeValue = 1920;
+
+  document.getElementById("im-fmt").addEventListener("change", (e) => { im.format = e.target.value; hooks.renderPage(); });
+  document.getElementById("im-rsz").addEventListener("change", (e) => {
+    im.resizeMode = e.target.value;
+    if (im.resizeMode === "percent" && im.resizeValue > 400) im.resizeValue = 50;
+    if ((im.resizeMode === "max_side" || im.resizeMode === "width") && im.resizeValue < 128) im.resizeValue = 1920;
     hooks.renderPage();
   });
-  document.getElementById("img-rval")?.addEventListener("input", (e) => { s.resizeValue = Math.max(1, Number(e.target.value) || 1); });
-  document.getElementById("img-rot").addEventListener("change", (e) => { s.rotate = Number(e.target.value); });
-  document.getElementById("img-bg").addEventListener("input", (e) => { s.bgColor = e.target.value; });
-  document.getElementById("img-fh").addEventListener("change", (e) => { s.flipH = e.target.checked; });
-  document.getElementById("img-fv").addEventListener("change", (e) => { s.flipV = e.target.checked; });
-  document.getElementById("img-gray").addEventListener("change", (e) => { s.grayscale = e.target.checked; });
+  document.getElementById("im-rval")?.addEventListener("input", (e) => { im.resizeValue = Math.max(1, Number(e.target.value) || 100); });
+  document.getElementById("im-comp")?.addEventListener("input", (e) => {
+    im.compression = Number(e.target.value);
+    document.getElementById("im-compv").textContent = im.compression >= 9 ? "maximum" : im.compression <= 2 ? "fast" : `level ${im.compression}`;
+  });
+  document.getElementById("im-qual")?.addEventListener("input", (e) => {
+    im.quality = Number(e.target.value);
+    document.getElementById("im-qualv").textContent = `${im.quality}%`;
+  });
+  document.getElementById("im-col").addEventListener("change", (e) => { im.grayscale = e.target.value === "gray"; });
+  document.getElementById("im-exif").addEventListener("click", () => { im.keepExif = !im.keepExif; sounds.toggle(im.keepExif); hooks.renderPage(); });
+  document.getElementById("im-rot")?.addEventListener("change", (e) => { im.rotate = Number(e.target.value); });
+  document.getElementById("im-fh")?.addEventListener("click", () => { im.flipH = !im.flipH; sounds.toggle(im.flipH); hooks.renderPage(); });
+  document.getElementById("im-fv")?.addEventListener("click", () => { im.flipV = !im.flipV; sounds.toggle(im.flipV); hooks.renderPage(); });
 
-  document.getElementById("img-start").addEventListener("click", () => {
-    executeToolJob("images", `${s.files.length} image(s) -> ${s.format.toUpperCase()}`, "start_batch_images", (jid) => ({
+  document.getElementById("im-go").addEventListener("click", () => {
+    if (!im.files.length) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    executeToolJob("images", `${im.files.length} images`, "start_batch_images", (jid) => ({
       req: {
         job_id: jid,
-        paths: [...s.files],
-        format: s.format,
-        quality: s.quality,
-        resize_mode: s.resizeMode,
-        resize_value: s.resizeValue,
-        rotate: s.rotate,
-        flip_h: s.flipH,
-        flip_v: s.flipV,
-        grayscale: s.grayscale,
-        bg_color: s.bgColor,
+        paths: [...im.files],
+        format: im.format,
+        quality: im.quality,
+        resize_mode: im.resizeMode,
+        resize_value: im.resizeValue,
+        rotate: im.rotate,
+        flip_h: im.flipH,
+        flip_v: im.flipV,
+        grayscale: im.grayscale,
+        bg_color: im.bgColor || "#ffffff",
       },
     }));
   });
+
+  bindPresetMenu(ws, "images", () => ({ format: im.format, quality: im.quality, resizeMode: im.resizeMode, resizeValue: im.resizeValue, grayscale: im.grayscale }), (x) => Object.assign(im, x));
   bindJobFooter(ws, "images");
 }
 
-// ========================================================================= QR STUDIO
-function qrContent(q) {
-  if (q.kind === "wifi") {
-    const ssid = q.ssid.trim();
-    if (!ssid) return "";
-    const escW = (v) => v.replaceAll("\\", "\\\\").replaceAll(";", "\\;").replaceAll(",", "\\,").replaceAll(":", "\\:");
-    return `WIFI:T:${q.sec};S:${escW(ssid)};P:${escW(q.pass)};${q.hidden ? "H:true;" : ""};`;
-  }
-  if (q.kind === "text") return q.text;
-  const raw = q.link.trim();
-  if (!raw) return "";
-  return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-}
+/* =========================================================================
+   2. QR STUDIO (`18_qr.png`) — Exact 2-column 3:2 layout
+   ========================================================================= */
+const QR_COLORS = {
+  black: ["#000000", "Black"],
+  navy: ["#112a5c", "Navy"],
+  crimson: ["#9e142d", "Crimson"],
+  forest: ["#114b2f", "Forest"],
+  violet: ["#4c1d95", "Violet"],
+};
 
-async function refreshQrPreview() {
-  const q = state.qr;
-  const content = qrContent(q);
-  const box = document.getElementById("qr-svg-box");
-  const meta = document.getElementById("qr-meta");
-  if (!content) {
-    q.svg = "";
-    q.modules = 0;
-    q.chars = 0;
-    if (box) box.innerHTML = `<span class="muted-text" style="padding:18px;text-align:center;color:#555">${esc(t("qr.empty"))}</span>`;
-    if (meta) meta.textContent = "";
-    return;
+function buildQrPayload(q) {
+  if (q.kind === "wifi") {
+    if (!q.ssid.trim()) return "";
+    const escW = (s) => String(s).replace(/([\\;,:"])/g, "\\$1");
+    return `WIFI:T:${q.sec};S:${escW(q.ssid)};P:${escW(q.pass)};H:${q.hidden ? "true" : "false"};;`;
   }
-  try {
-    const pv = await invoke("cmd_qr_preview", {
-      req: { content, fg: q.fg, bg: q.bg, ecc: q.ecc, size_px: q.sizePx },
-    });
-    q.svg = pv.svg;
-    q.modules = pv.modules;
-    q.chars = pv.chars;
-    if (box) box.innerHTML = pv.svg;
-    if (meta) meta.textContent = t("qr.info", { n: pv.modules, px: q.sizePx, chars: pv.chars });
-  } catch (e) {
-    if (meta) meta.textContent = String(e);
-  }
+  return (q.kind === "text" ? q.text : q.link).trim();
 }
 
 export function renderQr(ws) {
   const q = state.qr;
-  const presets = [
-    ["#000000", t("qr.c.black")],
-    ["#b3122f", t("qr.c.red")],
-    ["#1d4ed8", t("qr.c.blue")],
-    ["#15803d", t("qr.c.green")],
-    ["#7c3aed", t("qr.c.purple")],
-    ["#db2777", t("qr.c.pink")],
+  const content = buildQrPayload(q);
+  const sizes = [
+    [256, "Small"],
+    [512, "Medium"],
+    [1024, "Large"],
+    [2048, "Print"],
   ];
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.qr.title"))}</h1>
-        <p class="page-sub">${esc(t("page.qr.sub"))}</p>
-      </header>
+      ${pageHeaderHtml("qr")}
 
-      <div class="qr-layout">
+      <div class="two-col-32">
         <div class="card">
-          <div class="segmented" role="group">
-            ${["link", "text", "wifi"]
-              .map((k) => `<button type="button" class="seg-btn" data-qkind="${k}" aria-pressed="${q.kind === k}">${esc(t(`qr.k.${k}`))}</button>`)
-              .join("")}
+          <span class="field-label">Content type</span>
+          <div class="segmented" data-seg-key="qr-k">
+            <button type="button" class="seg-btn" data-qk="link" aria-pressed="${q.kind === "link"}">Link</button>
+            <button type="button" class="seg-btn" data-qk="text" aria-pressed="${q.kind === "text"}">Text</button>
+            <button type="button" class="seg-btn" data-qk="wifi" aria-pressed="${q.kind === "wifi"}">WiFi</button>
           </div>
 
-          ${
-            q.kind === "link"
-              ? `
-            <label class="field-label" for="qr-link">${esc(t("qr.k.link"))}</label>
-            <input type="text" id="qr-link" class="line-input" style="width:100%;margin-bottom:18px" placeholder="${esc(t("qr.link_ph"))}" value="${esc(q.link)}" />`
-              : q.kind === "text"
-                ? `
-            <label class="field-label" for="qr-text">${esc(t("qr.k.text"))}</label>
-            <textarea id="qr-text" rows="3" style="width:100%;background:rgba(255,255,255,0.03);border:1px solid var(--line);border-radius:10px;padding:10px;color:var(--text);margin-bottom:18px;resize:vertical">${esc(q.text)}</textarea>`
-                : `
-            <div class="form-grid" style="margin-bottom:18px">
-              <div>
-                <label class="field-label" for="qr-ssid">Network name (SSID)</label>
-                <input type="text" id="qr-ssid" class="line-input" style="width:100%" value="${esc(q.ssid)}" />
-              </div>
-              <div>
-                <label class="field-label" for="qr-pass">Password</label>
-                <input type="text" id="qr-pass" class="line-input" style="width:100%" value="${esc(q.pass)}" />
-              </div>
-              <div>
-                <label class="field-label" for="qr-sec">Security</label>
-                <select id="qr-sec" class="line-select" style="width:100%">
-                  <option value="WPA" ${q.sec === "WPA" ? "selected" : ""}>WPA / WPA2</option>
-                  <option value="WEP" ${q.sec === "WEP" ? "selected" : ""}>WEP</option>
-                  <option value="nopass" ${q.sec === "nopass" ? "selected" : ""}>Open</option>
-                </select>
-              </div>
-              <label class="row-inline" style="gap:8px;align-self:end;font-size:12.5px">
-                <input type="checkbox" id="qr-hid" ${q.hidden ? "checked" : ""} /> ${esc(t("qr.hidden"))}
-              </label>
-            </div>`
-          }
+          <div style="margin:36px 0 26px">
+            ${
+              q.kind === "link"
+                ? `<input type="text" id="qr-in" class="line-input" value="${esc(q.link)}" placeholder="example.com or youtube.com/watch?v=…" style="width:100%" autocomplete="off" />`
+                : q.kind === "text"
+                  ? `<textarea id="qr-in" rows="3" class="line-input" placeholder="Type any text or note…" style="width:100%;resize:vertical">${esc(q.text)}</textarea>`
+                  : `<div class="form-grid-2">
+                       <div><label class="field-label" for="qr-ssid">Network name (SSID)</label><input type="text" id="qr-ssid" class="line-input" value="${esc(q.ssid)}" style="width:100%" /></div>
+                       <div><label class="field-label" for="qr-pass">Password</label><input type="text" id="qr-pass" class="line-input" value="${esc(q.pass)}" style="width:100%" /></div>
+                     </div>`
+            }
+          </div>
 
-          <div class="form-grid">
-            <div>
-              <span class="field-label">${esc(t("qr.color"))}</span>
-              <div class="row-inline" style="gap:6px">
-                ${presets
-                  .map(([hex, lbl]) => `<button type="button" class="color-dot" data-qfg="${hex}" aria-pressed="${q.fg === hex}" title="${esc(lbl)}" style="background:${hex}"></button>`)
-                  .join("")}
-                <input type="color" id="qr-fg-pick" value="${esc(q.fg)}" style="width:26px;height:26px;border:1px solid var(--line);background:transparent;border-radius:6px;padding:1px" />
-              </div>
-            </div>
-            <div>
-              <label class="field-label" for="qr-size">Export size (px)</label>
-              <select id="qr-size" class="line-select" style="width:100%">
-                ${[256, 512, 1024, 2048].map((sz) => `<option value="${sz}" ${q.sizePx === sz ? "selected" : ""}>${sz}×${sz} px</option>`).join("")}
-              </select>
-            </div>
-            <div>
-              <label class="field-label" for="qr-ecc">Error correction</label>
-              <select id="qr-ecc" class="line-select" style="width:100%">
-                ${["L", "M", "Q", "H"].map((e) => `<option value="${e}" ${q.ecc === e ? "selected" : ""}>${e}</option>`).join("")}
-              </select>
-            </div>
+          <div class="row-inline" style="gap:12px;margin-bottom:20px">
+            <span class="field-label" style="margin:0">Color</span>
+            <select id="qr-col" class="line-select" style="min-width:90px">
+              ${Object.entries(QR_COLORS).map(([k, [, lbl]]) => `<option value="${k}" ${(q.colorName || "black") === k ? "selected" : ""}>${esc(lbl)}</option>`).join("")}
+            </select>
+          </div>
+
+          <span class="field-label">Size</span>
+          <div class="segmented" data-seg-key="qr-sz" style="margin-bottom:2px">
+            ${sizes.map(([px, lbl]) => `<button type="button" class="seg-btn" data-qs="${px}" aria-pressed="${q.sizePx === px}">${esc(lbl)}</button>`).join("")}
           </div>
         </div>
 
-        <div class="qr-frame">
-          <div class="qr-svg-box" id="qr-svg-box"></div>
-          <span class="muted-text mono" id="qr-meta" style="font-size:11px;text-align:center"></span>
-          <div class="row-inline" style="width:100%;justify-content:center">
-            <button type="button" class="btn-primary" id="qr-save-png" style="flex:1;padding:9px 14px">${esc(primaryLabel("PNG"))}</button>
-            <button type="button" class="btn-outline" id="qr-save-svg">SVG</button>
+        <div class="card" style="display:flex;flex-direction:column;align-items:flex-start">
+          <div class="qr-white-box" id="qr-preview">
+            ${
+              content && q.svg
+                ? q.svg
+                : `<span>Type something and the QR code appears here</span>`
+            }
           </div>
-          <button type="button" class="btn-ghost" id="qr-copy-svg" style="width:100%">${esc(t("qr.copy"))}</button>
+          <button type="button" class="btn-primary" id="qr-save-png" style="margin-bottom:10px" data-morph="primary">${esc(primaryLabel("Save PNG"))}</button>
+          <button type="button" class="btn-outline" id="qr-copy" style="width:100%">${iconSpan("copy", "sm")}<span>Copy to clipboard</span></button>
         </div>
       </div>
     </div>
   `;
 
-  ws.querySelectorAll("[data-qkind]").forEach((b) => {
-    b.addEventListener("click", () => { sounds.click(); q.kind = b.dataset.qkind; hooks.renderPage(); });
-  });
-  document.getElementById("qr-link")?.addEventListener("input", (e) => { q.link = e.target.value; refreshQrPreview(); });
-  document.getElementById("qr-text")?.addEventListener("input", (e) => { q.text = e.target.value; refreshQrPreview(); });
-  document.getElementById("qr-ssid")?.addEventListener("input", (e) => { q.ssid = e.target.value; refreshQrPreview(); });
-  document.getElementById("qr-pass")?.addEventListener("input", (e) => { q.pass = e.target.value; refreshQrPreview(); });
-  document.getElementById("qr-sec")?.addEventListener("change", (e) => { q.sec = e.target.value; refreshQrPreview(); });
-  document.getElementById("qr-hid")?.addEventListener("change", (e) => { q.hidden = e.target.checked; refreshQrPreview(); });
-  ws.querySelectorAll("[data-qfg]").forEach((b) => {
-    b.addEventListener("click", () => { q.fg = b.dataset.qfg; hooks.renderPage(); });
-  });
-  document.getElementById("qr-fg-pick").addEventListener("input", (e) => { q.fg = e.target.value; refreshQrPreview(); });
-  document.getElementById("qr-size").addEventListener("change", (e) => { q.sizePx = Number(e.target.value); refreshQrPreview(); });
-  document.getElementById("qr-ecc").addEventListener("change", (e) => { q.ecc = e.target.value; refreshQrPreview(); });
-
-  const doSave = async (isSvg) => {
-    const content = qrContent(q);
-    if (!content) return;
-    const ext = isSvg ? "svg" : "png";
-    const out = await saveFileDialog({
-      title: `Save QR (${ext.toUpperCase()})`,
-      defaultPath: `qrcode.${ext}`,
-      filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
-    });
-    if (!out) return;
-    try {
-      const saved = await invoke("cmd_qr_save", {
-        req: { content, fg: q.fg, bg: q.bg, ecc: q.ecc, size_px: q.sizePx },
-        outPath: out,
-        isSvg,
-      });
-      sounds.success();
-      showToast(t("job.saved", { name: saved.split(/[\\/]/).pop(), size: ext.toUpperCase() }));
-    } catch (e) {
-      showToast(String(e));
+  const updatePreview = async () => {
+    const val = buildQrPayload(q);
+    const box = document.getElementById("qr-preview");
+    if (!val) {
+      q.svg = "";
+      if (box) box.innerHTML = `<span>Type something and the QR code appears here</span>`;
+      return;
     }
+    try {
+      const res = await invoke("cmd_qr_preview", {
+        req: { content: val, fg: q.fg, bg: q.bg || "#ffffff", ecc: q.ecc || "M", size_px: q.sizePx },
+      });
+      q.svg = res?.svg || "";
+      if (box && q.svg) box.innerHTML = q.svg;
+    } catch {}
   };
 
-  document.getElementById("qr-save-png").addEventListener("click", () => doSave(false));
-  document.getElementById("qr-save-svg").addEventListener("click", () => doSave(true));
-  document.getElementById("qr-copy-svg").addEventListener("click", async () => {
-    if (!q.svg) return;
-    await copyTextSafe(q.svg);
-    sounds.click();
-    showToast(t("qr.copied"));
+  if (content && !q.svg) updatePreview();
+
+  ws.querySelectorAll("[data-qk]").forEach((b) => b.addEventListener("click", () => { q.kind = b.dataset.qk; q.svg = ""; sounds.click(); hooks.renderPage(); }));
+  document.getElementById("qr-in")?.addEventListener("input", (e) => {
+    if (q.kind === "text") q.text = e.target.value;
+    else q.link = e.target.value;
+    updatePreview();
+  });
+  document.getElementById("qr-ssid")?.addEventListener("input", (e) => { q.ssid = e.target.value; updatePreview(); });
+  document.getElementById("qr-pass")?.addEventListener("input", (e) => { q.pass = e.target.value; updatePreview(); });
+  document.getElementById("qr-col").addEventListener("change", (e) => {
+    q.colorName = e.target.value;
+    q.fg = QR_COLORS[q.colorName]?.[0] || "#000000";
+    updatePreview();
+  });
+  ws.querySelectorAll("[data-qs]").forEach((b) => b.addEventListener("click", () => { q.sizePx = Number(b.dataset.qs); sounds.click(); hooks.renderPage(); }));
+
+  document.getElementById("qr-save-png").addEventListener("click", async () => {
+    const val = buildQrPayload(q);
+    if (!val) { shakeError(document.getElementById("qr-in") || document.getElementById("qr-ssid")); showToast("Type a link or text first."); return; }
+    const dest = await saveFileDialog({ title: "Save QR PNG", defaultPath: "amara_qr.png", filters: [{ name: "PNG", extensions: ["png"] }] });
+    if (!dest) { if (!isTauri()) showToast("Desktop save dialog active in native Tauri app."); return; }
+    try {
+      await invoke("cmd_qr_save", { req: { content: val, fg: q.fg, bg: "#ffffff", ecc: "M", size_px: q.sizePx }, outPath: dest, isSvg: false });
+      sounds.success();
+      showToast(`Saved: ${dest.split(/[\\/]/).pop()}`);
+    } catch (e) { showToast(String(e)); }
   });
 
-  refreshQrPreview();
+  document.getElementById("qr-copy").addEventListener("click", async () => {
+    const val = buildQrPayload(q);
+    if (!val) { showToast("Nothing to copy yet."); return; }
+    await copyTextSafe(q.svg || val);
+    sounds.click();
+    showToast("Copied to clipboard");
+  });
 }

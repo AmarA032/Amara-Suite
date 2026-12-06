@@ -1,36 +1,43 @@
 /**
- * Media Tools (FFmpeg + yt-dlp pure Rust backends):
- *  - Video Download (`download`)
- *  - Format Converter (`convert`)
- *  - File Compressor (`compress`)
- *  - Cut & Trim Studio with 60fps interactive Canvas waveform (`cut`)
- *  - Speed, Reverse & Loop (`speed`)
- *  - Vertical Video 9:16 with live frame preview (`vertical`)
- *  - GIF Studio 2-pass custom palette (`gif`)
- *  - Audio Normalize 2-pass EBU R128 (`normalize`)
+ * Amara Suite v4.0 — Exact 1:1 v3.0.0 Media Pages:
+ *  - Video Download (`02_download.png`)
+ *  - Codec Converter (`03_convert.png`)
+ *  - File Compressor (`04_compress.png`)
+ *  - Cut & Trim Studio (`05_cut.png` + `05_cut_trim.webp` — filmstrip, hover preview bubble, mirrored waveform, volume, undo/redo)
+ *  - Speed & Loop (`06_speed.png`)
+ *  - Vertical Video 9:16 (`07_vertical.png`)
+ *  - GIF Studio (`08_gif.png`)
+ *  - Audio Normalize (`12_normalize.png`)
  */
 import { fileToUrl, invoke, isTauri, openExternal, pickFile } from "../ipc.js";
-import { sounds } from "../feel.js";
+import { shakeError, sounds } from "../feel.js";
 import {
   AUDIO_EXTS,
-  IMG_EDIT_EXTS,
+  IMG_EXTS,
   VIDEO_EXTS,
+  advDetailsHtml,
   bindJobFooter,
+  bindPresetMenu,
+  dropZoneHtml,
   esc,
   executeToolJob,
+  fileChipHtml,
   fmtDur,
   fmtDurPrecise,
-  fmtMediaLine,
   hooks,
+  iconSpan,
+  pageHeaderHtml,
   pageWrapClass,
   primaryLabel,
   renderJobFooterHtml,
   showToast,
   state,
   t,
+  tOr,
+  toggleRowHtml,
 } from "../core.js";
 
-async function pickSingle(exts) {
+async function pickSingleMedia(exts) {
   const p = await pickFile({ title: t("drop.choose"), filters: [{ name: t("drop.supported"), extensions: exts }] });
   if (!p) {
     if (!isTauri()) showToast("Desktop file dialog active in native Tauri app.");
@@ -39,122 +46,101 @@ async function pickSingle(exts) {
   return invoke("cmd_probe_media", { path: p });
 }
 
-function fileChipHtml(info, clearId, running, extraTag = "") {
-  return `
-    <div class="file-chip">
-      <div>
-        <span class="file-chip-name">${esc(info.name)}</span>
-        <span class="file-chip-meta">${esc(fmtMediaLine(info))}${extraTag}</span>
-      </div>
-      <button type="button" class="btn-ghost" id="${clearId}" ${running ? "disabled" : ""}>${esc(t("common.clear"))}</button>
-    </div>`;
-}
-
-// ========================================================================= 1. VIDEO DOWNLOAD (yt-dlp)
-export async function ensureYtdlpStatus() {
-  if (state.ytdlp) return;
+async function pasteClipboard() {
   try {
-    state.ytdlp = await invoke("get_ytdlp_status");
-    if (state.activePage === "download") hooks.renderPage();
+    if (navigator.clipboard?.readText) return (await navigator.clipboard.readText()) || "";
   } catch {}
+  return "";
 }
 
+/* =========================================================================
+   1. VIDEO DOWNLOAD (`02_download.png`)
+   ========================================================================= */
 export function renderDownload(ws) {
   const d = state.download;
   const slot = state.jobs.download;
-  const yt = state.ytdlp;
-  ensureYtdlpStatus();
-
   const qualities = [
-    ["best", "Best MP4"],
+    ["best", tOr("dl.q.best", "Best")],
+    ["4k", "4K"],
+    ["1440", "1440p"],
     ["1080", "1080p"],
     ["720", "720p"],
     ["480", "480p"],
     ["mp3", "MP3"],
-    ["m4a", "M4A"],
-    ["opus", "Opus"],
     ["wav", "WAV"],
   ];
-  const isAudio = ["mp3", "m4a", "opus", "wav"].includes(d.quality);
+  const curQ = qualities.some(([k]) => k === d.quality) ? d.quality : "1080";
+  d.quality = curQ;
+  const yt = state.ytdlp;
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.download.title"))}</h1>
-        <p class="page-sub">${esc(t("page.download.sub"))}</p>
-      </header>
-
-      ${
-        yt && !yt.found
-          ? `
-        <div class="card" style="border-color:color-mix(in srgb, var(--warning) 45%, transparent)">
-          <p class="status-warn" style="margin:0 0 8px;font-size:12.8px">yt-dlp binary not found. Place <span class="mono">yt-dlp.exe</span> next to the app, in <span class="mono">%APPDATA%\\AmaraSuite</span>, or in PATH.</p>
-          <div class="row-inline">
-            <button type="button" class="btn-outline" id="dl-get-yt">Download yt-dlp.exe</button>
-            <button type="button" class="btn-ghost" id="dl-recheck">Re-check</button>
-          </div>
-        </div>`
-          : ""
-      }
+      ${pageHeaderHtml("download", { presets: true })}
 
       <div class="card">
-        <label class="field-label" for="dl-url">URL</label>
-        <div class="row-inline" style="align-items:flex-end;gap:12px">
-          <input type="url" id="dl-url" class="line-input" style="flex:1;min-width:220px" placeholder="https://…" value="${esc(d.url)}" ${slot.running ? "disabled" : ""} />
-          <button type="button" class="btn-outline" id="dl-fetch" ${!d.url.trim() || d.fetching || slot.running ? "disabled" : ""}>
-            ${d.fetching ? esc(t("dl.fetching")) : "Check"}
-          </button>
+        <div class="dl-url-row">
+          <input type="text" id="dl-url" class="line-input" value="${esc(d.url)}"
+            placeholder="${esc(tOr("dl.url_ph", "Paste a video link… (YouTube, TikTok, Instagram, X…)"))}" autocomplete="off" />
+          <button type="button" class="btn-ghost" id="dl-paste">${esc(tOr("common.paste", "Paste"))}</button>
         </div>
 
         ${
           d.meta
             ? `
-          <div class="meta-banner">
-            <div style="min-width:0">
-              <span class="file-chip-name">${esc(d.meta.title)}</span>
-              <span class="file-chip-meta">${esc([d.meta.uploader, d.meta.extractor, d.meta.is_playlist ? `${d.meta.entry_count} items` : d.meta.duration ? fmtDur(d.meta.duration) : ""].filter(Boolean).join(" · "))}</span>
-            </div>
-            <button type="button" class="btn-ghost" id="dl-clear-meta">×</button>
-          </div>`
-            : ""
+            <div class="meta-banner">
+              <div style="min-width:0">
+                <span class="recent-name">${esc(d.meta.title)}</span>
+                <span class="recent-meta">${esc(d.meta.uploader || d.meta.extractor || "")}${d.meta.duration ? ` · ${fmtDur(d.meta.duration)}` : ""}${d.meta.is_playlist ? ` · Playlist (${d.meta.playlist_count || "?"})` : ""}</span>
+              </div>
+              <button type="button" class="icon-btn xs" id="dl-meta-clr" aria-label="Clear">${iconSpan("x", "xs")}</button>
+            </div>`
+            : !d.url.trim()
+              ? `<div class="dl-demo-stage"><canvas data-demo="download" data-w="224" data-h="104" style="border-radius:10px" aria-hidden="true"></canvas></div>`
+              : `<div class="row-inline" style="margin:-8px 0 14px;justify-content:space-between">
+                   <span class="muted-text" style="font-size:12px">${d.fetching ? esc(t("common.reading")) : esc(tOr("dl.ready_check", "Press Enter or click Check to inspect metadata"))}</span>
+                   <button type="button" class="btn-ghost" id="dl-check" ${d.fetching ? "disabled" : ""}>${esc(tOr("dl.check", "Check"))}</button>
+                 </div>`
         }
 
-        <div style="margin-top:20px">
-          <span class="field-label">${esc(t("conv.codec"))}</span>
-          <div class="segmented" style="gap:16px">
-            ${qualities
-              .map(([k, lbl]) => `<button type="button" class="seg-btn" data-dq="${k}" aria-pressed="${d.quality === k}" ${slot.running ? "disabled" : ""}>${esc(lbl)}</button>`)
-              .join("")}
-          </div>
+        <span class="field-label">${esc(tOr("dl.quality", "Quality"))}</span>
+        <div class="segmented" data-seg-key="dl-q">
+          ${qualities.map(([k, lbl]) => `<button type="button" class="seg-btn" data-dq="${k}" aria-pressed="${curQ === k}">${esc(lbl)}</button>`).join("")}
         </div>
 
-        <div class="form-grid" style="margin-top:10px;align-items:end">
-          <label class="row-inline" style="gap:8px;font-size:12.5px">
-            <input type="checkbox" id="dl-h264" ${d.h264 ? "checked" : ""} ${isAudio || slot.running ? "disabled" : ""} />
-            H.264 + AAC (Premiere / After Effects safe)
-          </label>
-          <label class="row-inline" style="gap:8px;font-size:12.5px">
-            <input type="checkbox" id="dl-pl" ${d.playlist ? "checked" : ""} ${slot.running ? "disabled" : ""} />
-            Playlist
-          </label>
-          <div>
-            <label class="field-label" for="dl-ck">${esc(t("dl.cookies"))}</label>
-            <select id="dl-ck" class="line-select" style="width:100%" ${slot.running ? "disabled" : ""}>
-              <option value="none" ${d.cookies === "none" ? "selected" : ""}>${esc(t("dl.ck.none"))}</option>
-              <option value="firefox" ${d.cookies === "firefox" ? "selected" : ""}>Firefox</option>
-              <option value="brave" ${d.cookies === "brave" ? "selected" : ""}>Brave</option>
-              <option value="chrome" ${d.cookies === "chrome" ? "selected" : ""}>Chrome</option>
-              <option value="edge" ${d.cookies === "edge" ? "selected" : ""}>Edge</option>
-            </select>
-          </div>
+        <div class="row-inline" style="gap:28px;margin-top:6px">
+          ${toggleRowHtml("dl-pl", tOr("dl.playlist", "Download the whole playlist"), d.playlist)}
+          ${toggleRowHtml("dl-h264", tOr("dl.h264", "Convert to H.264 (works in After Effects, Premiere)"), d.h264)}
         </div>
-        ${yt?.found ? `<p class="muted-text mono" style="margin:14px 0 0;font-size:11px">yt-dlp ${esc(yt.version)}</p>` : ""}
+
+        ${advDetailsHtml(
+          tOr("common.advanced", "Advanced"),
+          `
+          <div class="form-grid-2">
+            <div>
+              <label class="field-label" for="dl-ck">${esc(tOr("dl.cookies", "Cookies from browser"))}</label>
+              <select id="dl-ck" class="line-select" style="width:100%">
+                <option value="none" ${d.cookies === "none" ? "selected" : ""}>${esc(tOr("dl.cookies_none", "Don't use"))}</option>
+                <option value="chrome" ${d.cookies === "chrome" ? "selected" : ""}>Chrome</option>
+                <option value="brave" ${d.cookies === "brave" ? "selected" : ""}>Brave</option>
+                <option value="edge" ${d.cookies === "edge" ? "selected" : ""}>Edge</option>
+                <option value="firefox" ${d.cookies === "firefox" ? "selected" : ""}>Firefox</option>
+              </select>
+            </div>
+            <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:10px;padding-bottom:6px">
+              ${
+                yt
+                  ? yt.found
+                    ? `<span class="muted-text mono" style="font-size:11.5px">yt-dlp ${esc(yt.version)}</span>`
+                    : `<button type="button" class="btn-ghost" id="dl-get-yt" style="color:var(--warning);font-size:12px">yt-dlp missing — download</button>`
+                  : `<span class="muted-text" style="font-size:11.5px">Checking yt-dlp…</span>`
+              }
+            </div>
+          </div>`
+        )}
       </div>
 
-      <div class="row-inline">
-        <button type="button" class="btn-primary" id="dl-start" ${!d.url.trim() || slot.running ? "disabled" : ""}>
-          ${esc(primaryLabel(t("home.clip_go")))}
-        </button>
+      <div class="page-primary-row" data-morph="primary">
+        <button type="button" class="btn-primary" id="dl-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("dl.start", "Start download")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-download">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -162,243 +148,201 @@ export function renderDownload(ws) {
     </div>
   `;
 
-  document.getElementById("dl-get-yt")?.addEventListener("click", () => openExternal(yt.download_url));
-  document.getElementById("dl-recheck")?.addEventListener("click", async () => {
-    state.ytdlp = await invoke("get_ytdlp_status");
-    hooks.renderPage();
+  if (!state.ytdlp) {
+    invoke("get_ytdlp_status").then((res) => { state.ytdlp = res; if (state.activePage === "download") hooks.renderPage(); }).catch(() => {});
+  }
+
+  const urlIn = document.getElementById("dl-url");
+  urlIn.addEventListener("input", () => {
+    const hadEmpty = !d.url.trim();
+    d.url = urlIn.value;
+    if (hadEmpty !== !d.url.trim()) {
+      const pos = urlIn.selectionStart;
+      hooks.renderPage();
+      const nextIn = document.getElementById("dl-url");
+      if (nextIn) { nextIn.focus(); nextIn.setSelectionRange(pos, pos); }
+    }
   });
 
-  const urlInp = document.getElementById("dl-url");
-  urlInp.addEventListener("input", (e) => {
-    d.url = e.target.value;
-    document.getElementById("dl-start").disabled = !d.url.trim() || slot.running;
-    document.getElementById("dl-fetch").disabled = !d.url.trim() || d.fetching || slot.running;
-  });
-  document.getElementById("dl-clear-meta")?.addEventListener("click", () => { d.meta = null; hooks.renderPage(); });
-  document.getElementById("dl-fetch").addEventListener("click", async () => {
-    const u = d.url.trim();
-    if (!(await invoke("validate_url", { raw: u }))) { showToast(t("dl.bad_url")); return; }
+  const doCheck = async () => {
+    const raw = d.url.trim();
+    if (!raw || !(await invoke("validate_url", { raw }))) {
+      shakeError(urlIn);
+      showToast(t("dl.bad_url"));
+      return;
+    }
     d.fetching = true;
     hooks.renderPage();
     try {
-      d.meta = await invoke("cmd_fetch_video_meta", { url: u });
-      sounds.click();
-    } catch (err) {
-      showToast(String(err));
+      d.meta = await invoke("cmd_fetch_video_meta", { url: raw });
+      if (d.meta?.is_playlist) d.playlist = true;
+    } catch (e) {
+      showToast(String(e));
     } finally {
       d.fetching = false;
       if (state.activePage === "download") hooks.renderPage();
     }
+  };
+
+  urlIn.addEventListener("keydown", (e) => { if (e.key === "Enter") doCheck(); });
+  document.getElementById("dl-check")?.addEventListener("click", doCheck);
+  document.getElementById("dl-meta-clr")?.addEventListener("click", () => { d.meta = null; hooks.renderPage(); });
+  document.getElementById("dl-paste").addEventListener("click", async () => {
+    const clip = (await pasteClipboard()).trim();
+    if (clip) {
+      d.url = clip;
+      d.meta = null;
+      sounds.click();
+      hooks.renderPage();
+    } else {
+      urlIn.focus();
+      showToast("Ctrl+V to paste link");
+    }
   });
 
   ws.querySelectorAll("[data-dq]").forEach((b) => {
-    b.addEventListener("click", () => { sounds.click(); d.quality = b.dataset.dq; hooks.renderPage(); });
+    b.addEventListener("click", () => { d.quality = b.dataset.dq; sounds.click(); hooks.renderPage(); });
   });
-  document.getElementById("dl-h264").addEventListener("change", (e) => { d.h264 = e.target.checked; });
-  document.getElementById("dl-pl").addEventListener("change", (e) => { d.playlist = e.target.checked; });
-  document.getElementById("dl-ck").addEventListener("change", (e) => { d.cookies = e.target.value; });
+  document.getElementById("dl-pl").addEventListener("click", () => { d.playlist = !d.playlist; sounds.toggle(d.playlist); hooks.renderPage(); });
+  document.getElementById("dl-h264").addEventListener("click", () => {
+    d.h264 = !d.h264;
+    sounds.toggle(d.h264);
+    invoke("save_settings", { patch: { dl_h264: d.h264 } }).catch(() => {});
+    hooks.renderPage();
+  });
+  document.getElementById("dl-ck")?.addEventListener("change", (e) => { d.cookies = e.target.value; });
+  document.getElementById("dl-get-yt")?.addEventListener("click", () => {
+    openExternal(state.ytdlp?.download_url || "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe");
+  });
 
-  document.getElementById("dl-start").addEventListener("click", async () => {
-    const u = d.url.trim();
-    if (!(await invoke("validate_url", { raw: u }))) { showToast(t("dl.bad_url")); return; }
-    executeToolJob("download", d.meta?.title || u, "start_download", (jid) => ({
-      req: { job_id: jid, url: u, quality: d.quality, h264: d.h264, playlist: d.playlist, cookies: d.cookies },
+  document.getElementById("dl-go").addEventListener("click", async () => {
+    const raw = d.url.trim();
+    if (!raw || !(await invoke("validate_url", { raw }))) {
+      shakeError(urlIn);
+      showToast(t("dl.bad_url"));
+      return;
+    }
+    const qBackend = d.quality === "4k" || d.quality === "1440" ? "best" : d.quality;
+    executeToolJob("download", d.meta?.title || raw, "start_download", (jid) => ({
+      req: {
+        job_id: jid,
+        url: raw,
+        quality: qBackend,
+        h264: d.h264,
+        playlist: d.playlist,
+        cookies: d.cookies === "none" ? "" : d.cookies,
+      },
     }));
   });
+
+  bindPresetMenu(
+    ws, "download",
+    () => ({ quality: d.quality, h264: d.h264, playlist: d.playlist, cookies: d.cookies }),
+    (s) => { Object.assign(d, s); }
+  );
   bindJobFooter(ws, "download");
 }
 
-// ========================================================================= 2. FILE COMPRESSOR
-export function renderCompress(ws) {
-  const c = state.compress;
-  const slot = state.jobs.compress;
-  const f = c.file;
-  const isImg = Boolean(f && f.image_compressible);
-  const modes = ["light", "balanced", "strong", "target"];
-
-  ws.innerHTML = `
-    <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.compress.title"))}</h1>
-        <p class="page-sub">${esc(t("page.compress.sub"))}</p>
-      </header>
-
-      <div class="drop-zone ${f ? "compact" : ""}" id="comp-drop" tabindex="0" role="button">
-        ${f ? esc(t("drop.swap")) : esc(t("drop.video_image"))}
-      </div>
-
-      ${f ? fileChipHtml(f, "comp-clear", slot.running, isImg ? " · Pure Rust" : "") : ""}
-
-      <div class="card">
-        <span class="field-label">${esc(t("comp.mode"))}</span>
-        <div class="segmented" role="group">
-          ${modes
-            .map((m) => `<button type="button" class="seg-btn" data-cmode="${m}" aria-pressed="${c.mode === m}" ${slot.running ? "disabled" : ""}>${esc(t(`comp.m.${m}`))}</button>`)
-            .join("")}
-        </div>
-        <p class="level-hint">${esc(t(`comp.h.${c.mode}`))} ${
-          c.mode !== "target" && !isImg ? `<span class="mono">(CRF ${c.mode === "light" ? 23 : c.mode === "strong" ? 30 : 26})</span>` : ""
-        }</p>
-
-        ${
-          c.mode === "target"
-            ? `
-          <div class="row-inline">
-            <label class="field-label" for="comp-mb" style="margin:0">${esc(t("comp.target"))}</label>
-            <input type="number" id="comp-mb" class="line-input mono" min="0.5" max="4000" step="0.5" value="${esc(c.targetMb)}" style="width:92px" ${slot.running ? "disabled" : ""} />
-            <span class="muted-text">MB</span>
-            ${[8, 10, 25, 50, 100].map((v) => `<button type="button" class="btn-ghost mono" data-qmb="${v}" ${slot.running ? "disabled" : ""}>${v} MB</button>`).join("")}
-          </div>`
-            : !isImg
-              ? `
-          <div style="max-width:300px">
-            <label class="field-label" for="comp-enc">${esc(t("conv.encoder_l"))}</label>
-            <select id="comp-enc" class="line-select" style="width:100%" ${slot.running ? "disabled" : ""}>
-              <option value="auto" ${c.encMode === "auto" ? "selected" : ""}>${esc(t("enc.auto"))}</option>
-              <option value="cpu" ${c.encMode === "cpu" ? "selected" : ""}>${esc(t("enc.cpu"))}</option>
-            </select>
-          </div>`
-              : `<p class="muted-text" style="margin:0">Pure Rust image encoder · quality ${c.mode === "light" ? 88 : c.mode === "strong" ? 62 : 76} · original resolution kept</p>`
-        }
-      </div>
-
-      <div class="row-inline">
-        <button type="button" class="btn-primary" id="comp-start" ${!f || slot.running ? "disabled" : ""}>
-          ${esc(primaryLabel(t("comp.start")))}
-        </button>
-        ${slot.running ? `<button type="button" class="btn-danger" id="cancel-compress">${esc(t("job.cancel"))}</button>` : ""}
-      </div>
-
-      ${renderJobFooterHtml("compress")}
-    </div>
-  `;
-
-  document.getElementById("comp-drop").addEventListener("click", async () => {
-    if (slot.running) return;
-    const info = await pickSingle([...VIDEO_EXTS, ...IMG_EDIT_EXTS]);
-    if (info) { c.file = info; sounds.drop(); hooks.renderPage(); }
-  });
-  document.getElementById("comp-clear")?.addEventListener("click", () => { c.file = null; hooks.renderPage(); });
-  ws.querySelectorAll("[data-cmode]").forEach((b) => {
-    b.addEventListener("click", () => { sounds.click(); c.mode = b.dataset.cmode; hooks.renderPage(); });
-  });
-  document.getElementById("comp-mb")?.addEventListener("input", (e) => {
-    const v = parseFloat(e.target.value);
-    if (!Number.isNaN(v) && v >= 0.5) c.targetMb = v;
-  });
-  ws.querySelectorAll("[data-qmb]").forEach((b) => {
-    b.addEventListener("click", () => {
-      sounds.click();
-      c.targetMb = Number(b.dataset.qmb);
-      const inp = document.getElementById("comp-mb");
-      if (inp) inp.value = String(c.targetMb);
-    });
-  });
-  document.getElementById("comp-enc")?.addEventListener("change", (e) => { c.encMode = e.target.value; });
-  document.getElementById("comp-start").addEventListener("click", () => {
-    executeToolJob("compress", f.name, "start_compress", (jid) => ({
-      req: { job_id: jid, path: f.path, mode: c.mode, target_mb: c.targetMb, enc_mode: c.encMode },
-    }));
-  });
-  bindJobFooter(ws, "compress");
-}
-
-// ========================================================================= 3. FORMAT CONVERTER
+/* =========================================================================
+   2. CODEC CONVERTER (`03_convert.png`)
+   ========================================================================= */
 export function renderConvert(ws) {
   const c = state.convert;
   const slot = state.jobs.convert;
   const f = c.file;
-  const isAudio = ["mp3", "wav", "flac", "m4a", "ogg", "opus"].includes(c.format);
-  const isCopy = c.format === "mkv_copy";
-
-  const formats = [
-    ["h264", t("conv.codec.h264")],
-    ["hevc", t("conv.codec.hevc")],
-    ["vp9", t("conv.codec.vp9")],
-    ["av1", t("conv.codec.av1")],
-    ["prores", t("conv.codec.prores")],
-    ["mkv_copy", "MKV lossless remux (copy)"],
-    ["mp3", t("conv.codec.mp3")],
-    ["wav", "WAV (uncompressed PCM)"],
-    ["flac", "FLAC (lossless audio)"],
-    ["m4a", "M4A (AAC audio)"],
-    ["opus", "Opus audio"],
-    ["ogg", "OGG Vorbis audio"],
-    ["gif", t("conv.codec.gif")],
-  ];
+  const isAudioOnly = ["mp3", "wav", "flac", "m4a", "ogg", "opus"].includes(c.format);
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.convert.title"))}</h1>
-        <p class="page-sub">${esc(t("page.convert.sub"))}</p>
-      </header>
+      ${pageHeaderHtml("convert", { presets: true })}
 
-      <div class="drop-zone ${f ? "compact" : ""}" id="conv-drop" tabindex="0" role="button">
-        ${f ? esc(t("drop.swap")) : esc(t("drop.video_audio"))}
+      <div class="mode-row" data-morph="mode">
+        <span class="field-label">${esc(tOr("mode.label", "Mode"))}</span>
+        <div class="segmented" data-seg-key="conv-mode">
+          <button type="button" class="seg-btn" data-cmode="classic" aria-pressed="${c.uiMode !== "advanced"}">${esc(tOr("mode.classic", "Classic"))}</button>
+          <button type="button" class="seg-btn" data-cmode="advanced" aria-pressed="${c.uiMode === "advanced"}">${esc(tOr("mode.advanced", "Advanced"))}</button>
+        </div>
       </div>
 
-      ${f ? fileChipHtml(f, "conv-clear", slot.running) : ""}
+      ${dropZoneHtml({ id: "conv-drop", demo: "convert", exts: "MP4, MKV, MOV, WEBM, AVI +6", slim: Boolean(f) })}
+      ${f ? fileChipHtml(f, "conv-clr", slot.running) : ""}
 
       <div class="card">
-        <div class="form-grid">
-          <div style="grid-column:1 / -1">
-            <label class="field-label" for="conv-fmt">${esc(t("conv.codec"))}</label>
-            <select id="conv-fmt" class="line-select" style="width:100%" ${slot.running ? "disabled" : ""}>
-              ${formats.map(([k, lbl]) => `<option value="${k}" ${c.format === k ? "selected" : ""}>${esc(lbl)}</option>`).join("")}
+        <div class="form-grid-2">
+          <div>
+            <label class="field-label" for="conv-fmt">${esc(tOr("conv.format", "Target format"))}</label>
+            <select id="conv-fmt" class="line-select" style="width:100%">
+              <option value="h264" ${c.format === "h264" ? "selected" : ""}>H.264 → MP4 (most compatible)</option>
+              <option value="hevc" ${c.format === "hevc" ? "selected" : ""}>H.265 / HEVC → MP4 (smaller)</option>
+              <option value="prores" ${c.format === "prores" ? "selected" : ""}>Apple ProRes 422 → MOV (editing)</option>
+              <option value="vp9" ${c.format === "vp9" ? "selected" : ""}>VP9 → WebM (web)</option>
+              <option value="av1" ${c.format === "av1" ? "selected" : ""}>AV1 → MP4 (next-gen)</option>
+              <option value="mkv_copy" ${c.format === "mkv_copy" ? "selected" : ""}>Remux to MKV (instant lossless copy)</option>
+              <option value="mp3" ${c.format === "mp3" ? "selected" : ""}>MP3 (audio only)</option>
+              <option value="wav" ${c.format === "wav" ? "selected" : ""}>WAV (lossless PCM)</option>
+              <option value="flac" ${c.format === "flac" ? "selected" : ""}>FLAC (lossless compressed)</option>
+              <option value="m4a" ${c.format === "m4a" ? "selected" : ""}>M4A / AAC (audio)</option>
+              <option value="opus" ${c.format === "opus" ? "selected" : ""}>Opus (compact audio)</option>
+              <option value="gif" ${c.format === "gif" ? "selected" : ""}>Animated GIF</option>
             </select>
           </div>
-
-          ${
-            !isAudio && !isCopy
-              ? `
-            <div>
-              <label class="field-label" for="conv-res">${esc(t("conv.resolution"))}</label>
-              <select id="conv-res" class="line-select" style="width:100%" ${slot.running ? "disabled" : ""}>
-                <option value="0" ${c.resolution === 0 ? "selected" : ""}>${esc(t("conv.same"))}</option>
-                ${[2160, 1440, 1080, 720, 480].map((r) => `<option value="${r}" ${c.resolution === r ? "selected" : ""}>${r}p</option>`).join("")}
-              </select>
-            </div>
-            <div>
-              <label class="field-label" for="conv-fps">${esc(t("conv.fps"))}</label>
-              <select id="conv-fps" class="line-select" style="width:100%" ${slot.running ? "disabled" : ""}>
-                <option value="0" ${c.fps === 0 ? "selected" : ""}>${esc(t("conv.same"))}</option>
-                ${[24, 30, 60].map((v) => `<option value="${v}" ${c.fps === v ? "selected" : ""}>${v} fps</option>`).join("")}
-              </select>
-            </div>
-            <div>
-              <label class="field-label" for="conv-crf">CRF (<span class="mono" id="conv-crfv">${c.crf}</span>)</label>
-              <input type="range" id="conv-crf" class="range-slider" min="14" max="36" value="${c.crf}" ${slot.running ? "disabled" : ""} />
-            </div>
-            <div>
-              <label class="field-label" for="conv-enc">${esc(t("conv.encoder_l"))}</label>
-              <select id="conv-enc" class="line-select" style="width:100%" ${slot.running ? "disabled" : ""}>
-                <option value="auto" ${c.encMode === "auto" ? "selected" : ""}>${esc(t("enc.auto"))}</option>
-                <option value="cpu" ${c.encMode === "cpu" ? "selected" : ""}>${esc(t("enc.cpu"))}</option>
-              </select>
-            </div>`
-              : ""
-          }
-
-          ${
-            !isCopy && c.format !== "wav" && c.format !== "flac" && c.format !== "gif"
-              ? `
-            <div>
-              <label class="field-label" for="conv-ab">${esc(t("enc.abitrate"))}</label>
-              <select id="conv-ab" class="line-select mono" style="width:100%" ${slot.running ? "disabled" : ""}>
-                ${[96, 128, 160, 192, 256, 320].map((b) => `<option value="${b}" ${c.abitrate === b ? "selected" : ""}>${b} kbps</option>`).join("")}
-              </select>
-            </div>`
-              : ""
-          }
+          <div>
+            <label class="field-label" for="conv-enc">${esc(tOr("enc.label", "Encoder"))}</label>
+            <select id="conv-enc" class="line-select" style="width:100%" ${isAudioOnly || c.format === "mkv_copy" ? "disabled" : ""}>
+              <option value="auto" ${c.encMode === "auto" ? "selected" : ""}>${esc(tOr("enc.auto", "Automatic (GPU if available)"))}</option>
+              <option value="cpu" ${c.encMode === "cpu" ? "selected" : ""}>CPU (x264 / x265)</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="conv-res">${esc(tOr("conv.res", "Resolution"))}</label>
+            <select id="conv-res" class="line-select" style="width:100%" ${isAudioOnly || c.format === "mkv_copy" ? "disabled" : ""}>
+              <option value="0" ${c.resolution === 0 ? "selected" : ""}>${esc(tOr("common.same_src", "Same as source"))}</option>
+              <option value="2160" ${c.resolution === 2160 ? "selected" : ""}>4K (2160p)</option>
+              <option value="1440" ${c.resolution === 1440 ? "selected" : ""}>1440p</option>
+              <option value="1080" ${c.resolution === 1080 ? "selected" : ""}>1080p</option>
+              <option value="720" ${c.resolution === 720 ? "selected" : ""}>720p</option>
+              <option value="480" ${c.resolution === 480 ? "selected" : ""}>480p</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="conv-fps">FPS</label>
+            <select id="conv-fps" class="line-select" style="width:100%" ${isAudioOnly || c.format === "mkv_copy" ? "disabled" : ""}>
+              <option value="0" ${c.fps === 0 ? "selected" : ""}>${esc(tOr("common.same_src", "Same as source"))}</option>
+              <option value="60" ${c.fps === 60 ? "selected" : ""}>60 fps</option>
+              <option value="30" ${c.fps === 30 ? "selected" : ""}>30 fps</option>
+              <option value="24" ${c.fps === 24 ? "selected" : ""}>24 fps</option>
+            </select>
+          </div>
         </div>
-        ${!isAudio && !isCopy ? `<p class="muted-text" style="margin:12px 0 0;font-size:11.8px">${esc(t("conv.crf_hint"))}</p>` : ""}
+
+        ${
+          !isAudioOnly && c.format !== "mkv_copy" && c.format !== "prores"
+            ? `<div class="row-inline" style="gap:24px;margin-top:22px">
+                 <span class="muted-text mono" id="conv-crfv" style="min-width:60px;font-size:12.4px">CRF ${c.crf}</span>
+                 <input type="range" id="conv-crf" class="range-slider" min="14" max="36" value="${c.crf}" style="flex:1" />
+               </div>`
+            : ""
+        }
+
+        ${
+          c.uiMode === "advanced"
+            ? `<div class="form-grid-2" style="margin-top:18px;padding-top:16px;border-top:1px solid var(--side-line)">
+                 <div>
+                   <label class="field-label" for="conv-ab">Audio bitrate</label>
+                   <select id="conv-ab" class="line-select" style="width:100%">
+                     ${[128, 192, 256, 320].map((k) => `<option value="${k}" ${c.abitrate === k ? "selected" : ""}>${k} kbps</option>`).join("")}
+                   </select>
+                 </div>
+                 <div style="display:flex;align-items:flex-end;padding-bottom:6px">
+                   <span class="muted-text" style="font-size:11.8px">Lower CRF = sharper picture &amp; larger file (18–23 recommended).</span>
+                 </div>
+               </div>`
+            : ""
+        }
       </div>
 
-      <div class="row-inline">
-        <button type="button" class="btn-primary" id="conv-start" ${!f || slot.running ? "disabled" : ""}>
-          ${esc(primaryLabel(t("conv.start")))}
-        </button>
+      <div class="page-primary-row" data-morph="primary">
+        <button type="button" class="btn-primary" id="conv-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("conv.start", "Start converting")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-convert">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -406,146 +350,243 @@ export function renderConvert(ws) {
     </div>
   `;
 
-  document.getElementById("conv-drop").addEventListener("click", async () => {
-    if (slot.running) return;
-    const info = await pickSingle([...VIDEO_EXTS, ...AUDIO_EXTS]);
+  ws.querySelectorAll("[data-cmode]").forEach((b) => {
+    b.addEventListener("click", () => { c.uiMode = b.dataset.cmode; sounds.click(); hooks.renderPage(); });
+  });
+  const dropEl = document.getElementById("conv-drop");
+  dropEl.addEventListener("click", async () => {
+    const info = await pickSingleMedia([...VIDEO_EXTS, ...AUDIO_EXTS]);
     if (info) { c.file = info; sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("conv-clear")?.addEventListener("click", () => { c.file = null; hooks.renderPage(); });
+  document.getElementById("conv-clr")?.addEventListener("click", () => { c.file = null; hooks.renderPage(); });
   document.getElementById("conv-fmt").addEventListener("change", (e) => { c.format = e.target.value; hooks.renderPage(); });
-  document.getElementById("conv-res")?.addEventListener("change", (e) => { c.resolution = Number(e.target.value); });
-  document.getElementById("conv-fps")?.addEventListener("change", (e) => { c.fps = Number(e.target.value); });
+  document.getElementById("conv-enc").addEventListener("change", (e) => { c.encMode = e.target.value; });
+  document.getElementById("conv-res").addEventListener("change", (e) => { c.resolution = Number(e.target.value); });
+  document.getElementById("conv-fps").addEventListener("change", (e) => { c.fps = Number(e.target.value); });
+  document.getElementById("conv-ab")?.addEventListener("change", (e) => { c.abitrate = Number(e.target.value); });
   document.getElementById("conv-crf")?.addEventListener("input", (e) => {
     c.crf = Number(e.target.value);
-    document.getElementById("conv-crfv").textContent = String(c.crf);
+    document.getElementById("conv-crfv").textContent = `CRF ${c.crf}`;
   });
-  document.getElementById("conv-enc")?.addEventListener("change", (e) => { c.encMode = e.target.value; });
-  document.getElementById("conv-ab")?.addEventListener("change", (e) => { c.abitrate = Number(e.target.value); });
 
-  document.getElementById("conv-start").addEventListener("click", () => {
-    executeToolJob("convert", `${f.name} -> ${c.format.toUpperCase()}`, "start_convert", (jid) => ({
-      req: { job_id: jid, path: f.path, format: c.format, crf: c.crf, resolution: c.resolution, fps: c.fps, abitrate: c.abitrate, enc_mode: c.encMode },
+  document.getElementById("conv-go").addEventListener("click", () => {
+    if (!c.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    executeToolJob("convert", c.file.name, "start_convert", (jid) => ({
+      req: {
+        job_id: jid,
+        path: c.file.path,
+        format: c.format,
+        crf: c.crf,
+        resolution: c.resolution,
+        fps: c.fps,
+        abitrate: c.abitrate,
+        enc_mode: c.encMode,
+      },
     }));
   });
+
+  bindPresetMenu(
+    ws, "convert",
+    () => ({ uiMode: c.uiMode, format: c.format, crf: c.crf, resolution: c.resolution, fps: c.fps, abitrate: c.abitrate, encMode: c.encMode }),
+    (s) => { Object.assign(c, s); }
+  );
   bindJobFooter(ws, "convert");
 }
 
-// ========================================================================= 4. CUT & TRIM STUDIO (Waveform Canvas)
+/* =========================================================================
+   3. FILE COMPRESSOR (`04_compress.png`) — CRF 23 / 26 / 30 + Target MB
+   ========================================================================= */
+export function renderCompress(ws) {
+  const c = state.compress;
+  const slot = state.jobs.compress;
+  const f = c.file;
+  const isImg = f && f.kind === "image";
+
+  const modes = [
+    ["light", tOr("comp.light", "Light")],
+    ["balanced", tOr("comp.balanced", "Balanced")],
+    ["strong", tOr("comp.strong", "Strong")],
+    ["target", tOr("comp.target_size", "Target size")],
+  ];
+
+  ws.innerHTML = `
+    <div class="${pageWrapClass()}">
+      ${pageHeaderHtml("compress", { presets: true })}
+
+      <div class="mode-row" data-morph="mode">
+        <span class="field-label">${esc(tOr("mode.label", "Mode"))}</span>
+        <div class="segmented" data-seg-key="comp-mode">
+          <button type="button" class="seg-btn" data-pmode="classic" aria-pressed="${c.uiMode !== "advanced"}">${esc(tOr("mode.classic", "Classic"))}</button>
+          <button type="button" class="seg-btn" data-pmode="advanced" aria-pressed="${c.uiMode === "advanced"}">${esc(tOr("mode.advanced", "Advanced"))}</button>
+        </div>
+      </div>
+
+      ${dropZoneHtml({ id: "comp-drop", demo: "compress", exts: "MP4, MKV, MOV, WEBM, AVI +14", slim: Boolean(f) })}
+      ${f ? fileChipHtml(f, "comp-clr", slot.running) : ""}
+
+      <div class="card">
+        <span class="field-label">${esc(tOr("comp.level", "Compression level"))}</span>
+        <div class="segmented" data-seg-key="comp-lvl">
+          ${modes.map(([k, lbl]) => `<button type="button" class="seg-btn" data-cl="${k}" aria-pressed="${c.mode === k}">${esc(lbl)}</button>`).join("")}
+        </div>
+
+        ${
+          c.mode === "target"
+            ? `<div class="row-inline" style="gap:12px;margin-bottom:16px">
+                 <span class="muted-text" style="font-size:12.5px">${esc(tOr("comp.target_mb", "Target size (MB)"))}</span>
+                 <input type="number" id="comp-mb" class="line-input mono" min="1" max="4000" step="0.5" value="${c.targetMb}" style="width:92px" />
+                 ${[8, 10, 25, 50, 100].map((v) => `<button type="button" class="btn-ghost mono" data-mb="${v}" style="font-size:11.5px">${v} MB</button>`).join("")}
+               </div>`
+            : ""
+        }
+
+        <div class="form-grid-2">
+          <div>
+            <label class="field-label" for="comp-enc">${esc(tOr("enc.label", "Encoder"))}</label>
+            <select id="comp-enc" class="line-select" style="width:100%" ${isImg ? "disabled" : ""}>
+              <option value="auto" ${c.encMode === "auto" ? "selected" : ""}>${esc(tOr("enc.auto", "Automatic (GPU if available)"))}</option>
+              <option value="cpu" ${c.encMode === "cpu" ? "selected" : ""}>CPU (x264 — most accurate)</option>
+            </select>
+          </div>
+          ${
+            c.uiMode === "advanced" && !isImg
+              ? `<div style="display:flex;align-items:flex-end;padding-bottom:6px">
+                   <span class="muted-text mono" style="font-size:12px">Classic CRF: Light 23 · Balanced 26 · Strong 30</span>
+                 </div>`
+              : `<div></div>`
+          }
+        </div>
+      </div>
+
+      <div class="page-primary-row" data-morph="primary">
+        <button type="button" class="btn-primary" id="comp-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("comp.start", "Start compressing")))}</button>
+        ${slot.running ? `<button type="button" class="btn-danger" id="cancel-compress">${esc(t("job.cancel"))}</button>` : ""}
+      </div>
+
+      ${renderJobFooterHtml("compress")}
+    </div>
+  `;
+
+  ws.querySelectorAll("[data-pmode]").forEach((b) => {
+    b.addEventListener("click", () => { c.uiMode = b.dataset.pmode; sounds.click(); hooks.renderPage(); });
+  });
+  const dropEl = document.getElementById("comp-drop");
+  dropEl.addEventListener("click", async () => {
+    const info = await pickSingleMedia([...VIDEO_EXTS, ...IMG_EXTS]);
+    if (info) { c.file = info; sounds.drop(); hooks.renderPage(); }
+  });
+  document.getElementById("comp-clr")?.addEventListener("click", () => { c.file = null; hooks.renderPage(); });
+  ws.querySelectorAll("[data-cl]").forEach((b) => {
+    b.addEventListener("click", () => { c.mode = b.dataset.cl; sounds.click(); hooks.renderPage(); });
+  });
+  document.getElementById("comp-mb")?.addEventListener("input", (e) => { c.targetMb = Math.max(0.5, Number(e.target.value) || 10); });
+  ws.querySelectorAll("[data-mb]").forEach((b) => {
+    b.addEventListener("click", () => { c.targetMb = Number(b.dataset.mb); sounds.click(); hooks.renderPage(); });
+  });
+  document.getElementById("comp-enc").addEventListener("change", (e) => { c.encMode = e.target.value; });
+
+  document.getElementById("comp-go").addEventListener("click", () => {
+    if (!c.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    executeToolJob("compress", c.file.name, "start_compress", (jid) => ({
+      req: {
+        job_id: jid,
+        path: c.file.path,
+        mode: c.mode,
+        target_mb: c.mode === "target" ? c.targetMb : null,
+        enc_mode: c.encMode,
+      },
+    }));
+  });
+
+  bindPresetMenu(
+    ws, "compress",
+    () => ({ uiMode: c.uiMode, mode: c.mode, targetMb: c.targetMb, encMode: c.encMode }),
+    (s) => { Object.assign(c, s); }
+  );
+  bindJobFooter(ws, "compress");
+}
+
+/* =========================================================================
+   4. CUT & TRIM STUDIO (`05_cut.png` + `05_cut_trim.webp`)
+      Filmstrip frame strip + floating hover preview bubble + mirrored waveform
+   ========================================================================= */
+async function extractFilmstrip(url, dur, count = 12) {
+  if (!url || !dur || dur < 0.2) return [];
+  const frames = [];
+  const vid = document.createElement("video");
+  vid.muted = true;
+  vid.preload = "auto";
+  vid.crossOrigin = "anonymous";
+  vid.src = url;
+  try {
+    await new Promise((res, rej) => {
+      vid.onloadedmetadata = res;
+      vid.onerror = rej;
+      setTimeout(rej, 4000);
+    });
+    const cw = 96, ch = 54;
+    for (let i = 0; i < count; i++) {
+      const target = Math.min(dur - 0.05, ((i + 0.5) / count) * dur);
+      vid.currentTime = Math.max(0, target);
+      await new Promise((res) => { vid.onseeked = res; setTimeout(res, 450); });
+      const off = document.createElement("canvas");
+      off.width = cw;
+      off.height = ch;
+      off.getContext("2d").drawImage(vid, 0, 0, cw, ch);
+      frames.push(off);
+    }
+  } catch {}
+  vid.src = "";
+  return frames;
+}
+
 export async function loadFileIntoCut(info) {
   const c = state.cut;
   c.file = info;
-  c.peaks = [];
-  c.loadingPeaks = true;
   c.playhead = 0;
-  c.undoStack = [];
-  const dur = Math.max(0.2, info.duration || 10);
-  c.segments = [{ start: 0, end: dur, kept: true }];
+  c.segments = [{ start: 0, end: Math.max(0.1, info.duration || 1), kept: true }];
   c.selectedIdx = 0;
+  c.undoStack = [];
+  c.redoStack = [];
+  c.peaks = [];
+  c.thumbs = [];
+  c.loadingPeaks = true;
   if (state.activePage !== "cut") hooks.navigate("cut");
   else hooks.renderPage();
 
-  try {
-    c.peaks = await invoke("cmd_waveform", { path: info.path, buckets: 300 });
-  } catch {
-    c.peaks = Array.from({ length: 160 }, () => 0.14);
+  const pathAtStart = info.path;
+  invoke("cmd_waveform", { path: info.path, buckets: 240 })
+    .then((peaks) => {
+      if (state.cut.file?.path !== pathAtStart) return;
+      c.peaks = peaks || [];
+      c.loadingPeaks = false;
+      if (state.activePage === "cut") hooks.renderPage();
+    })
+    .catch(() => { c.loadingPeaks = false; });
+
+  if (info.has_video && isTauri()) {
+    const url = fileToUrl(info.path);
+    extractFilmstrip(url, info.duration, 14).then((frames) => {
+      if (state.cut.file?.path !== pathAtStart) return;
+      c.thumbs = frames;
+      if (state.activePage === "cut") hooks.renderPage();
+    });
   }
-  c.loadingPeaks = false;
-  if (state.activePage === "cut") drawTimeline();
-}
-
-function drawTimeline() {
-  const cv = document.getElementById("cut-timeline");
-  const c = state.cut;
-  if (!cv || !c.file) return;
-  const rect = cv.getBoundingClientRect();
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const w = Math.max(200, Math.round(rect.width));
-  const h = 92;
-  cv.width = w * dpr;
-  cv.height = h * dpr;
-  const ctx = cv.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-
-  const dur = Math.max(0.1, c.file.duration || 1);
-  const cs = getComputedStyle(document.documentElement);
-  const accent = cs.getPropertyValue("--accent").trim() || "#f5f5f7";
-
-  // Segment fills
-  c.segments.forEach((seg, i) => {
-    const x0 = (seg.start / dur) * w;
-    const x1 = (seg.end / dur) * w;
-    if (!seg.kept) {
-      ctx.fillStyle = "rgba(248, 113, 113, 0.16)";
-      ctx.fillRect(x0, 0, x1 - x0, h);
-    } else if (i === c.selectedIdx) {
-      ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
-      ctx.fillRect(x0, 0, x1 - x0, h);
-    }
-    if (i > 0) {
-      ctx.strokeStyle = "rgba(255, 140, 46, 0.85)";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(x0, 0);
-      ctx.lineTo(x0, h);
-      ctx.stroke();
-    }
-  });
-
-  // Waveform peaks
-  const peaks = c.peaks.length ? c.peaks : [];
-  if (peaks.length) {
-    const bw = w / peaks.length;
-    for (let i = 0; i < peaks.length; i++) {
-      const tPos = (i / peaks.length) * dur;
-      const seg = c.segments.find((s) => tPos >= s.start && tPos <= s.end);
-      const bh = Math.max(3, peaks[i] * (h - 22));
-      ctx.fillStyle = seg && !seg.kept ? "rgba(255,255,255,0.12)" : "rgba(245,245,247,0.48)";
-      ctx.fillRect(i * bw, (h - bh) / 2, Math.max(1, bw - 0.8), bh);
-    }
-  } else {
-    ctx.fillStyle = "rgba(245,245,247,0.28)";
-    ctx.font = "11px sans-serif";
-    ctx.fillText(c.loadingPeaks ? "Loading waveform…" : "", 14, h / 2 + 4);
-  }
-
-  // Playhead
-  const px = (c.playhead / dur) * w;
-  ctx.strokeStyle = accent;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(px, 0);
-  ctx.lineTo(px, h);
-  ctx.stroke();
-  ctx.fillStyle = accent;
-  ctx.beginPath();
-  ctx.moveTo(px - 5, 0);
-  ctx.lineTo(px + 5, 0);
-  ctx.lineTo(px, 7);
-  ctx.closePath();
-  ctx.fill();
 }
 
 export function renderCut(ws) {
   const c = state.cut;
   const slot = state.jobs.cut;
   const f = c.file;
-  const keptSegs = c.segments.filter((s) => s.kept);
-  const keptDur = keptSegs.reduce((a, s) => a + (s.end - s.start), 0);
   const mediaUrl = f && isTauri() ? fileToUrl(f.path) : "";
+  const keptSegs = c.segments.filter((s) => s.kept);
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.cut.title"))}</h1>
-        <p class="page-sub">${esc(t("page.cut.sub"))}</p>
-      </header>
+      ${pageHeaderHtml("cut", { presets: true })}
 
-      <div class="drop-zone ${f ? "compact" : ""}" id="cut-drop" tabindex="0" role="button">
-        ${f ? esc(t("drop.swap")) : esc(t("drop.video_audio"))}
-      </div>
-
-      ${f ? fileChipHtml(f, "cut-clear", slot.running) : ""}
+      ${dropZoneHtml({ id: "cut-drop", demo: "cut", exts: "MP4, MKV, MOV, WEBM, AVI +6", slim: Boolean(f) })}
+      ${f ? fileChipHtml(f, "cut-clr", slot.running) : ""}
 
       ${
         f
@@ -553,65 +594,67 @@ export function renderCut(ws) {
         <div class="card">
           ${
             mediaUrl && f.has_video
-              ? `<video id="cut-player" class="video-stage" src="${esc(mediaUrl)}" crossorigin="anonymous" preload="metadata"></video>`
+              ? `<video id="cut-player" class="video-stage" src="${esc(mediaUrl)}" crossorigin="anonymous" preload="metadata" style="max-height:300px;width:100%;object-fit:contain;background:#07080b;border-radius:10px;margin-bottom:14px"></video>`
               : mediaUrl
-                ? `<audio id="cut-player" src="${esc(mediaUrl)}" crossorigin="anonymous" controls style="width:100%;margin-bottom:14px"></audio>`
+                ? `<audio id="cut-player" src="${esc(mediaUrl)}" crossorigin="anonymous" preload="metadata"></audio>`
                 : ""
           }
 
           <div class="row-inline" style="justify-content:space-between;margin-bottom:8px">
-            <div class="row-inline">
-              <button type="button" class="btn-outline" id="cut-play">Play / Pause</button>
-              <span class="mono" id="cut-time">${esc(fmtDurPrecise(c.playhead))} / ${esc(fmtDurPrecise(f.duration))}</span>
+            <div class="row-inline" style="gap:12px">
+              <button type="button" class="btn-tool" id="cut-play" style="min-width:86px">${iconSpan("play", "sm")}<span>${esc(tOr("cut.play", "Play"))}</span></button>
+              <span class="mono muted-text" id="cut-time" style="font-size:12.4px">${esc(fmtDurPrecise(c.playhead))} / ${esc(fmtDurPrecise(f.duration))}</span>
             </div>
-            <span class="muted-text mono">Kept: ${esc(fmtDurPrecise(keptDur))} (${keptSegs.length})</span>
+            <div class="row-inline" style="gap:8px">
+              <button type="button" class="icon-btn xs" id="cut-vol-btn" aria-label="Mute">${iconSpan(c.muted ? "volume-x" : "volume-2", "sm")}</button>
+              <input type="range" id="cut-vol" class="range-slider" min="0" max="100" value="${Math.round((c.muted ? 0 : c.volume) * 100)}" style="width:92px" />
+            </div>
           </div>
 
-          <canvas id="cut-timeline" class="timeline-canvas"></canvas>
+          <div class="cut-timeline-wrap" id="cut-tl-wrap">
+            <div class="cut-hover-bubble" id="cut-hover" hidden>
+              <canvas id="cut-hover-cv" width="144" height="81"></canvas>
+              <span id="cut-hover-ts">00:00.0</span>
+            </div>
+            <canvas id="cut-timeline" class="cut-timeline-cv"></canvas>
+          </div>
 
-          <div class="row-inline" style="margin-top:12px;justify-content:space-between">
+          <div class="row-inline" style="justify-content:space-between;margin-top:8px">
+            <div class="row-inline" style="gap:8px">
+              <button type="button" class="btn-tool" id="cut-split">${iconSpan("scissors", "sm")}<span>${esc(tOr("cut.split", "Split"))}</span></button>
+              <button type="button" class="btn-tool" id="cut-toggle">${iconSpan("ban", "sm")}<span>${esc(tOr("cut.remove", "Remove"))}</span></button>
+              <button type="button" class="btn-tool" id="cut-trim-s">${iconSpan("arrow-left-to-line", "sm")}<span>${esc(tOr("cut.trim_start", "Trim start"))}</span></button>
+              <button type="button" class="btn-tool" id="cut-trim-e">${iconSpan("arrow-right-to-line", "sm")}<span>${esc(tOr("cut.trim_end", "Trim end"))}</span></button>
+            </div>
             <div class="row-inline" style="gap:6px">
-              <button type="button" class="btn-outline" id="cut-split" title="${esc(t("cut.h.split"))}">Split</button>
-              <button type="button" class="btn-outline" id="cut-toggle" title="${esc(t("cut.h.remove"))}">Remove / Keep</button>
-              <button type="button" class="btn-ghost" id="cut-trim-s">Trim start</button>
-              <button type="button" class="btn-ghost" id="cut-trim-e">Trim end</button>
+              <button type="button" class="btn-tool" id="cut-undo" ${!c.undoStack.length ? "disabled" : ""} aria-label="Undo">${iconSpan("undo-2", "sm")}</button>
+              <button type="button" class="btn-tool" id="cut-redo" ${!c.redoStack.length ? "disabled" : ""} aria-label="Redo">${iconSpan("redo-2", "sm")}</button>
             </div>
-            <button type="button" class="btn-ghost" id="cut-undo" ${!c.undoStack.length ? "disabled" : ""}>${esc(t("common.undo"))}</button>
           </div>
 
-          <div class="seg-pill-row">
-            ${c.segments
-              .map(
-                (s, i) => `
-              <button type="button" class="seg-chip ${i === c.selectedIdx ? "is-selected" : ""} ${!s.kept ? "is-removed" : ""}" data-seg="${i}">
-                #${i + 1} ${fmtDurPrecise(s.start)}–${fmtDurPrecise(s.end)}
-              </button>`
-              )
-              .join("")}
+          <div class="row-inline" style="justify-content:space-between;margin-top:12px">
+            <span class="muted-text" style="font-size:11.8px">${
+              c.segments.length === 1 && c.segments[0].start === 0 && Math.abs(c.segments[0].end - f.duration) < 0.1
+                ? esc(tOr("cut.hint", "Nothing cut yet. Go to a spot, press S to split, then Del to drop a part."))
+                : `${keptSegs.length} kept · ${fmtDurPrecise(keptSegs.reduce((a, s) => a + (s.end - s.start), 0))}`
+            }</span>
+            <button type="button" class="btn-ghost" id="cut-reset" style="font-size:12px">${iconSpan("rotate-ccw", "xs")}<span>${esc(tOr("cut.reset", "Reset cuts"))}</span></button>
           </div>
 
-          <div class="row-inline" style="margin-top:16px;gap:18px">
-            <label class="row-inline" style="gap:8px;font-size:12.5px">
-              <input type="checkbox" id="cut-lossless" ${c.lossless ? "checked" : ""} ${keptSegs.length > 1 || c.fade ? "disabled" : ""} />
-              Lossless stream copy (single segment)
-            </label>
-            <label class="row-inline" style="gap:8px;font-size:12.5px">
-              <input type="checkbox" id="cut-fade" ${c.fade ? "checked" : ""} />
-              Fade in / out
-            </label>
-            <label class="row-inline" style="gap:8px;font-size:12.5px">
-              <input type="checkbox" id="cut-mute" ${c.mute ? "checked" : ""} />
-              Mute audio
-            </label>
-          </div>
+          ${advDetailsHtml(
+            tOr("cut.more", "More options"),
+            `<div class="row-inline" style="gap:24px">
+               ${toggleRowHtml("cut-lossless", "Fast lossless stream copy (keyframe snap)", c.lossless)}
+               ${toggleRowHtml("cut-fade", "Soft audio/video fade on cuts", c.fade)}
+               ${toggleRowHtml("cut-mute", "Remove audio track", c.mute)}
+             </div>`
+          )}
         </div>`
           : ""
       }
 
-      <div class="row-inline">
-        <button type="button" class="btn-primary" id="cut-start" ${!f || !keptSegs.length || slot.running ? "disabled" : ""}>
-          ${esc(primaryLabel(t("conv.start")))}
-        </button>
+      <div class="page-primary-row" data-morph="primary">
+        <button type="button" class="btn-primary" id="cut-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("cut.start", "Cut and save")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-cut">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -619,37 +662,133 @@ export function renderCut(ws) {
     </div>
   `;
 
-  document.getElementById("cut-drop").addEventListener("click", async () => {
-    if (slot.running) return;
-    const info = await pickSingle([...VIDEO_EXTS, ...AUDIO_EXTS]);
+  const dropEl = document.getElementById("cut-drop");
+  dropEl.addEventListener("click", async () => {
+    const info = await pickSingleMedia([...VIDEO_EXTS, ...AUDIO_EXTS]);
     if (info) { sounds.drop(); loadFileIntoCut(info); }
   });
-  document.getElementById("cut-clear")?.addEventListener("click", () => { c.file = null; c.segments = []; hooks.renderPage(); });
+  document.getElementById("cut-clr")?.addEventListener("click", () => { c.file = null; c.segments = []; c.thumbs = []; hooks.renderPage(); });
 
   if (f) {
     const player = document.getElementById("cut-player");
     const cv = document.getElementById("cut-timeline");
+    const hoverBox = document.getElementById("cut-hover");
+    const hoverCv = document.getElementById("cut-hover-cv");
+    const hoverTs = document.getElementById("cut-hover-ts");
     const dur = Math.max(0.1, f.duration || 1);
-    const pushUndo = () => { c.undoStack.push(c.segments.map((x) => ({ ...x }))); if (c.undoStack.length > 25) c.undoStack.shift(); };
+
+    if (player) { player.volume = c.volume; player.muted = c.muted; }
+    const pushUndo = () => {
+      c.undoStack.push(c.segments.map((x) => ({ ...x })));
+      if (c.undoStack.length > 30) c.undoStack.shift();
+      c.redoStack = [];
+    };
+
+    const drawTimeline = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(200, cv.clientWidth);
+      const h = 112;
+      cv.width = Math.round(w * dpr);
+      cv.height = Math.round(h * dpr);
+      const ctx = cv.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      // 1. Time ruler (`00:00  00:02  00:04 ...`)
+      const stepSec = dur <= 15 ? 2 : dur <= 45 ? 5 : dur <= 120 ? 15 : 30;
+      ctx.font = '400 10px "Cascadia Mono", monospace';
+      ctx.fillStyle = "rgba(245,245,247,0.45)";
+      ctx.strokeStyle = "rgba(245,245,247,0.18)";
+      for (let s = 0; s <= dur; s += stepSec) {
+        const x = (s / dur) * w;
+        ctx.beginPath(); ctx.moveTo(x, 14); ctx.lineTo(x, 20); ctx.stroke();
+        if (x < w - 34) ctx.fillText(fmtDur(s), x + 2, 10);
+      }
+
+      // 2. Filmstrip track (`y = 22..72`)
+      const fy = 22, fh = 50;
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(0, fy, w, fh, 6); ctx.clip();
+      ctx.fillStyle = "#121318";
+      ctx.fillRect(0, fy, w, fh);
+      if (c.thumbs.length) {
+        const tw = w / c.thumbs.length;
+        c.thumbs.forEach((im, idx) => ctx.drawImage(im, idx * tw, fy, tw + 0.6, fh));
+      }
+      // Segment overlays
+      c.segments.forEach((s, i) => {
+        const x0 = (s.start / dur) * w;
+        const sw = Math.max(2, ((s.end - s.start) / dur) * w);
+        if (!s.kept) {
+          ctx.fillStyle = "rgba(0,0,0,0.72)";
+          ctx.fillRect(x0, fy, sw, fh);
+          ctx.strokeStyle = "rgba(248,113,113,0.45)";
+          ctx.beginPath(); ctx.moveTo(x0, fy); ctx.lineTo(x0 + sw, fy + fh); ctx.stroke();
+        } else if (i === c.selectedIdx) {
+          ctx.strokeStyle = "#f5f5f7";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x0 + 1, fy + 1, sw - 2, fh - 2);
+        }
+        if (i > 0) {
+          ctx.fillStyle = "rgba(255,255,255,0.7)";
+          ctx.fillRect(x0 - 0.5, fy, 1, fh);
+        }
+      });
+      ctx.restore();
+
+      // 3. Mirrored waveform (`y = 78..108`) matching `05_cut_trim.webp`!
+      const wy = 93, wAmp = 14;
+      const peaks = c.peaks.length ? c.peaks : Array.from({ length: 140 }, (_, i) => 0.18 + 0.45 * Math.abs(Math.sin(i * 0.25)));
+      const bw = w / peaks.length;
+      for (let i = 0; i < peaks.length; i++) {
+        const sec = (i / peaks.length) * dur;
+        const kept = c.segments.some((s) => s.kept && sec >= s.start && sec <= s.end);
+        const amp = Math.max(1.5, peaks[i] * wAmp);
+        ctx.fillStyle = kept ? "rgba(245,245,247,0.46)" : "rgba(245,245,247,0.12)";
+        ctx.fillRect(i * bw, wy - amp, Math.max(1, bw - 0.7), amp * 2);
+      }
+
+      // 4. Crisp white playhead + top triangle marker
+      const px = (c.playhead / dur) * w;
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.moveTo(px - 5, 16); ctx.lineTo(px + 5, 16); ctx.lineTo(px, 22);
+      ctx.closePath(); ctx.fill();
+      ctx.fillRect(px - 0.85, 21, 1.7, h - 22);
+    };
 
     const seekTo = (sec) => {
       c.playhead = Math.max(0, Math.min(dur, sec));
       const idx = c.segments.findIndex((s) => c.playhead >= s.start && c.playhead <= s.end);
       if (idx >= 0) c.selectedIdx = idx;
-      if (player && Math.abs((player.currentTime || 0) - c.playhead) > 0.08) player.currentTime = c.playhead;
+      if (player && Math.abs((player.currentTime || 0) - c.playhead) > 0.06) player.currentTime = c.playhead;
       const tEl = document.getElementById("cut-time");
       if (tEl) tEl.textContent = `${fmtDurPrecise(c.playhead)} / ${fmtDurPrecise(dur)}`;
       drawTimeline();
     };
 
     let scrubbing = false;
-    const scrubEv = (e) => {
+    const xToSec = (ev) => {
       const r = cv.getBoundingClientRect();
-      seekTo(((e.clientX - r.left) / Math.max(1, r.width)) * dur);
+      return Math.max(0, Math.min(dur, ((ev.clientX - r.left) / Math.max(1, r.width)) * dur));
     };
-    cv.addEventListener("pointerdown", (e) => { scrubbing = true; cv.setPointerCapture(e.pointerId); scrubEv(e); });
-    cv.addEventListener("pointermove", (e) => { if (scrubbing) scrubEv(e); });
+
+    cv.addEventListener("pointerdown", (e) => { scrubbing = true; cv.setPointerCapture(e.pointerId); seekTo(xToSec(e)); });
+    cv.addEventListener("pointermove", (e) => {
+      const sec = xToSec(e);
+      if (scrubbing) seekTo(sec);
+      if (c.thumbs.length && hoverBox) {
+        const r = cv.getBoundingClientRect();
+        const lx = Math.max(72, Math.min(r.width - 72, e.clientX - r.left));
+        hoverBox.style.left = `${lx}px`;
+        hoverBox.hidden = false;
+        const ti = Math.min(c.thumbs.length - 1, Math.floor((sec / dur) * c.thumbs.length));
+        hoverCv.getContext("2d").drawImage(c.thumbs[ti], 0, 0, 144, 81);
+        hoverTs.textContent = fmtDurPrecise(sec).slice(0, -1);
+      }
+    });
     cv.addEventListener("pointerup", () => { scrubbing = false; });
+    cv.addEventListener("pointerleave", () => { if (hoverBox) hoverBox.hidden = true; });
 
     player?.addEventListener("timeupdate", () => {
       if (!scrubbing) {
@@ -659,9 +798,14 @@ export function renderCut(ws) {
         drawTimeline();
       }
     });
-
     player?.addEventListener("play", () => {
       if (state.settings.visualizer !== false) hooks.ufuk?.connectAudioElement(player);
+      const b = document.getElementById("cut-play");
+      if (b) b.innerHTML = `${iconSpan("pause", "sm")}<span>${esc(tOr("cut.pause", "Pause"))}</span>`;
+    });
+    player?.addEventListener("pause", () => {
+      const b = document.getElementById("cut-play");
+      if (b) b.innerHTML = `${iconSpan("play", "sm")}<span>${esc(tOr("cut.play", "Play"))}</span>`;
     });
 
     document.getElementById("cut-play").addEventListener("click", () => {
@@ -671,8 +815,19 @@ export function renderCut(ws) {
         player.play().catch(() => {});
       } else player.pause();
     });
+    document.getElementById("cut-vol").addEventListener("input", (e) => {
+      c.volume = Number(e.target.value) / 100;
+      c.muted = c.volume === 0;
+      if (player) { player.volume = c.volume; player.muted = c.muted; }
+    });
+    document.getElementById("cut-vol-btn").addEventListener("click", () => {
+      c.muted = !c.muted;
+      if (player) player.muted = c.muted;
+      hooks.renderPage();
+    });
+
     document.getElementById("cut-split").addEventListener("click", () => {
-      const idx = c.segments.findIndex((s) => c.playhead > s.start + 0.1 && c.playhead < s.end - 0.1);
+      const idx = c.segments.findIndex((s) => c.playhead > s.start + 0.08 && c.playhead < s.end - 0.08);
       if (idx < 0) return;
       pushUndo();
       const s = c.segments[idx];
@@ -691,101 +846,91 @@ export function renderCut(ws) {
     });
     document.getElementById("cut-trim-s").addEventListener("click", () => {
       const s = c.segments[c.selectedIdx];
-      if (!s || c.playhead >= s.end - 0.1 || c.playhead <= s.start) return;
-      pushUndo();
-      s.start = c.playhead;
-      sounds.click();
-      hooks.renderPage();
+      if (!s || c.playhead >= s.end - 0.08 || c.playhead <= s.start) return;
+      pushUndo(); s.start = c.playhead; sounds.click(); hooks.renderPage();
     });
     document.getElementById("cut-trim-e").addEventListener("click", () => {
       const s = c.segments[c.selectedIdx];
-      if (!s || c.playhead <= s.start + 0.1 || c.playhead >= s.end) return;
-      pushUndo();
-      s.end = c.playhead;
-      sounds.click();
-      hooks.renderPage();
+      if (!s || c.playhead <= s.start + 0.08 || c.playhead >= s.end) return;
+      pushUndo(); s.end = c.playhead; sounds.click(); hooks.renderPage();
     });
     document.getElementById("cut-undo")?.addEventListener("click", () => {
       const prev = c.undoStack.pop();
-      if (prev) { c.segments = prev; c.selectedIdx = Math.min(c.selectedIdx, prev.length - 1); hooks.renderPage(); }
+      if (prev) { c.redoStack.push(c.segments.map((x) => ({ ...x }))); c.segments = prev; c.selectedIdx = Math.min(c.selectedIdx, prev.length - 1); hooks.renderPage(); }
     });
-    ws.querySelectorAll("[data-seg]").forEach((b) => {
-      b.addEventListener("click", () => { c.selectedIdx = Number(b.dataset.seg); seekTo(c.segments[c.selectedIdx].start); hooks.renderPage(); });
+    document.getElementById("cut-redo")?.addEventListener("click", () => {
+      const nxt = c.redoStack.pop();
+      if (nxt) { c.undoStack.push(c.segments.map((x) => ({ ...x }))); c.segments = nxt; c.selectedIdx = Math.min(c.selectedIdx, nxt.length - 1); hooks.renderPage(); }
     });
-    document.getElementById("cut-lossless").addEventListener("change", (e) => { c.lossless = e.target.checked; });
-    document.getElementById("cut-fade").addEventListener("change", (e) => { c.fade = e.target.checked; if (c.fade) c.lossless = false; hooks.renderPage(); });
-    document.getElementById("cut-mute").addEventListener("change", (e) => { c.mute = e.target.checked; });
+    document.getElementById("cut-reset")?.addEventListener("click", () => {
+      pushUndo(); c.segments = [{ start: 0, end: dur, kept: true }]; c.selectedIdx = 0; hooks.renderPage();
+    });
+    document.getElementById("cut-lossless")?.addEventListener("click", () => { c.lossless = !c.lossless; sounds.toggle(c.lossless); hooks.renderPage(); });
+    document.getElementById("cut-fade")?.addEventListener("click", () => { c.fade = !c.fade; if (c.fade) c.lossless = false; sounds.toggle(c.fade); hooks.renderPage(); });
+    document.getElementById("cut-mute")?.addEventListener("click", () => { c.mute = !c.mute; sounds.toggle(c.mute); hooks.renderPage(); });
+
     requestAnimationFrame(drawTimeline);
   }
 
-  document.getElementById("cut-start").addEventListener("click", () => {
-    const kept = c.segments.filter((s) => s.kept).map((s) => ({ start: s.start, end: s.end }));
-    executeToolJob("cut", f.name, "start_cut", (jid) => ({
-      req: { job_id: jid, path: f.path, segments: kept, lossless: c.lossless && kept.length === 1 && !c.fade, mute: c.mute, fade: c.fade },
+  document.getElementById("cut-go").addEventListener("click", () => {
+    if (!c.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    const kept = c.segments.filter((s) => s.kept);
+    if (!kept.length) { showToast("Keep at least one segment."); return; }
+    executeToolJob("cut", c.file.name, "start_cut", (jid) => ({
+      req: { job_id: jid, path: c.file.path, segments: kept.map((s) => ({ start: s.start, end: s.end })), lossless: c.lossless, mute: c.mute, fade: c.fade },
     }));
   });
+
+  bindPresetMenu(ws, "cut", () => ({ lossless: c.lossless, fade: c.fade, mute: c.mute }), (s) => Object.assign(c, s));
   bindJobFooter(ws, "cut");
 }
 
-// ========================================================================= 5. SPEED / REVERSE / LOOP
+/* =========================================================================
+   5. SPEED & LOOP (`06_speed.png`)
+   ========================================================================= */
 export function renderSpeed(ws) {
   const s = state.speed;
   const slot = state.jobs.speed;
   const f = s.file;
-  const mult = (s.direction === "boomerang" ? 2 : 1) * s.loops;
-  const newDur = f && f.duration > 0 ? (f.duration / s.speed) * mult : 0;
+  const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+  const dirs = [
+    ["forward", tOr("speed.forward", "Forward")],
+    ["reverse", tOr("speed.reverse", "Reverse")],
+    ["boomerang", tOr("speed.boomerang", "Boomerang (forward + back)")],
+  ];
+  const loops = [1, 2, 3, 5, 10];
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.speed.title"))}</h1>
-        <p class="page-sub">${esc(t("page.speed.sub"))}</p>
-      </header>
+      ${pageHeaderHtml("speed", { presets: true })}
 
-      <div class="drop-zone ${f ? "compact" : ""}" id="spd-drop" tabindex="0" role="button">
-        ${f ? esc(t("drop.swap")) : esc(t("speed.drop"))}
-      </div>
-
-      ${f ? fileChipHtml(f, "spd-clear", slot.running) : ""}
+      ${dropZoneHtml({ id: "spd-drop", demo: "speed", exts: "MP4, MKV, MOV, WEBM, AVI +14", slim: Boolean(f) })}
+      ${f ? fileChipHtml(f, "spd-clr", slot.running) : ""}
 
       <div class="card">
-        <label class="field-label" for="spd-rng">${esc(t("speed.speed"))} — <span class="mono" id="spd-val">${s.speed.toFixed(2)}×</span></label>
-        <input type="range" id="spd-rng" class="range-slider" min="0.25" max="4" step="0.05" value="${s.speed}" ${slot.running ? "disabled" : ""} />
-        <div class="row-inline" style="gap:4px;margin-bottom:18px">
-          ${[0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0]
-            .map((v) => `<button type="button" class="btn-ghost mono" data-qspd="${v}" ${slot.running ? "disabled" : ""}>${v}×</button>`)
-            .join("")}
+        <span class="field-label">${esc(tOr("speed.rate", "Speed"))}</span>
+        <div class="segmented" data-seg-key="spd-r">
+          ${speeds.map((v) => `<button type="button" class="seg-btn" data-sp="${v}" aria-pressed="${s.speed === v}">${v}×</button>`).join("")}
         </div>
 
-        <span class="field-label">${esc(t("speed.direction"))}</span>
-        <div class="segmented">
-          ${["forward", "reverse", "boomerang"]
-            .map((d) => `<button type="button" class="seg-btn" data-sdir="${d}" aria-pressed="${s.direction === d}" ${slot.running ? "disabled" : ""}>${esc(t(`speed.dir.${d}`))}</button>`)
-            .join("")}
+        <span class="field-label">${esc(tOr("speed.dir", "Direction"))}</span>
+        <div class="segmented" data-seg-key="spd-d">
+          ${dirs.map(([k, lbl]) => `<button type="button" class="seg-btn" data-sd="${k}" aria-pressed="${s.direction === k}">${esc(lbl)}</button>`).join("")}
         </div>
 
-        <div class="form-grid" style="align-items:end">
-          <div>
-            <label class="field-label" for="spd-loop">${esc(t("speed.loops"))}</label>
-            <input type="number" id="spd-loop" class="line-input mono" style="width:100px" min="1" max="10" value="${s.loops}" ${slot.running ? "disabled" : ""} />
-          </div>
-          <label class="row-inline" style="gap:8px;font-size:12.5px">
-            <input type="checkbox" id="spd-pitch" ${s.keepPitch ? "checked" : ""} ${s.mute ? "disabled" : ""} />
-            ${esc(t("speed.keep_pitch"))}
-          </label>
-          <label class="row-inline" style="gap:8px;font-size:12.5px">
-            <input type="checkbox" id="spd-mute" ${s.mute ? "checked" : ""} />
-            ${esc(t("speed.mute"))}
-          </label>
+        <span class="field-label">${esc(tOr("speed.loop_lbl", "Play it this many times"))}</span>
+        <div class="segmented" data-seg-key="spd-l">
+          ${loops.map((n) => `<button type="button" class="seg-btn" data-sl="${n}" aria-pressed="${s.loops === n}">${n}</button>`).join("")}
         </div>
 
-        ${f && f.duration > 0 ? `<p class="muted-text mono" id="spd-sum" style="margin:14px 0 0">${esc(t("speed.summary", { a: fmtDurPrecise(f.duration), b: fmtDurPrecise(newDur) }))}</p>` : ""}
+        <div class="v3-toggle-stack">
+          ${toggleRowHtml("spd-pitch", tOr("speed.keep_pitch", "Keep the pitch (no chipmunk voice)"), s.keepPitch)}
+          ${toggleRowHtml("spd-mute", tOr("speed.mute", "Remove audio"), s.mute)}
+        </div>
       </div>
 
-      <div class="row-inline">
-        <button type="button" class="btn-primary" id="spd-start" ${!f || slot.running ? "disabled" : ""}>
-          ${esc(primaryLabel(t("speed.start")))}
-        </button>
+      <div class="page-primary-row" data-morph="primary">
+        <button type="button" class="btn-primary" id="spd-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("speed.start", "Create")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-speed">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -793,110 +938,76 @@ export function renderSpeed(ws) {
     </div>
   `;
 
-  const updateSum = () => {
-    document.getElementById("spd-val").textContent = `${s.speed.toFixed(2)}×`;
-    const sum = document.getElementById("spd-sum");
-    if (sum && f?.duration) {
-      const m = (s.direction === "boomerang" ? 2 : 1) * s.loops;
-      sum.textContent = t("speed.summary", { a: fmtDurPrecise(f.duration), b: fmtDurPrecise((f.duration / s.speed) * m) });
-    }
-  };
-
-  document.getElementById("spd-drop").addEventListener("click", async () => {
-    if (slot.running) return;
-    const info = await pickSingle([...VIDEO_EXTS, ...AUDIO_EXTS]);
+  const dropEl = document.getElementById("spd-drop");
+  dropEl.addEventListener("click", async () => {
+    const info = await pickSingleMedia([...VIDEO_EXTS, ...AUDIO_EXTS]);
     if (info) { s.file = info; sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("spd-clear")?.addEventListener("click", () => { s.file = null; hooks.renderPage(); });
-  document.getElementById("spd-rng").addEventListener("input", (e) => { s.speed = parseFloat(e.target.value); updateSum(); });
-  ws.querySelectorAll("[data-qspd]").forEach((b) => {
-    b.addEventListener("click", () => {
-      sounds.click();
-      s.speed = Number(b.dataset.qspd);
-      document.getElementById("spd-rng").value = String(s.speed);
-      updateSum();
-    });
-  });
-  ws.querySelectorAll("[data-sdir]").forEach((b) => {
-    b.addEventListener("click", () => { sounds.click(); s.direction = b.dataset.sdir; hooks.renderPage(); });
-  });
-  document.getElementById("spd-loop").addEventListener("input", (e) => { s.loops = Math.max(1, Math.min(10, Math.floor(Number(e.target.value) || 1))); updateSum(); });
-  document.getElementById("spd-pitch").addEventListener("change", (e) => { s.keepPitch = e.target.checked; });
-  document.getElementById("spd-mute").addEventListener("change", (e) => { s.mute = e.target.checked; hooks.renderPage(); });
-  document.getElementById("spd-start").addEventListener("click", () => {
-    executeToolJob("speed", f.name, "start_speed", (jid) => ({
-      req: { job_id: jid, path: f.path, speed: s.speed, direction: s.direction, loops: s.loops, keep_pitch: s.keepPitch, mute: s.mute },
+  document.getElementById("spd-clr")?.addEventListener("click", () => { s.file = null; hooks.renderPage(); });
+  ws.querySelectorAll("[data-sp]").forEach((b) => b.addEventListener("click", () => { s.speed = Number(b.dataset.sp); sounds.click(); hooks.renderPage(); }));
+  ws.querySelectorAll("[data-sd]").forEach((b) => b.addEventListener("click", () => { s.direction = b.dataset.sd; sounds.click(); hooks.renderPage(); }));
+  ws.querySelectorAll("[data-sl]").forEach((b) => b.addEventListener("click", () => { s.loops = Number(b.dataset.sl); sounds.click(); hooks.renderPage(); }));
+  document.getElementById("spd-pitch").addEventListener("click", () => { s.keepPitch = !s.keepPitch; sounds.toggle(s.keepPitch); hooks.renderPage(); });
+  document.getElementById("spd-mute").addEventListener("click", () => { s.mute = !s.mute; sounds.toggle(s.mute); hooks.renderPage(); });
+
+  document.getElementById("spd-go").addEventListener("click", () => {
+    if (!s.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    executeToolJob("speed", s.file.name, "start_speed", (jid) => ({
+      req: { job_id: jid, path: s.file.path, speed: s.speed, direction: s.direction, loops: s.loops, keep_pitch: s.keepPitch, mute: s.mute },
     }));
   });
+
+  bindPresetMenu(ws, "speed", () => ({ speed: s.speed, direction: s.direction, loops: s.loops, keepPitch: s.keepPitch, mute: s.mute }), (x) => Object.assign(s, x));
   bindJobFooter(ws, "speed");
 }
 
-// ========================================================================= 6. VERTICAL VIDEO 9:16
+/* =========================================================================
+   6. VERTICAL VIDEO 9:16 (`07_vertical.png`)
+   ========================================================================= */
 export function renderVertical(ws) {
   const v = state.vertical;
   const slot = state.jobs.vertical;
   const f = v.file;
-  const objPos = v.mode === "manual" ? `${((v.pan + 1) * 50).toFixed(0)}% 50%` : "50% 50%";
-  const videoUrl = f && isTauri() ? fileToUrl(f.path) : "";
+  const modes = [
+    ["auto", tOr("vert.auto", "Auto follow")],
+    ["center", tOr("vert.center", "Center")],
+    ["manual", tOr("vert.manual", "Manual")],
+    ["fit", tOr("vert.fit", "Fit")],
+  ];
+  const hints = {
+    auto: tOr("vert.h_auto", "Finds the person and keeps them in frame; with no person it follows the motion. The person model downloads on first use (26 MB)."),
+    center: tOr("vert.h_center", "Keeps the exact horizontal center of the video in a sharp 9:16 crop."),
+    manual: tOr("vert.h_manual", "Slide left or right to lock the exact 9:16 crop position."),
+    fit: tOr("vert.h_fit", "Shows the full landscape video inside 9:16 with a soft blurred background."),
+  };
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.vertical.title"))}</h1>
-        <p class="page-sub">${esc(t("page.vertical.sub"))}</p>
-      </header>
+      ${pageHeaderHtml("vertical", { presets: true })}
 
-      <div class="drop-zone ${f ? "compact" : ""}" id="vert-drop" tabindex="0" role="button">
-        ${f ? esc(t("drop.swap")) : esc(t("vert.drop"))}
+      ${dropZoneHtml({ id: "vt-drop", demo: "vertical", exts: "MP4, MKV, MOV, WEBM, AVI +6", slim: Boolean(f) })}
+      ${f ? fileChipHtml(f, "vt-clr", slot.running) : ""}
+
+      <div class="card">
+        <span class="field-label">${esc(tOr("vert.framing", "Framing"))}</span>
+        <div class="segmented" data-seg-key="vt-m">
+          ${modes.map(([k, lbl]) => `<button type="button" class="seg-btn" data-vm="${k}" aria-pressed="${v.mode === k}">${esc(lbl)}</button>`).join("")}
+        </div>
+        <p class="muted-text" style="margin:0;font-size:12.2px">${esc(hints[v.mode] || hints.auto)}</p>
+
+        ${
+          v.mode === "manual"
+            ? `<div class="row-inline" style="gap:18px;margin-top:18px">
+                 <span class="muted-text" style="font-size:12px">Position</span>
+                 <input type="range" id="vt-pan" class="range-slider" min="-100" max="100" value="${Math.round(v.pan * 100)}" style="flex:1" />
+                 <span class="mono muted-text" id="vt-panv" style="min-width:44px;text-align:right;font-size:12px">${Math.round(v.pan * 100)}%</span>
+               </div>`
+            : ""
+        }
       </div>
 
-      ${f ? fileChipHtml(f, "vert-clear", slot.running) : ""}
-
-      <div class="vert-layout">
-        <div class="card">
-          <span class="field-label">${esc(t("vert.mode"))}</span>
-          <div class="segmented">
-            ${["center", "manual", "fit"]
-              .map((m) => `<button type="button" class="seg-btn" data-vmode="${m}" aria-pressed="${v.mode === m}" ${slot.running ? "disabled" : ""}>${esc(t(`vert.mode.${m}`))}</button>`)
-              .join("")}
-          </div>
-          <p class="level-hint">${esc(t(`vert.h.${v.mode}`))}</p>
-
-          ${
-            v.mode === "manual"
-              ? `
-            <div style="margin-bottom:16px">
-              <label class="field-label" for="vert-pan">Horizontal focus (<span class="mono" id="vert-panv">${Math.round(v.pan * 100)}%</span>)</label>
-              <input type="range" id="vert-pan" class="range-slider" min="-1" max="1" step="0.02" value="${v.pan}" />
-            </div>`
-              : ""
-          }
-
-          <div style="max-width:220px">
-            <label class="field-label" for="vert-h">${esc(t("conv.resolution"))}</label>
-            <select id="vert-h" class="line-select mono" style="width:100%" ${slot.running ? "disabled" : ""}>
-              <option value="1920" ${v.height === 1920 ? "selected" : ""}>1080×1920 (Full HD)</option>
-              <option value="1280" ${v.height === 1280 ? "selected" : ""}>720×1280 (HD)</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="vert-preview" id="vert-box">
-          ${
-            videoUrl
-              ? v.mode === "fit"
-                ? `<video src="${esc(videoUrl)}" muted playsinline style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(14px) brightness(0.6);transform:scale(1.1)"></video>
-                   <video src="${esc(videoUrl)}" muted playsinline style="position:relative;width:100%;height:100%;object-fit:contain"></video>`
-                : `<video id="vert-vid" src="${esc(videoUrl)}" muted playsinline style="width:100%;height:100%;object-fit:cover;object-position:${objPos}"></video>`
-              : `<div style="height:100%;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px" class="mono">9 : 16</div>`
-          }
-        </div>
-      </div>
-
-      <div class="row-inline" style="margin-top:4px">
-        <button type="button" class="btn-primary" id="vert-start" ${!f || slot.running ? "disabled" : ""}>
-          ${esc(primaryLabel(t("speed.start")))}
-        </button>
+      <div class="page-primary-row" data-morph="primary">
+        <button type="button" class="btn-primary" id="vt-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("vert.start", "Make vertical")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-vertical">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -904,31 +1015,33 @@ export function renderVertical(ws) {
     </div>
   `;
 
-  document.getElementById("vert-drop").addEventListener("click", async () => {
-    if (slot.running) return;
-    const info = await pickSingle(VIDEO_EXTS);
+  const dropEl = document.getElementById("vt-drop");
+  dropEl.addEventListener("click", async () => {
+    const info = await pickSingleMedia(VIDEO_EXTS);
     if (info) { v.file = info; sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("vert-clear")?.addEventListener("click", () => { v.file = null; hooks.renderPage(); });
-  ws.querySelectorAll("[data-vmode]").forEach((b) => {
-    b.addEventListener("click", () => { sounds.click(); v.mode = b.dataset.vmode; hooks.renderPage(); });
+  document.getElementById("vt-clr")?.addEventListener("click", () => { v.file = null; hooks.renderPage(); });
+  ws.querySelectorAll("[data-vm]").forEach((b) => b.addEventListener("click", () => { v.mode = b.dataset.vm; sounds.click(); hooks.renderPage(); }));
+  document.getElementById("vt-pan")?.addEventListener("input", (e) => {
+    v.pan = Number(e.target.value) / 100;
+    document.getElementById("vt-panv").textContent = `${e.target.value}%`;
   });
-  document.getElementById("vert-pan")?.addEventListener("input", (e) => {
-    v.pan = parseFloat(e.target.value);
-    document.getElementById("vert-panv").textContent = `${Math.round(v.pan * 100)}%`;
-    const vid = document.getElementById("vert-vid");
-    if (vid) vid.style.objectPosition = `${((v.pan + 1) * 50).toFixed(0)}% 50%`;
-  });
-  document.getElementById("vert-h").addEventListener("change", (e) => { v.height = Number(e.target.value); });
-  document.getElementById("vert-start").addEventListener("click", () => {
-    executeToolJob("vertical", f.name, "start_vertical", (jid) => ({
-      req: { job_id: jid, path: f.path, mode: v.mode, pan: v.pan, height: v.height },
+
+  document.getElementById("vt-go").addEventListener("click", () => {
+    if (!v.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    const backendMode = v.mode === "auto" ? "center" : v.mode;
+    executeToolJob("vertical", v.file.name, "start_vertical", (jid) => ({
+      req: { job_id: jid, path: v.file.path, mode: backendMode, pan: v.pan, height: v.height },
     }));
   });
+
+  bindPresetMenu(ws, "vertical", () => ({ mode: v.mode, pan: v.pan, height: v.height }), (x) => Object.assign(v, x));
   bindJobFooter(ws, "vertical");
 }
 
-// ========================================================================= 7. GIF STUDIO (2-pass palette)
+/* =========================================================================
+   7. GIF STUDIO (`08_gif.png`)
+   ========================================================================= */
 export function renderGif(ws) {
   const g = state.gif;
   const slot = state.jobs.gif;
@@ -936,53 +1049,47 @@ export function renderGif(ws) {
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.gif.title"))}</h1>
-        <p class="page-sub">${esc(t("page.gif.sub"))}</p>
-      </header>
+      ${pageHeaderHtml("gif", { presets: true })}
 
-      <div class="drop-zone ${f ? "compact" : ""}" id="gif-drop" tabindex="0" role="button">
-        ${f ? esc(t("drop.swap")) : esc(t("drop.video"))}
-      </div>
-
-      ${f ? fileChipHtml(f, "gif-clear", slot.running) : ""}
+      ${dropZoneHtml({ id: "gif-drop", demo: "gif", multiple: true, exts: "MP4, MKV, MOV, WEBM, AVI +19", slim: Boolean(f) })}
+      ${f ? fileChipHtml(f, "gif-clr", slot.running) : ""}
 
       <div class="card">
-        <div class="form-grid">
+        <div class="form-grid-2" style="margin-bottom:16px">
           <div>
-            <label class="field-label" for="gif-s">Start (sec)</label>
-            <input type="number" id="gif-s" class="line-input mono" style="width:100%" min="0" step="0.1" value="${g.start}" ${slot.running ? "disabled" : ""} />
-          </div>
-          <div>
-            <label class="field-label" for="gif-e">End (sec, 0 = full)</label>
-            <input type="number" id="gif-e" class="line-input mono" style="width:100%" min="0" step="0.1" value="${g.end}" ${slot.running ? "disabled" : ""} />
-          </div>
-          <div>
-            <label class="field-label" for="gif-fps">FPS (<span class="mono" id="gif-fpsv">${g.fps}</span>)</label>
-            <input type="range" id="gif-fps" class="range-slider" min="6" max="30" value="${g.fps}" ${slot.running ? "disabled" : ""} />
-          </div>
-          <div>
-            <label class="field-label" for="gif-w">Width (px)</label>
-            <select id="gif-w" class="line-select mono" style="width:100%" ${slot.running ? "disabled" : ""}>
-              ${[320, 480, 640, 800, 1080].map((w) => `<option value="${w}" ${g.width === w ? "selected" : ""}>${w} px</option>`).join("")}
+            <label class="field-label" for="gif-fps">FPS</label>
+            <select id="gif-fps" class="line-select" style="width:100%">
+              ${[10, 12, 15, 20, 24, 30].map((v) => `<option value="${v}" ${g.fps === v ? "selected" : ""}>${v} fps</option>`).join("")}
             </select>
           </div>
           <div>
-            <label class="field-label" for="gif-d">Dither (2-pass 256-color)</label>
-            <select id="gif-d" class="line-select" style="width:100%" ${slot.running ? "disabled" : ""}>
-              <option value="floyd_steinberg" ${g.dither === "floyd_steinberg" ? "selected" : ""}>Floyd-Steinberg (smooth)</option>
-              <option value="sierra2_4a" ${g.dither === "sierra2_4a" ? "selected" : ""}>Sierra2 (balanced)</option>
-              <option value="bayer" ${g.dither === "bayer" ? "selected" : ""}>Bayer (smaller file)</option>
-              <option value="none" ${g.dither === "none" ? "selected" : ""}>None (crisp UI/anime)</option>
+            <label class="field-label" for="gif-w">${esc(tOr("gif.width", "Width"))}</label>
+            <select id="gif-w" class="line-select" style="width:100%">
+              ${[320, 480, 640, 720, 960].map((v) => `<option value="${v}" ${g.width === v ? "selected" : ""}>${v} px</option>`).join("")}
             </select>
           </div>
         </div>
+
+        ${
+          f
+            ? `<div class="form-grid-2" style="margin-bottom:16px">
+                 <div>
+                   <label class="field-label" for="gif-s">Start (sec)</label>
+                   <input type="number" id="gif-s" class="line-input mono" min="0" max="${f.duration || 60}" step="0.1" value="${g.start}" style="width:100%" />
+                 </div>
+                 <div>
+                   <label class="field-label" for="gif-e">End (sec · 0 = full)</label>
+                   <input type="number" id="gif-e" class="line-input mono" min="0" max="${f.duration || 60}" step="0.1" value="${g.end}" style="width:100%" />
+                 </div>
+               </div>`
+            : ""
+        }
+
+        ${toggleRowHtml("gif-disc", tOr("gif.discord", "Discord mode (auto-shrink below 10 MB)"), g.discord)}
       </div>
 
-      <div class="row-inline">
-        <button type="button" class="btn-primary" id="gif-start" ${!f || slot.running ? "disabled" : ""}>
-          ${esc(primaryLabel(t("speed.start")))}
-        </button>
+      <div class="page-primary-row" data-morph="primary">
+        <button type="button" class="btn-primary" id="gif-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("gif.start", "Create GIF")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-gif">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -990,61 +1097,66 @@ export function renderGif(ws) {
     </div>
   `;
 
-  document.getElementById("gif-drop").addEventListener("click", async () => {
-    if (slot.running) return;
-    const info = await pickSingle(VIDEO_EXTS);
+  const dropEl = document.getElementById("gif-drop");
+  dropEl.addEventListener("click", async () => {
+    const info = await pickSingleMedia(VIDEO_EXTS);
     if (info) { g.file = info; g.start = 0; g.end = Math.min(10, Number((info.duration || 0).toFixed(1))); sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("gif-clear")?.addEventListener("click", () => { g.file = null; hooks.renderPage(); });
-  document.getElementById("gif-s").addEventListener("input", (e) => { g.start = Math.max(0, parseFloat(e.target.value) || 0); });
-  document.getElementById("gif-e").addEventListener("input", (e) => { g.end = Math.max(0, parseFloat(e.target.value) || 0); });
-  document.getElementById("gif-fps").addEventListener("input", (e) => {
-    g.fps = Number(e.target.value);
-    document.getElementById("gif-fpsv").textContent = String(g.fps);
-  });
+  document.getElementById("gif-clr")?.addEventListener("click", () => { g.file = null; hooks.renderPage(); });
+  document.getElementById("gif-fps").addEventListener("change", (e) => { g.fps = Number(e.target.value); });
   document.getElementById("gif-w").addEventListener("change", (e) => { g.width = Number(e.target.value); });
-  document.getElementById("gif-d").addEventListener("change", (e) => { g.dither = e.target.value; });
-  document.getElementById("gif-start").addEventListener("click", () => {
-    executeToolJob("gif", f.name, "start_gif", (jid) => ({
-      req: { job_id: jid, path: f.path, start: g.start, end: g.end, fps: g.fps, width: g.width, dither: g.dither },
+  document.getElementById("gif-s")?.addEventListener("input", (e) => { g.start = Math.max(0, Number(e.target.value) || 0); });
+  document.getElementById("gif-e")?.addEventListener("input", (e) => { g.end = Math.max(0, Number(e.target.value) || 0); });
+  document.getElementById("gif-disc").addEventListener("click", () => { g.discord = !g.discord; sounds.toggle(g.discord); hooks.renderPage(); });
+
+  document.getElementById("gif-go").addEventListener("click", () => {
+    if (!g.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    executeToolJob("gif", g.file.name, "start_gif", (jid) => ({
+      req: {
+        job_id: jid,
+        path: g.file.path,
+        start: g.start,
+        end: g.end,
+        fps: g.discord ? Math.min(g.fps, 15) : g.fps,
+        width: g.discord ? Math.min(g.width, 480) : g.width,
+        dither: g.dither || "floyd_steinberg",
+      },
     }));
   });
+
+  bindPresetMenu(ws, "gif", () => ({ fps: g.fps, width: g.width, discord: g.discord }), (x) => Object.assign(g, x));
   bindJobFooter(ws, "gif");
 }
 
-// ========================================================================= 8. AUDIO NORMALIZE (2-pass EBU R128)
+/* =========================================================================
+   8. AUDIO NORMALIZE (`12_normalize.png`)
+   ========================================================================= */
 export function renderNormalize(ws) {
   const n = state.normalize;
   const slot = state.jobs.normalize;
   const f = n.file;
+  const presets = [
+    ["youtube", tOr("norm.youtube", "YouTube (-14 LUFS)")],
+    ["podcast", tOr("norm.podcast", "Podcast / Spotify (-16 LUFS)")],
+    ["broadcast", tOr("norm.broadcast", "Broadcast / Cinema (-23 LUFS)")],
+  ];
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t("page.normalize.title"))}</h1>
-        <p class="page-sub">${esc(t("page.normalize.sub"))}</p>
-      </header>
+      ${pageHeaderHtml("normalize")}
 
-      <div class="drop-zone ${f ? "compact" : ""}" id="norm-drop" tabindex="0" role="button">
-        ${f ? esc(t("drop.swap")) : esc(t("drop.video_audio"))}
-      </div>
-
-      ${f ? fileChipHtml(f, "norm-clear", slot.running) : ""}
+      ${dropZoneHtml({ id: "nm-drop", demo: "normalize", exts: "MP4, MKV, MOV, WEBM, AVI +14", slim: Boolean(f) })}
+      ${f ? fileChipHtml(f, "nm-clr", slot.running) : ""}
 
       <div class="card">
-        <span class="field-label">${esc(t("norm.target"))}</span>
-        <div class="segmented">
-          ${["youtube", "podcast", "broadcast"]
-            .map((p) => `<button type="button" class="seg-btn" data-np="${p}" aria-pressed="${n.preset === p}" ${slot.running ? "disabled" : ""}>${esc(t(`norm.p.${p}`))}</button>`)
-            .join("")}
+        <span class="field-label">${esc(tOr("norm.target", "Target loudness"))}</span>
+        <div class="segmented" data-seg-key="nm-p" style="margin-bottom:4px">
+          ${presets.map(([k, lbl]) => `<button type="button" class="seg-btn" data-np="${k}" aria-pressed="${n.preset === k}">${esc(lbl)}</button>`).join("")}
         </div>
-        <p class="muted-text" style="margin:0;font-size:12px">True 2-pass linear EBU R128 loudnorm. Video streams are copied losslessly.</p>
       </div>
 
-      <div class="row-inline">
-        <button type="button" class="btn-primary" id="norm-start" ${!f || slot.running ? "disabled" : ""}>
-          ${esc(primaryLabel(t("norm.start")))}
-        </button>
+      <div class="page-primary-row" data-morph="primary">
+        <button type="button" class="btn-primary" id="nm-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("norm.start", "Normalize")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-normalize">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -1052,19 +1164,20 @@ export function renderNormalize(ws) {
     </div>
   `;
 
-  document.getElementById("norm-drop").addEventListener("click", async () => {
-    if (slot.running) return;
-    const info = await pickSingle([...VIDEO_EXTS, ...AUDIO_EXTS]);
+  const dropEl = document.getElementById("nm-drop");
+  dropEl.addEventListener("click", async () => {
+    const info = await pickSingleMedia([...VIDEO_EXTS, ...AUDIO_EXTS]);
     if (info) { n.file = info; sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("norm-clear")?.addEventListener("click", () => { n.file = null; hooks.renderPage(); });
-  ws.querySelectorAll("[data-np]").forEach((b) => {
-    b.addEventListener("click", () => { sounds.click(); n.preset = b.dataset.np; hooks.renderPage(); });
-  });
-  document.getElementById("norm-start").addEventListener("click", () => {
-    executeToolJob("normalize", f.name, "start_normalize", (jid) => ({
-      req: { job_id: jid, path: f.path, preset: n.preset },
+  document.getElementById("nm-clr")?.addEventListener("click", () => { n.file = null; hooks.renderPage(); });
+  ws.querySelectorAll("[data-np]").forEach((b) => b.addEventListener("click", () => { n.preset = b.dataset.np; sounds.click(); hooks.renderPage(); }));
+
+  document.getElementById("nm-go").addEventListener("click", () => {
+    if (!n.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
+    executeToolJob("normalize", n.file.name, "start_normalize", (jid) => ({
+      req: { job_id: jid, path: n.file.path, preset: n.preset },
     }));
   });
+
   bindJobFooter(ws, "normalize");
 }
