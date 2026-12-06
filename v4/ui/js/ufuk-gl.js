@@ -149,8 +149,9 @@ vec3 scene(vec2 p) {
   float xn = p.x / u_res.x;
   float front = u_span.x - 0.02 + u_reveal * (u_span.y - u_span.x + 0.16);
   float vis = u_reveal >= 1.0 ? 1.0 : 1.0 - ss(front - 0.10, front, xn);
+  float headEnv = u_reveal >= 1.0 ? 0.0 : ss(0.0, 0.06, u_reveal) * (1.0 - ss(0.92, 1.0, u_reveal));
   float hx = (xn - front + 0.02) / 0.035;
-  add = add * vis + WHITE * ((u_reveal >= 1.0 ? 0.0 : 2.4 * exp(-hx * hx)) * exp(-(d / 1.6) * (d / 1.6)));
+  add = add * vis + WHITE * (2.6 * headEnv * exp(-hx * hx) * exp(-(d / 1.65) * (d / 1.65)));
 
   vec3 col = body * vis + tone(add);
 
@@ -299,6 +300,13 @@ export class UfukEngine {
 
     this.time = 0;
     this.reveal = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 1.0 : 0.0;
+    this._revealActive = false;
+    this._revealDur = 2.2;
+    this._revealThreshold = 0.62;
+    this._revealNotified = false;
+    this._onRevealed = null;
+    this._glassReveal = this.reveal >= 1.0 ? 1.0 : 0.0;
+    this._glassRevealGoal = this._glassReveal;
     this.theta = 78.0; // degrees (sphere/planet) or logical px (wave)
     this.heat = 0.72;  // warm luminous presence on initial load matching 01_home.webp
     this.boost = 0.0;
@@ -529,6 +537,53 @@ export class UfukEngine {
     this.glassBoost = boost;
   }
 
+  /** Hold or release the optical glass DropZone bevel alpha (0 during dark Ufuk startup ignition, 1 once UI emerges). */
+  setGlassReveal(goal, instant = false) {
+    this._glassRevealGoal = Math.max(0, Math.min(1, Number(goal) || 0));
+    if (instant) this._glassReveal = this._glassRevealGoal;
+  }
+
+  /**
+   * Exact v3 `backdrop.start_reveal()`: screen starts deep black (`u_reveal = 0`), horizon burns left-to-right
+   * with a white-hot leading flare over `duration` seconds (`2.2s` default), firing `onRevealed` at `threshold` (`0.62`).
+   */
+  startReveal({ onRevealed = null, duration = 2.2, threshold = 0.62 } = {}) {
+    if (!this.gl || !this.enabled) {
+      this.reveal = 1.0;
+      this._revealActive = false;
+      this._glassReveal = 1.0;
+      this._glassRevealGoal = 1.0;
+      this._revealNotified = true;
+      onRevealed?.();
+      return;
+    }
+    this.reveal = 0.0;
+    this._revealDur = Math.max(0.25, duration);
+    this._revealThreshold = Math.max(0.1, Math.min(0.98, threshold));
+    this._revealActive = true;
+    this._revealNotified = false;
+    this._onRevealed = onRevealed;
+    this._glassReveal = 0.0;
+    this._glassRevealGoal = 0.0;
+    this.renderFrame(0.001);
+    this.start();
+  }
+
+  /** Immediately finish the startup ignition sweep (used by click/key skip or animations-off). */
+  finishReveal(instantGlass = false) {
+    this.reveal = 1.0;
+    this._revealActive = false;
+    this._glassRevealGoal = 1.0;
+    if (instantGlass) this._glassReveal = 1.0;
+    if (!this._revealNotified) {
+      this._revealNotified = true;
+      const cb = this._onRevealed;
+      this._onRevealed = null;
+      cb?.();
+    }
+    if (this.gl && this.enabled) this.renderFrame(0.001);
+  }
+
   setDrop(x, y, r, a) {
     this._drop.x = x || 0;
     this._drop.y = y || 0;
@@ -593,8 +648,28 @@ export class UfukEngine {
     const live = this.calm ? 0.32 : 1.0;
 
     this.time += dt;
-    if (this.reveal < 1.0) {
-      this.reveal = this.calm ? 1.0 : Math.min(1.0, this.reveal + dt / 0.85);
+    if (this._revealActive && this.reveal < 1.0) {
+      const prev = this.reveal;
+      this.reveal = Math.min(1.0, this.reveal + dt / this._revealDur);
+      if (!this._revealNotified && prev < this._revealThreshold && this.reveal >= this._revealThreshold) {
+        this._revealNotified = true;
+        const cb = this._onRevealed;
+        this._onRevealed = null;
+        cb?.();
+      }
+      if (this.reveal >= 1.0) {
+        this._revealActive = false;
+        if (!this._revealNotified) {
+          this._revealNotified = true;
+          const cb = this._onRevealed;
+          this._onRevealed = null;
+          cb?.();
+        }
+      }
+    }
+    this._glassReveal += (this._glassRevealGoal - this._glassReveal) * Math.min(1, dt * 3.8);
+    if (Math.abs(this._glassRevealGoal - this._glassReveal) < 0.003) {
+      this._glassReveal = this._glassRevealGoal;
     }
 
     // Cursor speed & parallax
@@ -706,7 +781,7 @@ export class UfukEngine {
       bc.a *= smoothGlass ? Math.exp(-dt * 14.0) : 0.0;
       if (bc.a < 0.004) bc.a = 0;
     }
-    const bx = bc.x, by = bc.y, bhw = bc.hw, bhh = bc.hh, ba = bc.a;
+    const bx = bc.x, by = bc.y, bhw = bc.hw, bhh = bc.hh, ba = bc.a * this._glassReveal;
 
     // Horizontal span of shape on screen (0..1)
     let sp0 = 0.0, sp1 = 1.0;

@@ -1697,7 +1697,72 @@ body.theme-light .leaf-toggle[aria-pressed="true"] {
   pointer-events: none;
 }
 
+/* Exact v3 startup choreography (`main_window.py` _launch_ufuk + Curtain) */
+.shell.is-launching {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.shell.is-launching .sidebar {
+  transform: translate3d(-10px, 0, 0);
+}
+
+[dir="rtl"] .shell.is-launching .sidebar {
+  transform: translate3d(10px, 0, 0);
+}
+
+.shell.is-launching .workspace {
+  transform: translate3d(0, 10px, 0);
+}
+
+.shell.is-revealing {
+  opacity: 1;
+  transition: opacity var(--intro-ms, 900ms) cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shell.is-revealing .sidebar,
+.shell.is-revealing .workspace {
+  transform: translate3d(0, 0, 0);
+  transition: transform var(--intro-ms, 900ms) cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.launch-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 28;
+  background: var(--bg);
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.launch-curtain.is-out {
+  opacity: 0;
+}
+
+@keyframes brandIntroGlow {
+  0%   { text-shadow: 0 0 0 rgba(255, 255, 255, 0); }
+  38%  { text-shadow: 0 0 18px color-mix(in srgb, var(--accent) 72%, white); }
+  100% { text-shadow: 0 0 0 rgba(255, 255, 255, 0); }
+}
+
+.brand-mark.is-pulse .brand-title {
+  animation: brandIntroGlow 1.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 /* Reduced motion / animations-off guard */
+body.no-anim .shell.is-launching,
+body.no-anim .shell.is-revealing {
+  opacity: 1 !important;
+  transition: none !important;
+}
+body.no-anim .shell.is-launching .sidebar,
+body.no-anim .shell.is-launching .workspace,
+body.no-anim .shell.is-revealing .sidebar,
+body.no-anim .shell.is-revealing .workspace {
+  transform: none !important;
+  transition: none !important;
+}
 body.no-anim .v3-select-menu,
 body.no-anim .v3-scrollbar,
 body.no-anim .cat-tray,

@@ -305,6 +305,7 @@ let sidebarBuilt = false;
 let glowBar = null;
 let wsScrollbar = null;
 let navScrollbar = null;
+let introPending = true;
 
 function buildSidebarDOM() {
   const container = document.getElementById("side-items");
@@ -561,7 +562,9 @@ function renderHome(ws) {
     </div>
   `;
 
-  playWriteLabel(document.getElementById("home-ask"), state.settings.animations !== false);
+  if (!introPending) {
+    playWriteLabel(document.getElementById("home-ask"), state.settings.animations !== false);
+  }
 
   const stage = document.getElementById("home-stage");
   const linkInput = document.getElementById("home-link");
@@ -1049,6 +1052,151 @@ function bindChrome() {
   });
 }
 
+/* --------------------------------------------------------------------------
+   Exact v3 Startup Choreography (`main_window.py` _launch / _launch_ufuk /
+   _SceneSkip + `backdrop.py` start_reveal: black -> left-to-right horizon
+   ignition over 2.2s -> UI fades in at 62% over 900ms + WriteLabel draws!)
+   -------------------------------------------------------------------------- */
+function runLaunchSequence() {
+  const shell = document.getElementById("shell");
+  if (!shell) {
+    introPending = false;
+    return;
+  }
+  const s = state.settings;
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const animOn = s.animations !== false && !reduced;
+  const isUfuk = Boolean(s.ufuk) && !s.uwu;
+
+  const triggerGreetingAndBrand = (allowAnim) => {
+    if (!allowAnim) return;
+    playWriteLabel(document.getElementById("home-ask"), true);
+    const brand = document.getElementById("brand-home");
+    if (brand) {
+      brand.classList.remove("is-pulse");
+      void brand.offsetWidth;
+      brand.classList.add("is-pulse");
+      setTimeout(() => brand.classList.remove("is-pulse"), 1600);
+    }
+  };
+
+  if (!animOn) {
+    introPending = false;
+    ufuk.finishReveal(true);
+    shell.classList.remove("is-launching", "is-revealing");
+    glowBar?.sync(false);
+    return;
+  }
+
+  if (!isUfuk) {
+    // Non-Ufuk themes (including UwU & Porcelain): v3 520ms theme-colored Curtain lift
+    ufuk.finishReveal(true);
+    const curtain = document.createElement("div");
+    curtain.className = "launch-curtain";
+    document.body.appendChild(curtain);
+
+    introPending = false;
+    shell.style.setProperty("--intro-ms", "520ms");
+    void shell.offsetWidth;
+    requestAnimationFrame(() => {
+      shell.classList.remove("is-launching");
+      shell.classList.add("is-revealing");
+      curtain.classList.add("is-out");
+      triggerGreetingAndBrand(true);
+      glowBar?.sync(false);
+    });
+    setTimeout(() => {
+      curtain.remove();
+      shell.classList.remove("is-revealing");
+      shell.style.removeProperty("--intro-ms");
+    }, 600);
+    return;
+  }
+
+  // Ufuk (Horizon) opening scene: pure black -> horizon burns left-to-right -> UI rises at 62%
+  let shown = false;
+  let eatingClick = false;
+  let fadeMs = 900;
+  let safetyTimer = 0;
+
+  const onPointerDown = (e) => {
+    if (shown) return;
+    if (e.target.closest?.(".title-strip")) return; // keep minimize/max/close/drag responsive!
+    eatingClick = true;
+    e.preventDefault();
+    e.stopPropagation();
+    skip();
+  };
+  const swallowRelease = (e) => {
+    if (!eatingClick) return;
+    if (e.type === "click" || e.type === "pointerup") {
+      if (e.type === "click") eatingClick = false;
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+  const onKeyDown = (e) => {
+    if (shown) return;
+    if (e.key === "Shift" || e.key === "Control" || e.key === "Alt" || e.key === "Meta") return;
+    e.preventDefault();
+    e.stopPropagation();
+    skip();
+  };
+
+  const detachSkip = () => {
+    window.removeEventListener("pointerdown", onPointerDown, true);
+    window.removeEventListener("keydown", onKeyDown, true);
+    setTimeout(() => {
+      eatingClick = false;
+      window.removeEventListener("pointerup", swallowRelease, true);
+      window.removeEventListener("click", swallowRelease, true);
+    }, 350);
+  };
+
+  const showUi = () => {
+    if (shown) return;
+    shown = true;
+    introPending = false;
+    clearTimeout(safetyTimer);
+    detachSkip();
+
+    const ms = fadeMs;
+    shell.style.setProperty("--intro-ms", `${ms}ms`);
+    ufuk.setGlassReveal(1.0, ms <= 260);
+    void shell.offsetWidth;
+    shell.classList.remove("is-launching");
+    shell.classList.add("is-revealing");
+    triggerGreetingAndBrand(true);
+    requestAnimationFrame(() => glowBar?.sync(false));
+
+    setTimeout(() => {
+      shell.classList.remove("is-revealing");
+      shell.style.removeProperty("--intro-ms");
+      document.body.dataset.intro = "done";
+    }, ms + 60);
+  };
+
+  const skip = () => {
+    if (shown) return;
+    fadeMs = 260;
+    ufuk.finishReveal(false);
+    showUi();
+  };
+
+  document.body.dataset.intro = "horizon";
+  window.addEventListener("pointerdown", onPointerDown, true);
+  window.addEventListener("pointerup", swallowRelease, true);
+  window.addEventListener("click", swallowRelease, true);
+  window.addEventListener("keydown", onKeyDown, true);
+
+  const dur = s.calm ? 1.15 : 2.2;
+  ufuk.startReveal({ onRevealed: showUi, duration: dur, threshold: 0.62 });
+  safetyTimer = setTimeout(() => {
+    ufuk.finishReveal(false);
+    showUi();
+  }, 5200);
+}
+
 async function boot() {
   bindChrome();
   const b = await invoke("get_bootstrap");
@@ -1066,8 +1214,9 @@ async function boot() {
 
   applyLocale();
   applyTheme();
-  syncSidebarState();
+  syncSidebarState(false);
   renderPage(false);
+  runLaunchSequence();
 
   // Route live Rust job-progress & job-log events to owning slot + Task Drawer + Windows taskbar
   let lastTaskbarTs = 0;
