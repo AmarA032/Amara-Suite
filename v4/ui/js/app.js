@@ -3,7 +3,7 @@
  * Connects Ufuk WebGL2, 6 particle backdrops, Web Audio UI sounds, morph page transitions,
  * spring GlowBar sidebar, Ctrl+K Command Palette, Ctrl+J slide-out Task Drawer,
  * 10 embedded languages (incl. RTL Arabic), 15 themes + Ufuk + UwU mode,
- * and all 16 live Phase 1 + Phase 2 tools!
+ * and ALL 29 / 29 live Amara Suite pages!
  */
 import { invoke, isTauri, listen, openExternal, pickFile, pickFolder, windowControls } from "./ipc.js";
 import { UfukEngine } from "./ufuk-gl.js";
@@ -40,6 +40,25 @@ import {
 } from "./pages/media.js";
 import { addImagesToBatch, renderImages, renderQr } from "./pages/image_tools.js";
 import { handleCalcKey, renderCalculator, renderClicker, renderDrive, renderPomodoro } from "./pages/tools.js";
+import {
+  handleSnakeKey,
+  renderCoin,
+  renderLove,
+  renderMines,
+  renderRandom,
+  renderSnake,
+  renderWheel,
+} from "./pages/fun.js";
+import {
+  loadFileIntoAi,
+  renderBgRemove,
+  renderEnhance,
+  renderErase,
+  renderInterpolate,
+  renderSubtitles,
+  renderUpscale,
+  renderVocals,
+} from "./pages/ai.js";
 
 const ufuk = new UfukEngine(document.getElementById("ufuk-canvas"));
 const particles = createParticles(document.getElementById("particle-canvas"));
@@ -143,6 +162,8 @@ function applyTheme() {
     calm: Boolean(s.calm),
     rtl: Boolean(state.locale.rtl),
     sidebarWidth: 220,
+    visualizer: s.visualizer !== false,
+    vizSensitivity: s.viz_sensitivity ?? 70,
   });
 
   particles.configure({
@@ -358,6 +379,7 @@ async function handleDroppedPaths(paths, clientX, clientY) {
     if (p === "vertical" && info.kind === "video") { state.vertical.file = info; renderPage(); return; }
     if (p === "gif" && info.kind === "video") { state.gif.file = info; state.gif.start = 0; state.gif.end = Math.min(10, Number((info.duration || 0).toFixed(1))); renderPage(); return; }
     if (p === "normalize" && (info.kind === "video" || info.kind === "audio")) { state.normalize.file = info; renderPage(); return; }
+    if (loadFileIntoAi(p, info)) { renderPage(); return; }
 
     state.homeFile = info;
     if (p !== "home") navigate("home");
@@ -393,10 +415,10 @@ function renderHome(ws) {
   if (f) {
     const suggestions =
       f.kind === "video"
-        ? ["compress", "convert", "cut", "speed", "vertical", "gif", "normalize"]
+        ? ["compress", "convert", "cut", "speed", "vertical", "gif", "normalize", "subtitles", "enhance", "interpolate", "upscale", "bgremove"]
         : f.kind === "image"
-          ? ["compress", "images", "bgremove", "erase"]
-          : ["normalize", "convert", "cut", "speed"];
+          ? ["compress", "images", "upscale", "bgremove", "erase"]
+          : ["normalize", "enhance", "vocals", "subtitles", "convert", "cut", "speed"];
     droppedHtml = `
       <section class="home-dropped">
         <div class="file-chip">
@@ -480,6 +502,7 @@ function renderHome(ws) {
         else if (pid === "gif") { state.gif.file = f; state.gif.start = 0; state.gif.end = Math.min(10, Number((f.duration || 0).toFixed(1))); }
         else if (pid === "normalize") state.normalize.file = f;
         else if (pid === "images") state.images.files = [f.path];
+        else loadFileIntoAi(pid, f);
       }
       navigate(pid);
     });
@@ -537,6 +560,16 @@ function renderSettings(ws) {
           <div class="setting-row">
             <div class="setting-title">${esc(t("set.glass_box"))}</div>
             <button type="button" class="switch" id="sw-glassbox" role="switch" aria-checked="${Boolean(s.glass_box)}"></button>
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">Horizon audio visualizer</div>
+              <div class="setting-desc">Subtle rim reaction during audio/video playback · <span class="mono" id="set-vizv">${s.viz_sensitivity ?? 70}%</span></div>
+            </div>
+            <div class="row-inline">
+              <input type="range" id="set-vizs" class="range-slider" min="0" max="100" value="${s.viz_sensitivity ?? 70}" style="width:96px" />
+              <button type="button" class="switch" id="sw-viz" role="switch" aria-checked="${s.visualizer !== false}"></button>
+            </div>
           </div>`
             : `
           <div style="padding:12px 0;border-bottom:1px solid var(--side-line)">
@@ -615,6 +648,13 @@ function renderSettings(ws) {
           <div class="setting-title">Open folder after export</div>
           <button type="button" class="switch" id="sw-openafter" role="switch" aria-checked="${Boolean(s.open_folder_after)}"></button>
         </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">Close to system tray</div>
+            <div class="setting-desc">Keep running in the Windows notification area when closing the window</div>
+          </div>
+          <button type="button" class="switch" id="sw-tray" role="switch" aria-checked="${Boolean(s.close_to_tray)}"></button>
+        </div>
       </div>
 
       <div class="card">
@@ -639,7 +679,7 @@ function renderSettings(ws) {
         <h2 class="section-title">${esc(t("set.about"))}</h2>
         <p class="muted-text" style="margin:0">
           Amara Suite <span class="mono">v${esc(state.version)}</span> · Pure Rust + Tauri 2 ·
-          16 / 29 pages live · Core boot <span class="mono">${state.bootMs} ms</span> · GNU GPL v3.0
+          29 / 29 pages live · Core boot <span class="mono">${state.bootMs} ms</span> · GNU GPL v3.0
         </p>
         <p class="muted-text mono" style="margin:6px 0 0;font-size:11.5px">${esc(state.dataDir)} (settings_v4.json)</p>
       </div>
@@ -649,6 +689,14 @@ function renderSettings(ws) {
   document.getElementById("set-lang")?.addEventListener("change", (e) => patchSettings({ language: e.target.value }));
   document.getElementById("sw-ufuk")?.addEventListener("click", () => { sounds.toggle(!s.ufuk); patchSettings({ ufuk: !s.ufuk, uwu: false }); });
   document.getElementById("sw-glassbox")?.addEventListener("click", () => { sounds.toggle(!s.glass_box); patchSettings({ glass_box: !s.glass_box }); });
+  document.getElementById("sw-viz")?.addEventListener("click", () => { const next = s.visualizer === false; sounds.toggle(next); patchSettings({ visualizer: next }); });
+  document.getElementById("set-vizs")?.addEventListener("input", (e) => {
+    const v = Number(e.target.value);
+    const lbl = document.getElementById("set-vizv");
+    if (lbl) lbl.textContent = `${v}%`;
+    ufuk.configure({ vizSensitivity: v });
+  });
+  document.getElementById("set-vizs")?.addEventListener("change", (e) => patchSettings({ viz_sensitivity: Number(e.target.value) }));
   document.getElementById("sw-part")?.addEventListener("click", () => { sounds.toggle(!s.particles); patchSettings({ particles: !s.particles }); });
   document.getElementById("set-pstyle")?.addEventListener("change", (e) => patchSettings({ particle_style: e.target.value, particles: true }));
   document.getElementById("sw-calm")?.addEventListener("click", () => { sounds.toggle(!s.calm); patchSettings({ calm: !s.calm }); });
@@ -659,6 +707,7 @@ function renderSettings(ws) {
   document.getElementById("set-svol")?.addEventListener("change", (e) => { patchSettings({ ui_volume: Number(e.target.value) }); sounds.click(); });
   document.getElementById("sw-uwu")?.addEventListener("click", () => { sounds.toggle(!s.uwu); patchSettings({ uwu: !s.uwu }); });
   document.getElementById("sw-openafter")?.addEventListener("click", () => { sounds.toggle(!s.open_folder_after); patchSettings({ open_folder_after: !s.open_folder_after }); });
+  document.getElementById("sw-tray")?.addEventListener("click", () => { sounds.toggle(!s.close_to_tray); patchSettings({ close_to_tray: !s.close_to_tray }); });
 
   ws.querySelectorAll("[data-shape]").forEach((b) => {
     b.addEventListener("click", () => { sounds.click(); patchSettings({ ufuk_shape: b.dataset.shape }); });
@@ -682,26 +731,6 @@ function renderSettings(ws) {
   });
 }
 
-function renderPlaceholder(ws, pageId) {
-  const def = PAGES.find((p) => p.id === pageId);
-  const note = def?.phase === 3
-    ? "Faz 3 — ONNX Runtime (ort / DirectML) & whisper-rs GPU engine (uses same SHA-256 verified models)"
-    : "Faz 4 — Mini-games & bonus tools";
-  ws.innerHTML = `
-    <div class="${pageWrapClass()}">
-      <header class="page-header">
-        <h1 class="page-title">${esc(t(`page.${pageId}.title`))}</h1>
-        <p class="page-sub">${esc(t(`page.${pageId}.sub`))}</p>
-      </header>
-      <div class="card">
-        <p style="margin:0 0 8px;font-weight:500">${esc(note)}</p>
-        <p class="muted-text" style="margin:0 0 18px">Coming next on branch <span class="mono">v4-rust</span>.</p>
-        <button type="button" class="btn-outline" id="ph-home">${esc(t("nav.home"))}</button>
-      </div>
-    </div>`;
-  document.getElementById("ph-home").addEventListener("click", () => navigate("home"));
-}
-
 function renderPage() {
   const ws = document.getElementById("workspace");
   ufuk.setGlassTarget(null);
@@ -717,12 +746,25 @@ function renderPage() {
     case "normalize": return renderNormalize(ws);
     case "images": return renderImages(ws);
     case "qr": return renderQr(ws);
+    case "enhance": return renderEnhance(ws);
+    case "subtitles": return renderSubtitles(ws);
+    case "interpolate": return renderInterpolate(ws);
+    case "upscale": return renderUpscale(ws);
+    case "vocals": return renderVocals(ws);
+    case "bgremove": return renderBgRemove(ws);
+    case "erase": return renderErase(ws);
     case "clicker": return renderClicker(ws);
     case "pomodoro": return renderPomodoro(ws);
     case "calculator": return renderCalculator(ws);
     case "drive": return renderDrive(ws);
+    case "love": return renderLove(ws);
+    case "coin": return renderCoin(ws);
+    case "random": return renderRandom(ws);
+    case "wheel": return renderWheel(ws);
+    case "mines": return renderMines(ws);
+    case "snake": return renderSnake(ws);
     case "settings": return renderSettings(ws);
-    default: return renderPlaceholder(ws, state.activePage);
+    default: return renderHome(ws);
   }
 }
 
@@ -839,8 +881,9 @@ function bindChrome() {
       setDrawerOpen(false);
       return;
     }
-    if (!e.target.closest?.("input, textarea, select") && handleCalcKey(e.key)) {
-      e.preventDefault();
+    if (!e.target.closest?.("input, textarea, select")) {
+      if (handleSnakeKey(e.key)) { e.preventDefault(); return; }
+      if (handleCalcKey(e.key)) { e.preventDefault(); return; }
     }
   });
 }
@@ -865,7 +908,8 @@ async function boot() {
   renderSidebar();
   renderPage();
 
-  // Route live Rust job-progress & job-log events to the owning tool slot + Task Drawer
+  // Route live Rust job-progress & job-log events to the owning tool slot + Task Drawer + Windows taskbar
+  let lastTaskbarTs = 0;
   await listen("job-progress", (p) => {
     for (const [toolId, slot] of Object.entries(state.jobs)) {
       if (!slot.running || slot.jobId !== p.job_id) continue;
@@ -880,6 +924,11 @@ async function boot() {
       if (eta) eta.textContent = slot.etaText;
       const tk = state.tasks.find((x) => x.jobId === p.job_id);
       if (tk) { tk.pct = p.pct; if (state.drawerOpen) renderTaskDrawer(); }
+      const now = performance.now();
+      if (now - lastTaskbarTs >= 300) {
+        lastTaskbarTs = now;
+        updateTaskIndicator();
+      }
     }
   });
 

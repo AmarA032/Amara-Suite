@@ -146,6 +146,8 @@ const mockSettings = {
   ufuk_shape: "sphere",
   glass_box: true,
   calm: false,
+  visualizer: true,
+  viz_sensitivity: 70,
   particles: false,
   particle_style: "stars",
   uwu: false,
@@ -158,6 +160,7 @@ const mockSettings = {
   output_dir: "",
   ffmpeg_path: "",
   open_folder_after: false,
+  close_to_tray: false,
   pomo_work: 25,
   pomo_short: 5,
   pomo_long: 15,
@@ -181,7 +184,7 @@ async function fetchMockLocale(code) {
 async function mockInvoke(cmd, args) {
   if (cmd === "get_bootstrap") {
     return {
-      version: "4.0.0-alpha.2",
+      version: "4.0.0-beta.1",
       boot_ms: 4,
       platform: "windows",
       data_dir: "C:\\Users\\Demo\\AppData\\Roaming\\AmaraSuite",
@@ -208,6 +211,36 @@ async function mockInvoke(cmd, args) {
       chars: (args.req?.content || "").length,
     };
   }
+  if (cmd === "get_ai_inventory") {
+    return {
+      rife_found: true,
+      rife_models: ["rife-v4.6", "rife-v4"],
+      whisper_cuda: true,
+      whisper_cpu: true,
+      deepfilter_found: true,
+      onnx_bridge: true,
+      models: [
+        { id: "deepfilter", tool: "enhance", label: "DeepFilterNet 3 (48 kHz voice cleanup CLI)", size_bytes: 26912256, installed: true },
+        { id: "reverb", tool: "enhance", label: "UVR De-Reverb HQ", size_bytes: 66780123, installed: false },
+        { id: "whisper_base", tool: "subtitles", label: "Whisper Base (fast)", size_bytes: 147951465, installed: true },
+        { id: "whisper_small", tool: "subtitles", label: "Whisper Small Q5 (balanced)", size_bytes: 190085487, installed: true },
+        { id: "whisper_medium", tool: "subtitles", label: "Whisper Medium Q5 (accurate)", size_bytes: 539212467, installed: false },
+        { id: "whisper_turbo", tool: "subtitles", label: "Whisper Large-v3 Turbo Q5", size_bytes: 574041195, installed: false },
+        { id: "up_general", tool: "upscale", label: "Real-ESRGAN General x4v3", size_bytes: 4885111, installed: true },
+        { id: "up_x4plus", tool: "upscale", label: "Real-ESRGAN x4plus (photo)", size_bytes: 67040989, installed: false },
+        { id: "vocals", tool: "vocals", label: "UVR Kim Vocal 2 (vocals)", size_bytes: 66759214, installed: true },
+        { id: "instrumental", tool: "vocals", label: "UVR Inst HQ 3 (instrumental)", size_bytes: 66759214, installed: true },
+        { id: "drums", tool: "vocals", label: "KUIELab Drums stem", size_bytes: 29703204, installed: false },
+        { id: "bass", tool: "vocals", label: "KUIELab Bass stem", size_bytes: 29703204, installed: false },
+        { id: "isnet", tool: "bgremove", label: "IS-Net General", size_bytes: 178594000, installed: true },
+        { id: "birefnet", tool: "bgremove", label: "BiRefNet Lite", size_bytes: 218000000, installed: false },
+        { id: "modnet", tool: "bgremove", label: "MODNet (portraits)", size_bytes: 25900000, installed: true },
+        { id: "rvm", tool: "bgremove", label: "RVM MobileNetV3 (video matting)", size_bytes: 15025000, installed: true },
+        { id: "lama", tool: "erase", label: "LaMa Inpainting (Magic Eraser)", size_bytes: 207000000, installed: true },
+      ],
+    };
+  }
+  if (cmd === "set_taskbar_progress") return null;
   if (cmd === "clicker_status") return { running: false, count: 0, countdown: 0, hotkey: mockSettings.clicker_hotkey };
   if (cmd === "validate_url") return /^https?:\/\/\S+\.\S+/.test((args.raw || "").trim());
   if (cmd === "get_history") return [];

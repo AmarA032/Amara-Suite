@@ -29,26 +29,26 @@ export const PAGES = [
   { id: "speed", cat: "video", icon: "fast-forward", phase: 2, live: true },
   { id: "vertical", cat: "video", icon: "smartphone", phase: 2, live: true },
   { id: "gif", cat: "video", icon: "film", phase: 2, live: true },
-  { id: "interpolate", cat: "video", icon: "gauge", phase: 3, live: false },
-  { id: "upscale", cat: "video", icon: "image-upscale", phase: 3, live: false },
-  { id: "subtitles", cat: "video", icon: "captions", phase: 3, live: false },
+  { id: "interpolate", cat: "video", icon: "gauge", phase: 3, live: true },
+  { id: "upscale", cat: "video", icon: "image-upscale", phase: 3, live: true },
+  { id: "subtitles", cat: "video", icon: "captions", phase: 3, live: true },
   { id: "normalize", cat: "audio", icon: "audio-lines", phase: 2, live: true },
-  { id: "vocals", cat: "audio", icon: "mic-vocal", phase: 3, live: false },
-  { id: "enhance", cat: "audio", icon: "sparkles", phase: 3, live: false },
+  { id: "vocals", cat: "audio", icon: "mic-vocal", phase: 3, live: true },
+  { id: "enhance", cat: "audio", icon: "sparkles", phase: 3, live: true },
   { id: "images", cat: "image", icon: "image", phase: 2, live: true },
-  { id: "bgremove", cat: "image", icon: "eraser", phase: 3, live: false },
-  { id: "erase", cat: "image", icon: "wand-sparkles", phase: 3, live: false },
+  { id: "bgremove", cat: "image", icon: "eraser", phase: 3, live: true },
+  { id: "erase", cat: "image", icon: "wand-sparkles", phase: 3, live: true },
   { id: "qr", cat: "image", icon: "qr-code", phase: 2, live: true },
   { id: "clicker", cat: "tools", icon: "mouse-pointer-click", phase: 2, live: true },
   { id: "pomodoro", cat: "tools", icon: "timer", phase: 2, live: true },
   { id: "calculator", cat: "tools", icon: "calculator", phase: 2, live: true },
   { id: "drive", cat: "tools", icon: "link", phase: 2, live: true },
-  { id: "love", cat: "fun", icon: "heart", phase: 4, live: false },
-  { id: "coin", cat: "fun", icon: "coins", phase: 4, live: false },
-  { id: "random", cat: "fun", icon: "dices", phase: 4, live: false },
-  { id: "wheel", cat: "fun", icon: "game-wheel", phase: 4, live: false },
-  { id: "mines", cat: "fun", icon: "game-mines", phase: 4, live: false },
-  { id: "snake", cat: "fun", icon: "game-snake", phase: 4, live: false },
+  { id: "love", cat: "fun", icon: "heart", phase: 4, live: true },
+  { id: "coin", cat: "fun", icon: "coins", phase: 4, live: true },
+  { id: "random", cat: "fun", icon: "dices", phase: 4, live: true },
+  { id: "wheel", cat: "fun", icon: "game-wheel", phase: 4, live: true },
+  { id: "mines", cat: "fun", icon: "game-mines", phase: 4, live: true },
+  { id: "snake", cat: "fun", icon: "game-snake", phase: 4, live: true },
   { id: "settings", cat: null, icon: "settings", phase: 1, live: true },
 ];
 
@@ -95,6 +95,13 @@ export const state = {
     gif: makeJobSlot(),
     normalize: makeJobSlot(),
     images: makeJobSlot(),
+    enhance: makeJobSlot(),
+    subtitles: makeJobSlot(),
+    interpolate: makeJobSlot(),
+    upscale: makeJobSlot(),
+    vocals: makeJobSlot(),
+    bgremove: makeJobSlot(),
+    erase: makeJobSlot(),
   },
   compress: { file: null, mode: "balanced", targetMb: 10, encMode: "auto" },
   download: { url: "", meta: null, fetching: false, quality: "best", h264: true, playlist: false, cookies: "none" },
@@ -206,9 +213,16 @@ export function anyJobRunning() {
 }
 
 export function updateTaskIndicator() {
-  const active = anyJobRunning();
+  const running = Object.values(state.jobs).filter((j) => j.running);
+  const active = running.length > 0;
   hooks.ufuk?.setJobActive(active);
   document.getElementById("btn-tasks")?.classList.toggle("has-active", active);
+  if (active) {
+    const avg = Math.round(running.reduce((a, j) => a + j.pct, 0) / running.length);
+    invoke("set_taskbar_progress", { pct: avg, mode: "normal" }).catch(() => {});
+  } else {
+    invoke("set_taskbar_progress", { pct: null, mode: "none" }).catch(() => {});
+  }
   hooks.renderDrawer();
 }
 

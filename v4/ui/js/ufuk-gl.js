@@ -310,6 +310,14 @@ export class UfukEngine {
     this.wave = null;
     this.flare = null;
     this.spec = new Float32Array(16);
+    this.audioLevel = 0.0;
+    this.visualizer = true;
+    this.vizSensitivity = 70;
+    this._audioCtx = null;
+    this._analyser = null;
+    this._freqBuf = null;
+    this._connectedMedia = new WeakSet();
+    this._activeMediaEl = null;
     this.dustBuf = new Float32Array(18 * 4);
 
     // Seeded 18 micro-dust motes matching ufuk.py seed=7
@@ -417,7 +425,7 @@ export class UfukEngine {
     });
   }
 
-  configure({ enabled, shape, glassBox, calm, rtl, sidebarWidth }) {
+  configure({ enabled, shape, glassBox, calm, rtl, sidebarWidth, visualizer, vizSensitivity }) {
     if (enabled !== undefined) {
       this.enabled = Boolean(enabled);
       this.canvas.hidden = !this.enabled;
@@ -433,6 +441,79 @@ export class UfukEngine {
     if (calm !== undefined) this.calm = Boolean(calm);
     if (rtl !== undefined) this.rtl = Boolean(rtl);
     if (sidebarWidth !== undefined) this.sidebarWidth = sidebarWidth;
+    if (visualizer !== undefined) this.visualizer = Boolean(visualizer);
+    if (vizSensitivity !== undefined) this.vizSensitivity = Math.max(0, Math.min(100, Number(vizSensitivity) || 0));
+  }
+
+  connectAudioElement(el) {
+    if (!el || this._connectedMedia.has(el)) {
+      if (el) this._activeMediaEl = el;
+      if (this._audioCtx?.state === "suspended") this._audioCtx.resume().catch(() => {});
+      return;
+    }
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!this._audioCtx) {
+        this._audioCtx = new Ctx();
+        this._analyser = this._audioCtx.createAnalyser();
+        this._analyser.fftSize = 128;
+        this._analyser.smoothingTimeConstant = 0.78;
+        this._freqBuf = new Uint8Array(this._analyser.frequencyBinCount);
+        this._analyser.connect(this._audioCtx.destination);
+      }
+      if (this._audioCtx.state === "suspended") this._audioCtx.resume().catch(() => {});
+      const src = this._audioCtx.createMediaElementSource(el);
+      src.connect(this._analyser);
+      this._connectedMedia.add(el);
+      this._activeMediaEl = el;
+    } catch {
+      // Ignore CORS / already-bound audio stream errors gracefully
+    }
+  }
+
+  _updateAudio(dt) {
+    const active =
+      this.visualizer &&
+      !this.calm &&
+      this._analyser &&
+      this._freqBuf &&
+      this._activeMediaEl &&
+      this._activeMediaEl.isConnected &&
+      !this._activeMediaEl.paused &&
+      !this._activeMediaEl.muted;
+
+    const decay = Math.exp(-dt * 8.5);
+    if (!active) {
+      let rem = 0;
+      for (let i = 0; i < 16; i++) {
+        this.spec[i] *= decay;
+        rem += this.spec[i];
+      }
+      this.audioLevel = rem > 0.004 ? this.audioLevel * decay : 0.0;
+      return;
+    }
+
+    this._analyser.getByteFrequencyData(this._freqBuf);
+    // Calm default scaling (~25-30% avg bar height at sensitivity 70 per tune-with-real-music)
+    const gain = (this.vizSensitivity / 70) * 0.42;
+    const binCount = this._freqBuf.length;
+    let sum = 0;
+    const atk = 1 - Math.exp(-dt * 14.0);
+    for (let i = 0; i < 16; i++) {
+      const f0 = Math.floor(Math.pow(binCount, i / 16)) - 1;
+      const f1 = Math.max(f0 + 1, Math.floor(Math.pow(binCount, (i + 1) / 16)));
+      let peak = 0;
+      for (let b = Math.max(0, f0); b < Math.min(binCount, f1); b++) {
+        if (this._freqBuf[b] > peak) peak = this._freqBuf[b];
+      }
+      const norm = Math.pow(peak / 255, 1.35) * gain;
+      const target = Math.min(0.85, norm);
+      this.spec[i] += (target - this.spec[i]) * (target > this.spec[i] ? atk : 1 - decay);
+      sum += this.spec[i];
+    }
+    const targetLevel = Math.min(1.0, (sum / 16) * 2.2);
+    this.audioLevel += (targetLevel - this.audioLevel) * Math.min(1, dt * 7.0);
   }
 
   setGlassTarget(el, { lens = 1.0, boost = 0.0 } = {}) {
@@ -564,6 +645,8 @@ export class UfukEngine {
       shownTheta = ((this.theta + sway * live * Math.sin(this.time * 0.85)) * Math.PI) / 180;
     }
 
+    this._updateAudio(dt);
+
     const targetBoost = this.jobActive ? 0.35 + 0.20 * Math.sin(this.time * 3.0) : 0.0;
     this.boost += (targetBoost - this.boost) * Math.min(1, dt * 4.0);
 
@@ -643,7 +726,7 @@ export class UfukEngine {
     gl.uniform2f(this.u.u_span, sp0, sp1);
     gl.uniform4fv(this.u.u_dust, this.dustBuf);
     gl.uniform1fv(this.u.u_spec, this.spec);
-    gl.uniform1f(this.u.u_audio, 0.0);
+    gl.uniform1f(this.u.u_audio, this.audioLevel);
     gl.uniform4f(this.u.u_box, bx, by, bhw, bhh);
     gl.uniform1f(this.u.u_boxr, 16.0 * dpr);
     gl.uniform1f(this.u.u_boxk, this.glassBoost);

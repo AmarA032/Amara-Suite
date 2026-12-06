@@ -553,9 +553,9 @@ export function renderCut(ws) {
         <div class="card">
           ${
             mediaUrl && f.has_video
-              ? `<video id="cut-player" class="video-stage" src="${esc(mediaUrl)}" preload="metadata"></video>`
+              ? `<video id="cut-player" class="video-stage" src="${esc(mediaUrl)}" crossorigin="anonymous" preload="metadata"></video>`
               : mediaUrl
-                ? `<audio id="cut-player" src="${esc(mediaUrl)}" controls style="width:100%;margin-bottom:14px"></audio>`
+                ? `<audio id="cut-player" src="${esc(mediaUrl)}" crossorigin="anonymous" controls style="width:100%;margin-bottom:14px"></audio>`
                 : ""
           }
 
@@ -660,10 +660,16 @@ export function renderCut(ws) {
       }
     });
 
+    player?.addEventListener("play", () => {
+      if (state.settings.visualizer !== false) hooks.ufuk?.connectAudioElement(player);
+    });
+
     document.getElementById("cut-play").addEventListener("click", () => {
       if (!player) return;
-      if (player.paused) player.play().catch(() => {});
-      else player.pause();
+      if (player.paused) {
+        if (state.settings.visualizer !== false) hooks.ufuk?.connectAudioElement(player);
+        player.play().catch(() => {});
+      } else player.pause();
     });
     document.getElementById("cut-split").addEventListener("click", () => {
       const idx = c.segments.findIndex((s) => c.playhead > s.start + 0.1 && c.playhead < s.end - 0.1);

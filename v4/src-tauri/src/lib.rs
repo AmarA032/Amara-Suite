@@ -1,3 +1,4 @@
+mod ai_engine;
 mod clicker;
 mod compress;
 mod downloader;
@@ -8,6 +9,11 @@ mod imaging;
 mod media_jobs;
 mod settings;
 
+use ai_engine::{
+    delete_model, download_model, inspect_ai_inventory, run_enhance, run_interpolate,
+    run_onnx_bridge, run_subtitles, AiInventory, EnhanceRequest, InterpolateRequest,
+    OnnxTaskRequest, SubtitlesRequest,
+};
 use clicker::{ClickerConfig, ClickerController, ClickerStateEvent};
 use compress::{run_compress_job, CompressRequest, CompressResult};
 use downloader::{fetch_video_meta, inspect_ytdlp, run_download, DownloadRequest, VideoMeta, YtdlpStatus};
@@ -27,7 +33,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use tauri::{AppHandle, Manager, State};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::window::{ProgressBarState, ProgressBarStatus};
+use tauri::{AppHandle, Manager, State, WindowEvent};
 
 pub struct AppState {
     boot: Instant,
@@ -107,13 +116,9 @@ pub struct BootstrapPayload {
 #[tauri::command]
 fn get_bootstrap(state: State<'_, AppState>) -> BootstrapPayload {
     let settings_map = state.settings.lock().unwrap().data.clone();
-    let req_lang = settings_map
-        .get("language")
-        .and_then(Value::as_str)
-        .unwrap_or("");
+    let req_lang = settings_map.get("language").and_then(Value::as_str).unwrap_or("");
     let locale = load_bundle(req_lang);
     let history = state.history.lock().unwrap().items.clone();
-
     BootstrapPayload {
         version: env!("CARGO_PKG_VERSION"),
         boot_ms: state.boot.elapsed().as_millis() as u64,
@@ -140,29 +145,36 @@ fn save_settings(
 ) -> Result<Map<String, Value>, String> {
     let ff_changed = patch.contains_key("ffmpeg_path");
     let updated = state.settings.lock().unwrap().patch(patch)?;
-    if ff_changed {
-        *state.ffmpeg_cache.lock().unwrap() = None;
-    }
+    if ff_changed { *state.ffmpeg_cache.lock().unwrap() = None; }
     Ok(updated)
 }
 
 #[tauri::command]
-async fn get_ffmpeg_status(
-    refresh: Option<bool>,
-    state: State<'_, AppState>,
-) -> Result<FfmpegStatus, String> {
+fn set_taskbar_progress(app: AppHandle, pct: Option<u64>, mode: Option<String>) {
+    let Some(win) = app.get_webview_window("main") else { return; };
+    let status = match mode.as_deref() {
+        Some("normal") => ProgressBarStatus::Normal,
+        Some("error") => ProgressBarStatus::Error,
+        Some("indeterminate") => ProgressBarStatus::Indeterminate,
+        _ => ProgressBarStatus::None,
+    };
+    let _ = win.set_progress_bar(ProgressBarState {
+        status: Some(status),
+        progress: pct.map(|v| v.min(100)),
+    });
+}
+
+#[tauri::command]
+async fn get_ffmpeg_status(refresh: Option<bool>, state: State<'_, AppState>) -> Result<FfmpegStatus, String> {
     let custom = state.settings.lock().unwrap().get_str("ffmpeg_path");
     if !refresh.unwrap_or(false) {
         if let Some((cached_key, cached)) = state.ffmpeg_cache.lock().unwrap().clone() {
-            if cached_key == custom {
-                return Ok(cached);
-            }
+            if cached_key == custom { return Ok(cached); }
         }
     }
     let key = custom.clone();
     let status = tokio::task::spawn_blocking(move || inspect_ffmpeg(&custom))
-        .await
-        .map_err(|e| e.to_string())?;
+        .await.map_err(|e| e.to_string())?;
     *state.ffmpeg_cache.lock().unwrap() = Some((key, status.clone()));
     Ok(status)
 }
@@ -171,64 +183,38 @@ async fn get_ffmpeg_status(
 async fn cmd_probe_media(path: String, state: State<'_, AppState>) -> Result<MediaInfo, String> {
     let custom = state.settings.lock().unwrap().get_str("ffmpeg_path");
     tokio::task::spawn_blocking(move || probe_media(&path, &custom))
-        .await
-        .map_err(|e| e.to_string())?
+        .await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn start_compress(
-    req: CompressRequest,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<CompressResult, String> {
+async fn start_compress(req: CompressRequest, app: AppHandle, state: State<'_, AppState>) -> Result<CompressResult, String> {
     let (out_dir, custom_ff) = {
         let s = state.settings.lock().unwrap();
         (s.get_str("output_dir"), s.get_str("ffmpeg_path"))
     };
-    let hw_enc = if req.enc_mode.as_deref() == Some("cpu") || req.mode == "target" {
-        None
-    } else {
-        state.resolve_hw_encoder(&custom_ff).await
-    };
+    let hw_enc = if req.enc_mode.as_deref() == Some("cpu") || req.mode == "target" { None } else { state.resolve_hw_encoder(&custom_ff).await };
     let jid = req.job_id.clone();
     let input_name = file_basename(&req.path);
     let cancel = state.register_job(&jid);
     let res = run_compress_job(app, req, out_dir, custom_ff, hw_enc, cancel).await;
     state.finish_job(&jid);
-
     if let Ok(ref ok) = res {
         state.settings.lock().unwrap().increment_tool_use("compress");
         state.history.lock().unwrap().push(HistoryEntry {
-            tool: "compress".into(),
-            input_name,
-            output_path: ok.output_path.clone(),
-            output_name: ok.output_name.clone(),
+            tool: "compress".into(), input_name,
+            output_path: ok.output_path.clone(), output_name: ok.output_name.clone(),
             summary: format!("{} · -{:.0}%", ok.encoder_used, ok.saved_pct.max(0.0)),
-            before_bytes: ok.before_bytes,
-            after_bytes: ok.after_bytes,
-            timestamp: 0,
+            before_bytes: ok.before_bytes, after_bytes: ok.after_bytes, timestamp: 0,
         });
     }
     res
 }
 
 #[tauri::command]
-async fn start_convert(
-    req: ConvertRequest,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<MediaJobResult, String> {
-    let (out_dir, custom_ff) = {
-        let s = state.settings.lock().unwrap();
-        (s.get_str("output_dir"), s.get_str("ffmpeg_path"))
-    };
-    let hw_enc = if req.enc_mode.as_deref() == Some("cpu") {
-        None
-    } else {
-        state.resolve_hw_encoder(&custom_ff).await
-    };
-    let jid = req.job_id.clone();
-    let iname = file_basename(&req.path);
+async fn start_convert(req: ConvertRequest, app: AppHandle, state: State<'_, AppState>) -> Result<MediaJobResult, String> {
+    let (out_dir, custom_ff) = { let s = state.settings.lock().unwrap(); (s.get_str("output_dir"), s.get_str("ffmpeg_path")) };
+    let hw_enc = if req.enc_mode.as_deref() == Some("cpu") { None } else { state.resolve_hw_encoder(&custom_ff).await };
+    let jid = req.job_id.clone(); let iname = file_basename(&req.path);
     let cancel = state.register_job(&jid);
     let res = run_convert(app, req, out_dir, custom_ff, hw_enc, cancel).await;
     state.finish_job(&jid);
@@ -237,30 +223,16 @@ async fn start_convert(
 }
 
 #[tauri::command]
-async fn cmd_waveform(
-    path: String,
-    buckets: Option<usize>,
-    state: State<'_, AppState>,
-) -> Result<Vec<f32>, String> {
+async fn cmd_waveform(path: String, buckets: Option<usize>, state: State<'_, AppState>) -> Result<Vec<f32>, String> {
     let custom = state.settings.lock().unwrap().get_str("ffmpeg_path");
-    let count = buckets.unwrap_or(280);
-    tokio::task::spawn_blocking(move || extract_waveform(&path, count, &custom))
-        .await
-        .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || extract_waveform(&path, buckets.unwrap_or(280), &custom))
+        .await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn start_cut(
-    req: CutRequest,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<MediaJobResult, String> {
-    let (out_dir, custom_ff) = {
-        let s = state.settings.lock().unwrap();
-        (s.get_str("output_dir"), s.get_str("ffmpeg_path"))
-    };
-    let jid = req.job_id.clone();
-    let iname = file_basename(&req.path);
+async fn start_cut(req: CutRequest, app: AppHandle, state: State<'_, AppState>) -> Result<MediaJobResult, String> {
+    let (out_dir, custom_ff) = { let s = state.settings.lock().unwrap(); (s.get_str("output_dir"), s.get_str("ffmpeg_path")) };
+    let jid = req.job_id.clone(); let iname = file_basename(&req.path);
     let cancel = state.register_job(&jid);
     let res = run_cut(app, req, out_dir, custom_ff, cancel).await;
     state.finish_job(&jid);
@@ -269,17 +241,9 @@ async fn start_cut(
 }
 
 #[tauri::command]
-async fn start_speed(
-    req: SpeedRequest,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<MediaJobResult, String> {
-    let (out_dir, custom_ff) = {
-        let s = state.settings.lock().unwrap();
-        (s.get_str("output_dir"), s.get_str("ffmpeg_path"))
-    };
-    let jid = req.job_id.clone();
-    let iname = file_basename(&req.path);
+async fn start_speed(req: SpeedRequest, app: AppHandle, state: State<'_, AppState>) -> Result<MediaJobResult, String> {
+    let (out_dir, custom_ff) = { let s = state.settings.lock().unwrap(); (s.get_str("output_dir"), s.get_str("ffmpeg_path")) };
+    let jid = req.job_id.clone(); let iname = file_basename(&req.path);
     let cancel = state.register_job(&jid);
     let res = run_speed(app, req, out_dir, custom_ff, cancel).await;
     state.finish_job(&jid);
@@ -288,17 +252,9 @@ async fn start_speed(
 }
 
 #[tauri::command]
-async fn start_vertical(
-    req: VerticalRequest,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<MediaJobResult, String> {
-    let (out_dir, custom_ff) = {
-        let s = state.settings.lock().unwrap();
-        (s.get_str("output_dir"), s.get_str("ffmpeg_path"))
-    };
-    let jid = req.job_id.clone();
-    let iname = file_basename(&req.path);
+async fn start_vertical(req: VerticalRequest, app: AppHandle, state: State<'_, AppState>) -> Result<MediaJobResult, String> {
+    let (out_dir, custom_ff) = { let s = state.settings.lock().unwrap(); (s.get_str("output_dir"), s.get_str("ffmpeg_path")) };
+    let jid = req.job_id.clone(); let iname = file_basename(&req.path);
     let cancel = state.register_job(&jid);
     let res = run_vertical(app, req, out_dir, custom_ff, cancel).await;
     state.finish_job(&jid);
@@ -307,17 +263,9 @@ async fn start_vertical(
 }
 
 #[tauri::command]
-async fn start_gif(
-    req: GifRequest,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<MediaJobResult, String> {
-    let (out_dir, custom_ff) = {
-        let s = state.settings.lock().unwrap();
-        (s.get_str("output_dir"), s.get_str("ffmpeg_path"))
-    };
-    let jid = req.job_id.clone();
-    let iname = file_basename(&req.path);
+async fn start_gif(req: GifRequest, app: AppHandle, state: State<'_, AppState>) -> Result<MediaJobResult, String> {
+    let (out_dir, custom_ff) = { let s = state.settings.lock().unwrap(); (s.get_str("output_dir"), s.get_str("ffmpeg_path")) };
+    let jid = req.job_id.clone(); let iname = file_basename(&req.path);
     let cancel = state.register_job(&jid);
     let res = run_gif(app, req, out_dir, custom_ff, cancel).await;
     state.finish_job(&jid);
@@ -326,17 +274,9 @@ async fn start_gif(
 }
 
 #[tauri::command]
-async fn start_normalize(
-    req: NormalizeRequest,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<MediaJobResult, String> {
-    let (out_dir, custom_ff) = {
-        let s = state.settings.lock().unwrap();
-        (s.get_str("output_dir"), s.get_str("ffmpeg_path"))
-    };
-    let jid = req.job_id.clone();
-    let iname = file_basename(&req.path);
+async fn start_normalize(req: NormalizeRequest, app: AppHandle, state: State<'_, AppState>) -> Result<MediaJobResult, String> {
+    let (out_dir, custom_ff) = { let s = state.settings.lock().unwrap(); (s.get_str("output_dir"), s.get_str("ffmpeg_path")) };
+    let jid = req.job_id.clone(); let iname = file_basename(&req.path);
     let cancel = state.register_job(&jid);
     let res = run_normalize(app, req, out_dir, custom_ff, cancel).await;
     state.finish_job(&jid);
@@ -346,30 +286,18 @@ async fn start_normalize(
 
 #[tauri::command]
 async fn get_ytdlp_status() -> Result<YtdlpStatus, String> {
-    tokio::task::spawn_blocking(inspect_ytdlp)
-        .await
-        .map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(inspect_ytdlp).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn cmd_fetch_video_meta(url: String) -> Result<VideoMeta, String> {
-    tokio::task::spawn_blocking(move || fetch_video_meta(&url))
-        .await
-        .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || fetch_video_meta(&url)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn start_download(
-    req: DownloadRequest,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<MediaJobResult, String> {
-    let (out_dir, custom_ff) = {
-        let s = state.settings.lock().unwrap();
-        (s.get_str("output_dir"), s.get_str("ffmpeg_path"))
-    };
-    let jid = req.job_id.clone();
-    let url_label = req.url.clone();
+async fn start_download(req: DownloadRequest, app: AppHandle, state: State<'_, AppState>) -> Result<MediaJobResult, String> {
+    let (out_dir, custom_ff) = { let s = state.settings.lock().unwrap(); (s.get_str("output_dir"), s.get_str("ffmpeg_path")) };
+    let jid = req.job_id.clone(); let url_label = req.url.clone();
     let cancel = state.register_job(&jid);
     let res = run_download(app, req, out_dir, custom_ff, cancel).await;
     state.finish_job(&jid);
@@ -378,29 +306,20 @@ async fn start_download(
 }
 
 #[tauri::command]
-async fn start_batch_images(
-    req: BatchImageRequest,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<BatchImageResult, String> {
+async fn start_batch_images(req: BatchImageRequest, app: AppHandle, state: State<'_, AppState>) -> Result<BatchImageResult, String> {
     let out_dir = state.settings.lock().unwrap().get_str("output_dir");
     let jid = req.job_id.clone();
     let cancel = state.register_job(&jid);
     let res = run_batch_images(app, req, out_dir, cancel).await;
     state.finish_job(&jid);
-
     if let Ok(ref ok) = res {
         if ok.ok_count > 0 && !ok.last_output.is_empty() {
             state.settings.lock().unwrap().increment_tool_use("images");
             state.history.lock().unwrap().push(HistoryEntry {
-                tool: "images".into(),
-                input_name: format!("{} image(s)", ok.ok_count),
-                output_path: ok.last_output.clone(),
-                output_name: file_basename(&ok.last_output),
+                tool: "images".into(), input_name: format!("{} image(s)", ok.ok_count),
+                output_path: ok.last_output.clone(), output_name: file_basename(&ok.last_output),
                 summary: format!("{} ok, {} failed", ok.ok_count, ok.fail_count),
-                before_bytes: ok.before_total,
-                after_bytes: ok.after_total,
-                timestamp: 0,
+                before_bytes: ok.before_total, after_bytes: ok.after_total, timestamp: 0,
             });
         }
     }
@@ -408,9 +327,7 @@ async fn start_batch_images(
 }
 
 #[tauri::command]
-fn cmd_qr_preview(req: QrRequest) -> Result<QrPreview, String> {
-    build_qr_preview(&req)
-}
+fn cmd_qr_preview(req: QrRequest) -> Result<QrPreview, String> { build_qr_preview(&req) }
 
 #[tauri::command]
 fn cmd_qr_save(req: QrRequest, out_path: String, is_svg: bool) -> Result<String, String> {
@@ -418,23 +335,73 @@ fn cmd_qr_save(req: QrRequest, out_path: String, is_svg: bool) -> Result<String,
 }
 
 #[tauri::command]
-fn clicker_status(state: State<'_, AppState>) -> ClickerStateEvent {
-    state.clicker.status()
+fn clicker_status(state: State<'_, AppState>) -> ClickerStateEvent { state.clicker.status() }
+#[tauri::command]
+fn clicker_update(cfg: ClickerConfig, state: State<'_, AppState>) { state.clicker.update_config(cfg); }
+#[tauri::command]
+fn clicker_start(cfg: ClickerConfig, app: AppHandle, state: State<'_, AppState>) { state.clicker.start(app, cfg); }
+#[tauri::command]
+fn clicker_stop(app: AppHandle, state: State<'_, AppState>) { state.clicker.stop(&app); }
+
+// --- Phase 3 AI commands ---
+#[tauri::command]
+async fn get_ai_inventory() -> Result<AiInventory, String> {
+    tokio::task::spawn_blocking(inspect_ai_inventory).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn clicker_update(cfg: ClickerConfig, state: State<'_, AppState>) {
-    state.clicker.update_config(cfg);
+async fn cmd_download_model(job_id: String, model_id: String, app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
+    let cancel = state.register_job(&job_id);
+    let res = download_model(app, job_id.clone(), model_id, cancel).await;
+    state.finish_job(&job_id);
+    res
 }
 
 #[tauri::command]
-fn clicker_start(cfg: ClickerConfig, app: AppHandle, state: State<'_, AppState>) {
-    state.clicker.start(app, cfg);
+fn cmd_delete_model(model_id: String) -> Result<bool, String> { delete_model(&model_id) }
+
+#[tauri::command]
+async fn start_enhance(req: EnhanceRequest, app: AppHandle, state: State<'_, AppState>) -> Result<MediaJobResult, String> {
+    let (out_dir, custom_ff) = { let s = state.settings.lock().unwrap(); (s.get_str("output_dir"), s.get_str("ffmpeg_path")) };
+    let jid = req.job_id.clone(); let iname = file_basename(&req.path);
+    let cancel = state.register_job(&jid);
+    let res = run_enhance(app, req, out_dir, custom_ff, cancel).await;
+    state.finish_job(&jid);
+    if let Ok(ref ok) = res { state.record_media_result("enhance", iname, ok); }
+    res
 }
 
 #[tauri::command]
-fn clicker_stop(app: AppHandle, state: State<'_, AppState>) {
-    state.clicker.stop(&app);
+async fn start_subtitles(req: SubtitlesRequest, app: AppHandle, state: State<'_, AppState>) -> Result<MediaJobResult, String> {
+    let (out_dir, custom_ff) = { let s = state.settings.lock().unwrap(); (s.get_str("output_dir"), s.get_str("ffmpeg_path")) };
+    let jid = req.job_id.clone(); let iname = file_basename(&req.path);
+    let cancel = state.register_job(&jid);
+    let res = run_subtitles(app, req, out_dir, custom_ff, cancel).await;
+    state.finish_job(&jid);
+    if let Ok(ref ok) = res { state.record_media_result("subtitles", iname, ok); }
+    res
+}
+
+#[tauri::command]
+async fn start_interpolate(req: InterpolateRequest, app: AppHandle, state: State<'_, AppState>) -> Result<MediaJobResult, String> {
+    let (out_dir, custom_ff) = { let s = state.settings.lock().unwrap(); (s.get_str("output_dir"), s.get_str("ffmpeg_path")) };
+    let jid = req.job_id.clone(); let iname = file_basename(&req.path);
+    let cancel = state.register_job(&jid);
+    let res = run_interpolate(app, req, out_dir, custom_ff, cancel).await;
+    state.finish_job(&jid);
+    if let Ok(ref ok) = res { state.record_media_result("interpolate", iname, ok); }
+    res
+}
+
+#[tauri::command]
+async fn start_onnx_task(req: OnnxTaskRequest, app: AppHandle, state: State<'_, AppState>) -> Result<MediaJobResult, String> {
+    let out_dir = state.settings.lock().unwrap().get_str("output_dir");
+    let jid = req.job_id.clone(); let tool = req.tool.clone(); let iname = file_basename(&req.path);
+    let cancel = state.register_job(&jid);
+    let res = run_onnx_bridge(app, req, out_dir, cancel).await;
+    state.finish_job(&jid);
+    if let Ok(ref ok) = res { state.record_media_result(&tool, iname, ok); }
+    res
 }
 
 #[tauri::command]
@@ -447,26 +414,16 @@ fn cancel_job(job_id: String, state: State<'_, AppState>) -> bool {
 }
 
 #[tauri::command]
-fn get_history(state: State<'_, AppState>) -> Vec<HistoryEntry> {
-    state.history.lock().unwrap().items.clone()
-}
-
+fn get_history(state: State<'_, AppState>) -> Vec<HistoryEntry> { state.history.lock().unwrap().items.clone() }
 #[tauri::command]
-fn clear_history(state: State<'_, AppState>) {
-    state.history.lock().unwrap().clear();
-}
-
+fn clear_history(state: State<'_, AppState>) { state.history.lock().unwrap().clear(); }
 #[tauri::command]
-fn cmd_reveal_file(path: String) -> Result<(), String> {
-    reveal_in_folder(&path)
-}
+fn cmd_reveal_file(path: String) -> Result<(), String> { reveal_in_folder(&path) }
 
 #[tauri::command]
 fn validate_url(raw: String) -> bool {
     let s = raw.trim();
-    if s.is_empty() || s.len() >= 2000 || s.chars().any(char::is_whitespace) {
-        return false;
-    }
+    if s.is_empty() || s.len() >= 2000 || s.chars().any(char::is_whitespace) { return false; }
     match url::Url::parse(s) {
         Ok(u) => matches!(u.scheme(), "http" | "https") && u.host_str().is_some(),
         Err(_) => false,
@@ -493,37 +450,66 @@ pub fn run() {
         .setup(|app| {
             let st = app.state::<AppState>();
             st.clicker.ensure_hotkey_watcher(app.handle().clone());
+
+            // Native System Tray icon with Show / Quit menu
+            let show_i = MenuItem::with_id(app, "show", "Open Amara Suite", true, None::<&str>)?;
+            let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_i, &quit_i])?;
+            let mut tb = TrayIconBuilder::new()
+                .menu(&menu)
+                .tooltip("Amara Suite v4.0")
+                .on_menu_event(|app, ev| match ev.id.as_ref() {
+                    "show" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.unminimize();
+                            let _ = w.set_focus();
+                        }
+                    }
+                    "quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, ev| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
+                        if let Some(w) = tray.app_handle().get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.unminimize();
+                            let _ = w.set_focus();
+                        }
+                    }
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tb = tb.icon(icon.clone());
+            }
+            let _ = tb.build(app);
             Ok(())
         })
+        .on_window_event(|win, ev| {
+            if let WindowEvent::CloseRequested { api, .. } = ev {
+                let st = win.app_handle().state::<AppState>();
+                let to_tray = st.settings.lock().unwrap().data
+                    .get("close_to_tray")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if to_tray {
+                    api.prevent_close();
+                    let _ = win.hide();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
-            get_bootstrap,
-            get_locale,
-            save_settings,
-            get_ffmpeg_status,
-            cmd_probe_media,
-            start_compress,
-            start_convert,
-            cmd_waveform,
-            start_cut,
-            start_speed,
-            start_vertical,
-            start_gif,
-            start_normalize,
-            get_ytdlp_status,
-            cmd_fetch_video_meta,
-            start_download,
-            start_batch_images,
-            cmd_qr_preview,
-            cmd_qr_save,
-            clicker_status,
-            clicker_update,
-            clicker_start,
-            clicker_stop,
-            cancel_job,
-            get_history,
-            clear_history,
-            cmd_reveal_file,
-            validate_url
+            get_bootstrap, get_locale, save_settings, set_taskbar_progress,
+            get_ffmpeg_status, cmd_probe_media,
+            start_compress, start_convert, cmd_waveform, start_cut, start_speed,
+            start_vertical, start_gif, start_normalize,
+            get_ytdlp_status, cmd_fetch_video_meta, start_download,
+            start_batch_images, cmd_qr_preview, cmd_qr_save,
+            clicker_status, clicker_update, clicker_start, clicker_stop,
+            get_ai_inventory, cmd_download_model, cmd_delete_model,
+            start_enhance, start_subtitles, start_interpolate, start_onnx_task,
+            cancel_job, get_history, clear_history, cmd_reveal_file, validate_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running Amara Suite v4");
