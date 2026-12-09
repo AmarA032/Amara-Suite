@@ -919,11 +919,11 @@ function renderSettings(ws) {
               <option value="earth" ${special === "earth" ? "selected" : ""}
                 data-preview-kind="earth"
                 data-preview-img="assets/themes/earth.webp"
-                data-preview-sub="${esc(tOr("theme.prev.earth", "Real NASA Artemis II photo · Subtle parallax"))}">${esc(tOr("theme.earth", "Earth"))}</option>
+                data-preview-sub="${esc(tOr("theme.prev.earth", "Real NASA Artemis II photo"))}">${esc(tOr("theme.earth", "Earth"))}</option>
               <option value="moon" ${special === "moon" ? "selected" : ""}
                 data-preview-kind="moon"
                 data-preview-img="assets/themes/moon.webp"
-                data-preview-sub="${esc(tOr("theme.prev.moon", "Real NASA LRO crater photo · Subtle parallax"))}">${esc(tOr("theme.moon", "Moon"))}</option>
+                data-preview-sub="${esc(tOr("theme.prev.moon", "Real NASA LRO crater photo"))}">${esc(tOr("theme.moon", "Moon"))}</option>
             </select>
           </div>
           <div>

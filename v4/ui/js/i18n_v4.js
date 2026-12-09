@@ -258,8 +258,8 @@ export const V4_I18N = {
     "theme.prev.none": "Uses your chosen standard color palette",
     "theme.prev.ufuk": "Live horizon shader & music sync",
     "theme.prev.uwu": "Pastel pink theme & floating hearts",
-    "theme.prev.earth": "Real NASA Artemis II photo · Subtle parallax",
-    "theme.prev.moon": "Real NASA LRO crater photo · Subtle parallax",
+    "theme.prev.earth": "Real NASA Artemis II photo",
+    "theme.prev.moon": "Real NASA LRO crater photo",
   },
 
   tr: {
@@ -515,8 +515,8 @@ export const V4_I18N = {
     "theme.prev.none": "Seçili standart renk paletini kullanır",
     "theme.prev.ufuk": "Canlı ufuk gölgelendirici & müzik ritmi",
     "theme.prev.uwu": "Pastel pembe tema & süzülen kalpler",
-    "theme.prev.earth": "Gerçek NASA Artemis II fotoğrafı · Parallax",
-    "theme.prev.moon": "Gerçek NASA LRO krater fotoğrafı · Parallax",
+    "theme.prev.earth": "Gerçek NASA Artemis II fotoğrafı",
+    "theme.prev.moon": "Gerçek NASA LRO krater fotoğrafı",
   },
 
   de: {
