@@ -503,19 +503,19 @@ export function renderDrive(ws) {
 
       <div class="card">
         <div style="margin-bottom:22px">
-          <label class="field-label" for="drv-in">Share link</label>
+          <label class="field-label" for="drv-in">${esc(tOr("drive.input", "Share link"))}</label>
           <input type="text" id="drv-in" class="line-input" value="${esc(d.input)}"
             placeholder="https://drive.google.com/file/d/…/view?usp=sharing" style="width:100%" autocomplete="off" />
         </div>
         <div>
-          <label class="field-label" for="drv-out">Direct download link</label>
+          <label class="field-label" for="drv-out">${esc(tOr("drive.output", "Direct download link"))}</label>
           <input type="text" id="drv-out" class="line-input mono" value="${esc(out)}" readonly
-            placeholder="Appears here automatically…" style="width:100%" />
+            placeholder="${esc(tOr("drive.out_ph", "Appears here automatically…"))}" style="width:100%" />
         </div>
       </div>
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="drv-copy" ${!out ? "disabled" : ""}>${esc(primaryLabel("Copy"))}</button>
+        <button type="button" class="btn-primary" id="drv-copy" ${!out ? "disabled" : ""}>${esc(primaryLabel(tOr("qr.copy", "Copy")))}</button>
       </div>
     </div>
   `;

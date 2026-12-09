@@ -84,7 +84,7 @@ export function renderImages(ws) {
       <div class="card">
         <div class="form-grid-2" style="margin-bottom:20px">
           <div>
-            <label class="field-label" for="im-fmt">${esc(tOr("conv.format", "Target format"))}</label>
+            <label class="field-label" for="im-fmt">${esc(tOr("img.format", "Target format"))}</label>
             <select id="im-fmt" class="line-select" style="width:100%">
               <option value="png" ${im.format === "png" ? "selected" : ""}>PNG</option>
               <option value="jpg" ${im.format === "jpg" ? "selected" : ""}>JPG</option>
@@ -92,16 +92,16 @@ export function renderImages(ws) {
               <option value="bmp" ${im.format === "bmp" ? "selected" : ""}>BMP</option>
               <option value="tiff" ${im.format === "tiff" ? "selected" : ""}>TIFF</option>
               <option value="ico" ${im.format === "ico" ? "selected" : ""}>ICO</option>
-              <option value="same" ${im.format === "same" ? "selected" : ""}>Same as source</option>
+              <option value="same" ${im.format === "same" ? "selected" : ""}>${esc(tOr("conv.same", "Same as source"))}</option>
             </select>
           </div>
           <div>
-            <label class="field-label" for="im-rsz">Resize</label>
+            <label class="field-label" for="im-rsz">${esc(tOr("img.resize", "Resize"))}</label>
             <select id="im-rsz" class="line-select" style="width:100%">
-              <option value="none" ${im.resizeMode === "none" ? "selected" : ""}>Original size</option>
-              <option value="percent" ${im.resizeMode === "percent" ? "selected" : ""}>Scale by percentage (%)</option>
-              <option value="max_side" ${im.resizeMode === "max_side" ? "selected" : ""}>Fit max side (px)</option>
-              <option value="width" ${im.resizeMode === "width" ? "selected" : ""}>Exact width (px)</option>
+              <option value="none" ${im.resizeMode === "none" ? "selected" : ""}>${esc(tOr("img.r.none", "Original size"))}</option>
+              <option value="percent" ${im.resizeMode === "percent" ? "selected" : ""}>%</option>
+              <option value="max_side" ${im.resizeMode === "max_side" ? "selected" : ""}>Max px</option>
+              <option value="width" ${im.resizeMode === "width" ? "selected" : ""}>${esc(tOr("enc.width", "Width"))} (px)</option>
             </select>
           </div>
         </div>
@@ -142,16 +142,16 @@ export function renderImages(ws) {
         ${toggleRowHtml("im-exif", "Keep EXIF (camera, date, location)", im.keepExif)}
 
         ${advDetailsHtml(
-          "Transform (rotate / flip)",
+          `${tOr("enc.rotate", "Rotate")} / ${tOr("enc.hflip", "Flip")}`,
           `<div class="row-inline" style="gap:18px">
              <div>
-               <label class="field-label" for="im-rot">Rotate</label>
+               <label class="field-label" for="im-rot">${esc(tOr("enc.rotate", "Rotate"))}</label>
                <select id="im-rot" class="line-select" style="min-width:110px">
                  ${[0, 90, 180, 270].map((d) => `<option value="${d}" ${im.rotate === d ? "selected" : ""}>${d}°</option>`).join("")}
                </select>
              </div>
-             ${toggleRowHtml("im-fh", "Flip horizontal", im.flipH)}
-             ${toggleRowHtml("im-fv", "Flip vertical", im.flipV)}
+             ${toggleRowHtml("im-fh", tOr("enc.hflip", "Flip horizontally"), im.flipH)}
+             ${toggleRowHtml("im-fv", tOr("enc.vflip", "Flip vertically"), im.flipV)}
            </div>`
         )}
       </div>

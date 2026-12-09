@@ -1459,12 +1459,26 @@ input.range-slider:active::-webkit-slider-thumb {
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb, rgba(245, 245, 247, 0.24)) transparent;
   transform-origin: top center;
   opacity: 0;
   transform: translateY(-4px) scale(0.97);
   transition:
     opacity 150ms cubic-bezier(0.22, 1, 0.36, 1),
     transform 165ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.v3-select-menu::-webkit-scrollbar {
+  width: 6px;
+}
+
+.v3-select-menu::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.v3-select-menu::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb, rgba(245, 245, 247, 0.24));
+  border-radius: 999px;
 }
 
 .v3-select-menu.is-up {
@@ -2878,4 +2892,22 @@ body.theme-light .dep-modal {
   align-items: center;
   gap: 10px;
   padding-top: 2px;
+}
+
+/* Category section headers inside custom frosted `<select>` menus (`<optgroup>`) */
+.v3-select-grp {
+  padding: 8px 10px 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  opacity: 0.72;
+  user-select: none;
+  pointer-events: none;
+}
+.v3-select-grp:not(:first-child) {
+  margin-top: 4px;
+  border-top: 1px solid var(--side-line, var(--border));
+  padding-top: 9px;
 }

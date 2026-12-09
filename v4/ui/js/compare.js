@@ -38,7 +38,7 @@ export function compareViewHtml(id, {
       ${beforeUrl ? `<span class="cmp-tag is-before">${esc(bLbl)}</span>` : ""}
       ${afterUrl ? `<span class="cmp-tag is-after">${esc(aLbl)}</span>` : ""}
       <span class="cmp-zoom-tag mono" data-cmp-ztag hidden>1.0×</span>
-      <div class="cmp-busy" data-cmp-busy ${busy ? "" : "hidden"}>${esc(busyText || tOr("cmp.rendering", "Rendering preview…"))}</div>
+      <div class="cmp-busy" data-cmp-busy ${busy ? "" : "hidden"}>${esc(busyText || tOr("compare.rendering", "Rendering preview…"))}</div>
     </div>`;
 }
 

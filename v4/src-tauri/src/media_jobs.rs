@@ -329,16 +329,21 @@ pub async fn run_convert(
     let auto_hw = req.enc_mode.as_deref().unwrap_or("auto") != "cpu";
 
     let ext = match req.format.as_str() {
-        "h264" | "hevc" | "av1" => "mp4",
+        "h264" | "hevc" | "av1" | "mp4_copy" => "mp4",
         "vp9" => "webm",
-        "prores" => "mov",
-        "mkv_copy" => "mkv",
+        "prores" | "dnxhr" | "mov_h264" => "mov",
+        "mkv_copy" | "mkv_h264" | "mkv_hevc" => "mkv",
+        "avi" => "avi",
+        "ts" => "ts",
         "mp3" => "mp3",
         "wav" => "wav",
         "flac" => "flac",
-        "m4a" => "m4a",
+        "m4a" | "alac" => "m4a",
         "ogg" => "ogg",
         "opus" => "opus",
+        "aiff" => "aiff",
+        "wma" => "wma",
+        "ac3" => "ac3",
         "gif" => "gif",
         _ => "mp4",
     };
@@ -386,11 +391,43 @@ pub async fn run_convert(
             summary = format!("Opus {ab} kbps");
             args.extend(["-vn".into(), "-c:a".into(), "libopus".into(), "-b:a".into(), format!("{ab}k")]);
         }
+        "alac" => {
+            summary = "ALAC Apple Lossless (M4A)".into();
+            args.extend(["-vn".into(), "-c:a".into(), "alac".into()]);
+        }
+        "aiff" => {
+            summary = "AIFF PCM 16-bit".into();
+            args.extend(["-vn".into(), "-c:a".into(), "pcm_s16be".into()]);
+        }
+        "wma" => {
+            let wab = ab.min(320);
+            summary = format!("WMA {wab} kbps");
+            args.extend(["-vn".into(), "-c:a".into(), "wmav2".into(), "-b:a".into(), format!("{wab}k"), "-ac".into(), "2".into()]);
+        }
+        "ac3" => {
+            summary = format!("AC3 Dolby Digital {ab} kbps");
+            args.extend(["-vn".into(), "-c:a".into(), "ac3".into(), "-b:a".into(), format!("{ab}k")]);
+        }
         "mkv_copy" => {
             summary = "MKV lossless remux".into();
             args.extend(["-map".into(), "0".into(), "-c".into(), "copy".into()]);
         }
-        "hevc" => {
+        "mp4_copy" => {
+            summary = "MP4 lossless remux".into();
+            args.extend(["-map".into(), "0:v:0?".into(), "-map".into(), "0:a?".into(), "-c".into(), "copy".into(), "-movflags".into(), "+faststart".into()]);
+        }
+        "dnxhr" => {
+            summary = "Avid DNxHR HQ MOV".into();
+            if !vf.is_empty() { args.extend(["-vf".into(), vf.join(",")]); }
+            args.extend(["-c:v".into(), "dnxhd".into(), "-profile:v".into(), "dnxhr_hq".into(), "-pix_fmt".into(), "yuv422p".into(), "-c:a".into(), "pcm_s16le".into()]);
+        }
+        "avi" => {
+            summary = format!("AVI MPEG-4 (CRF {crf})");
+            let qv = ((crf as i32) - 10).clamp(2, 24) / 2;
+            if !vf.is_empty() { args.extend(["-vf".into(), vf.join(",")]); }
+            args.extend(["-c:v".into(), "mpeg4".into(), "-vtag".into(), "XVID".into(), "-q:v".into(), qv.clamp(2, 12).to_string(), "-c:a".into(), "libmp3lame".into(), "-b:a".into(), format!("{}k", ab.min(320))]);
+        }
+        "hevc" | "mkv_hevc" => {
             if auto_hw && hw_encoder.as_deref() == Some("h264_nvenc") {
                 summary = format!("HEVC NVENC (CQ {crf})");
                 args.extend(["-c:v".into(), "hevc_nvenc".into(), "-preset".into(), "p4".into(), "-rc".into(), "vbr".into(), "-cq".into(), crf.to_string(), "-b:v".into(), "0".into(), "-tag:v".into(), "hvc1".into()]);
@@ -399,7 +436,10 @@ pub async fn run_convert(
                 args.extend(["-c:v".into(), "libx265".into(), "-preset".into(), "medium".into(), "-crf".into(), crf.to_string(), "-tag:v".into(), "hvc1".into()]);
             }
             if !vf.is_empty() { args.extend(["-vf".into(), vf.join(",")]); }
-            args.extend(["-pix_fmt".into(), "yuv420p".into(), "-c:a".into(), "aac".into(), "-b:a".into(), format!("{ab}k"), "-movflags".into(), "+faststart".into()]);
+            args.extend(["-pix_fmt".into(), "yuv420p".into(), "-c:a".into(), "aac".into(), "-b:a".into(), format!("{ab}k")]);
+            if matches!(ext, "mp4" | "mov") {
+                args.extend(["-movflags".into(), "+faststart".into()]);
+            }
         }
         "vp9" => {
             let vq = (crf + 8).min(45);
@@ -437,7 +477,10 @@ pub async fn run_convert(
                 args.extend(["-c:v".into(), "libx264".into(), "-preset".into(), "medium".into(), "-crf".into(), crf.to_string()]);
             }
             if !vf.is_empty() { args.extend(["-vf".into(), vf.join(",")]); }
-            args.extend(["-pix_fmt".into(), "yuv420p".into(), "-c:a".into(), "aac".into(), "-b:a".into(), format!("{ab}k"), "-movflags".into(), "+faststart".into()]);
+            args.extend(["-pix_fmt".into(), "yuv420p".into(), "-c:a".into(), "aac".into(), "-b:a".into(), format!("{ab}k")]);
+            if matches!(ext, "mp4" | "mov") {
+                args.extend(["-movflags".into(), "+faststart".into()]);
+            }
         }
     }
 

@@ -8,6 +8,7 @@
 import { copyTextSafe, fileToUrl, invoke, isTauri, listen, thumbUrl } from "./ipc.js";
 import { sounds, spawnBurst } from "./feel.js";
 import { playBarToCard } from "./morph.js";
+import { V4_I18N } from "./i18n_v4.js";
 
 export const CAT_ICONS = {
   video: "clapperboard",
@@ -112,9 +113,9 @@ export const state = {
     erase: makeJobSlot(),
     lut: makeJobSlot(),
   },
-  compress: { file: null, uiMode: "classic", mode: "balanced", targetMb: 10, encMode: "auto", crf: 26, preset: "medium", audioK: 128 },
+  compress: { file: null, uiMode: "classic", preset: "comp_balanced", mode: "balanced", targetMb: 10, encMode: "auto", crf: 25, presetSpeed: "medium", audioK: 128 },
   download: { url: "", meta: null, fetching: false, quality: "1080p", h264: true, playlist: false, cookies: "none", advOpen: false },
-  convert: { file: null, uiMode: "classic", format: "h264", crf: 23, resolution: 0, fps: 0, abitrate: 192, encMode: "auto", preset: "medium" },
+  convert: { file: null, uiMode: "classic", preset: "mp4_standard", format: "h264", crf: 22, resolution: 0, fps: 0, abitrate: 192, encMode: "auto", presetSpeed: "medium" },
   cut: { file: null, peaks: [], thumbs: [], loadingPeaks: false, segments: [], selectedIdx: 0, playhead: 0, volume: 0.85, muted: false, lossless: false, mute: false, fade: false, undoStack: [], redoStack: [] },
   speed: { file: null, speed: 2, direction: "forward", loops: 1, keepPitch: true, mute: false },
   vertical: { file: null, mode: "auto", pan: 0, height: 1920 },
@@ -138,176 +139,17 @@ export const hooks = {
   patchSettings: async () => {},
 };
 
-const V4_I18N = {
-  en: {
-    "nav.dedupe": "Duplicate Finder",
-    "page.dedupe.title": "Duplicate & Similar Finder",
-    "page.dedupe.sub": "Find exact copies with BLAKE3 and visually similar photos via 64-bit dHash — safely moves selected copies to the Recycle Bin.",
-    "nav.exif": "EXIF & Privacy",
-    "page.exif.title": "EXIF & Privacy Cleaner",
-    "page.exif.sub": "Inspect and remove GPS location, camera model, dates and metadata losslessly with zero re-encoding.",
-    "nav.lut": "Color & 3D LUT",
-    "page.lut.title": "Color & 3D LUT Studio",
-    "page.lut.sub": "Live WebGL2 cinema grading with before/after split, .cube LUT import/export, 16-thread photo & NVENC video export.",
-    "audio.analyzing": "Analyzing waveform · LUFS · BPM · Key…",
-    "dep.title.one": "Download required component?",
-    "dep.title.many": "Download required components?",
-    "dep.sub": "Nothing is downloaded automatically. Only the files needed by this tool are extracted.",
-    "dep.kind.tool": "Tool",
-    "dep.kind.runtime": "Runtime",
-    "dep.kind.model": "AI model",
-    "dep.optional": "Optional",
-    "dep.total": "Total download",
-    "dep.folder": "Save location",
-    "dep.source": "Source",
-    "dep.download_btn": "Download ({size})",
-    "dep.downloading": "Downloading…",
-    "dep.retry": "Retry",
-    "dep.skip_continue": "Skip & continue",
-    "dep.cancel": "Cancel",
-    "dep.cancelled": "Download cancelled.",
-    "dep.done_toast": "Installed and ready.",
-    "dep.already_ok": "Already installed on this PC.",
-    "dep.ff_btn": "Download FFmpeg (~65 MB)",
-    "dep.rife_btn": "Download RIFE (~22 MB)",
-    "dep.yt_btn": "Download yt-dlp (~17 MB)",
-    "dep.cuda_btn": "Add NVIDIA GPU (~280 MB)",
-    "dep.note_ask": "Not downloaded yet ({size}). You will be asked before anything downloads.",
-    "dep.remove_confirm": "Delete cached AI models? You'll be asked before downloading them again.",
-  },
-  tr: {
-    "nav.dedupe": "Kopya Bulucu",
-    "page.dedupe.title": "Kopya & Benzer Bulucu",
-    "page.dedupe.sub": "BLAKE3 ile birebir kopyaları, 64-bit dHash ile görsel benzer fotoğrafları bulur; seçilenleri güvenle Geri Dönüşüm Kutusu'na taşır.",
-    "nav.exif": "EXIF & Gizlilik",
-    "page.exif.title": "EXIF & Gizlilik Temizleyici",
-    "page.exif.sub": "Fotoğrafları yeniden sıkıştırmadan GPS konumu, kamera modeli, tarih ve gizli üstverileri kayıpsız temizler.",
-    "nav.lut": "Renk & 3D LUT",
-    "page.lut.title": "Renk & 3D LUT Stüdyosu",
-    "page.lut.sub": "Canlı WebGL2 sinematik renk derecelendirme, öncesi/sonrası sürgüsü, .cube içe/dışa aktarma ve foto/video çıktı.",
-    "audio.analyzing": "Dalga formu · LUFS · BPM · Ton analiz ediliyor…",
-    "dep.title.one": "Gerekli bileşen indirilsin mi?",
-    "dep.title.many": "Gerekli bileşenler indirilsin mi?",
-    "dep.sub": "Otomatik indirme kapalıdır — onayınız olmadan hiçbir şey indirilmez. Yalnızca gerekli dosyalar çıkarılır.",
-    "dep.kind.tool": "Araç",
-    "dep.kind.runtime": "Motor",
-    "dep.kind.model": "AI modeli",
-    "dep.optional": "İsteğe bağlı",
-    "dep.total": "Toplam indirme",
-    "dep.folder": "Kayıt klasörü",
-    "dep.source": "Kaynak",
-    "dep.download_btn": "İndir ({size})",
-    "dep.downloading": "İndiriliyor…",
-    "dep.retry": "Tekrar dene",
-    "dep.skip_continue": "Atla ve devam et",
-    "dep.cancel": "Vazgeç",
-    "dep.cancelled": "İndirme iptal edildi.",
-    "dep.done_toast": "Kurulum tamamlandı, devam ediliyor.",
-    "dep.already_ok": "Bu bilgisayarda zaten kurulu.",
-    "dep.ff_btn": "FFmpeg 8.0.1 İndir (~65 MB)",
-    "dep.rife_btn": "RIFE İndir (~22 MB)",
-    "dep.yt_btn": "yt-dlp İndir (~17 MB)",
-    "dep.cuda_btn": "NVIDIA GPU Ekle (~280 MB)",
-    "dep.note_ask": "Henüz indirilmedi ({size}). Kullanırken indirmeden önce onay istenir.",
-    "dep.remove_confirm": "İndirili AI modelleri silinsin mi? Tekrar kullanacağınızda indirmeden önce onay istenir.",
-  },
-  de: {
-    "nav.dedupe": "Duplikat-Finder",
-    "page.dedupe.title": "Duplikat- & Ähnlichkeitssuche",
-    "page.dedupe.sub": "Exakte Kopien per BLAKE3 und ähnliche Fotos per 64-Bit-dHash finden — sicher in den Papierkorb verschieben.",
-    "nav.exif": "EXIF & Datenschutz",
-    "page.exif.title": "EXIF- & Datenschutz-Reiniger",
-    "page.exif.sub": "GPS, Kamera und Metadaten verlustfrei ohne Neukodierung anzeigen und entfernen.",
-    "nav.lut": "Farbe & 3D LUT",
-    "page.lut.title": "Farb- & 3D-LUT-Studio",
-    "page.lut.sub": "Live-WebGL2-Farbkorrektur mit Vorher/Nachher-Regler sowie .cube-Import und -Export.",
-  },
-  es: {
-    "nav.dedupe": "Buscar duplicados",
-    "page.dedupe.title": "Duplicados y fotos similares",
-    "page.dedupe.sub": "Detecta copias exactas con BLAKE3 y fotos parecidas con dHash — envía a la Papelera con seguridad.",
-    "nav.exif": "EXIF y privacidad",
-    "page.exif.title": "Limpiador EXIF sin pérdida",
-    "page.exif.sub": "Inspecciona y elimina GPS, cámara y metadatos sin recomprimir la imagen.",
-    "nav.lut": "Color y 3D LUT",
-    "page.lut.title": "Estudio de Color y 3D LUT",
-    "page.lut.sub": "Etalonaje WebGL2 en vivo con comparador antes/después e importación/exportación .cube.",
-  },
-  fr: {
-    "nav.dedupe": "Doublons",
-    "page.dedupe.title": "Doublons et photos similaires",
-    "page.dedupe.sub": "Trouve les copies exactes (BLAKE3) et photos proches (dHash) — envoi sûr vers la Corbeille.",
-    "nav.exif": "EXIF & vie privée",
-    "page.exif.title": "Nettoyeur EXIF sans perte",
-    "page.exif.sub": "Inspecte et supprime GPS, appareil photo et métadonnées sans ré-encoder.",
-    "nav.lut": "Couleur & 3D LUT",
-    "page.lut.title": "Studio Couleur & 3D LUT",
-    "page.lut.sub": "Étalonnage WebGL2 en direct avec comparateur avant/après et import/export .cube.",
-  },
-  ru: {
-    "nav.dedupe": "Дубликаты",
-    "page.dedupe.title": "Поиск дубликатов и похожих фото",
-    "page.dedupe.sub": "Точные копии через BLAKE3 и похожие фото через dHash — безопасное удаление в Корзину.",
-    "nav.exif": "EXIF и приватность",
-    "page.exif.title": "Очистка EXIF без потерь",
-    "page.exif.sub": "Просмотр и удаление GPS, камеры и метаданных без перекодирования.",
-    "nav.lut": "Цвет и 3D LUT",
-    "page.lut.title": "Студия цвета и 3D LUT",
-    "page.lut.sub": "Живая цветокоррекция WebGL2 до/после, импорт и экспорт .cube.",
-  },
-  pt: {
-    "nav.dedupe": "Duplicados",
-    "page.dedupe.title": "Duplicados e fotos parecidas",
-    "page.dedupe.sub": "Encontra cópias exatas com BLAKE3 e fotos similares com dHash — envia com segurança à Lixeira.",
-    "nav.exif": "EXIF e privacidade",
-    "page.exif.title": "Limpador EXIF sem perdas",
-    "page.exif.sub": "Inspeciona e remove GPS, câmera e metadados sem recodificar.",
-    "nav.lut": "Cor e 3D LUT",
-    "page.lut.title": "Estúdio de Cor e 3D LUT",
-    "page.lut.sub": "Color grading WebGL2 ao vivo com antes/depois e importação/exportação .cube.",
-  },
-  ar: {
-    "nav.dedupe": "الملفات المكررة",
-    "page.dedupe.title": "كاشف المكرر والصور المتشابهة",
-    "page.dedupe.sub": "اكتشف النسخ المطابقة عبر BLAKE3 والصور المتشابهة عبر dHash ونقلها بأمان إلى سلة المحذوفات.",
-    "nav.exif": "EXIF والخصوصية",
-    "page.exif.title": "منظف بيانات EXIF بدون فقدان",
-    "page.exif.sub": "اعرض واحذف موقع GPS ومعلومات الكاميرا والبيانات الوصفية دون إعادة ضغط الصورة.",
-    "nav.lut": "الألوان و 3D LUT",
-    "page.lut.title": "استوديو الألوان و 3D LUT",
-    "page.lut.sub": "تلوين سينمائي فوري بـ WebGL2 مع مقارنة قبل/بعد واستيراد وتصدير ملفات .cube.",
-  },
-  ja: {
-    "nav.dedupe": "重複検索",
-    "page.dedupe.title": "重複・類似メディア検索",
-    "page.dedupe.sub": "BLAKE3で完全一致、64bit dHashで類似画像を高速検出し安全にごみ箱へ移動します。",
-    "nav.exif": "EXIF・プライバシー",
-    "page.exif.title": "無劣化EXIFクリーナー",
-    "page.exif.sub": "再圧縮なしでGPS位置情報・カメラ情報・メタデータを確認して削除します。",
-    "nav.lut": "カラー & 3D LUT",
-    "page.lut.title": "カラー & 3D LUT スタジオ",
-    "page.lut.sub": "WebGL2リアルタイムグレーディング、前後比較スライダー、.cube入出力に対応。",
-  },
-  zh: {
-    "nav.dedupe": "重复文件查找",
-    "page.dedupe.title": "重复与相似媒体查找",
-    "page.dedupe.sub": "使用 BLAKE3 查找完全重复文件，64 位 dHash 识别相似照片，安全移入回收站。",
-    "nav.exif": "EXIF 与隐私",
-    "page.exif.title": "无损 EXIF 隐私清理",
-    "page.exif.sub": "无需重新编码即可查看并清除 GPS 定位、相机型号与隐藏元数据。",
-    "nav.lut": "调色与 3D LUT",
-    "page.lut.title": "调色与 3D LUT 工作室",
-    "page.lut.sub": "实时 WebGL2 电影级调色、前后对比滑块以及 .cube 导入导出。",
-  },
-};
-
 function lookupV4(key) {
   const lang = state.locale?.lang || "en";
   return V4_I18N[lang]?.[key] ?? V4_I18N.en[key];
 }
 
 export function t(key, vars = {}) {
-  let s = state.locale.strings[key] ?? lookupV4(key) ?? key;
+  const lang = state.locale?.lang || "en";
+  const v4Exact = V4_I18N[lang]?.[key];
+  let s = (key.startsWith("preset.") && v4Exact !== undefined)
+    ? v4Exact
+    : (state.locale.strings[key] ?? lookupV4(key) ?? key);
   for (const [k, v] of Object.entries(vars)) {
     s = s.replaceAll(`{${k}}`, String(v));
   }
@@ -392,7 +234,7 @@ export function pageHeaderHtml(pid, { presets = false } = {}) {
       <div class="preset-btn-wrap" data-morph="action">
         <button type="button" class="btn-outline preset-btn" id="preset-btn-${pid}">
           ${iconSpan("save", "sm")}
-          <span>${esc(tOr("preset.btn", "Saved settings"))}</span>
+          <span>${esc(tOr("tp.button", "Saved settings"))}</span>
           ${iconSpan("chevron-down", "xs muted-ic")}
         </button>
         <div class="preset-menu" id="preset-menu-${pid}" hidden></div>
@@ -419,8 +261,8 @@ export function bindPresetMenu(ws, pid, getSnapshot, applySnapshot) {
     const names = Object.keys(list);
     menu.innerHTML = `
       <div class="preset-save-row">
-        <input type="text" class="preset-name-in" id="preset-in-${pid}" placeholder="${esc(tOr("preset.name_ph", "Preset name…"))}" />
-        <button type="button" class="btn-ghost" id="preset-save-${pid}" style="font-size:0.8519rem;color:var(--text)">${esc(tOr("preset.save", "Save"))}</button>
+        <input type="text" class="preset-name-in" id="preset-in-${pid}" placeholder="${esc(tOr("tp.name_ph", "Preset name…"))}" />
+        <button type="button" class="btn-ghost" id="preset-save-${pid}" style="font-size:0.8519rem;color:var(--text)">${esc(tOr("tp.save_btn", "Save"))}</button>
       </div>
       ${
         names.length
@@ -430,11 +272,11 @@ export function bindPresetMenu(ws, pid, getSnapshot, applySnapshot) {
                 (nm) => `
               <div class="preset-item-row">
                 <button type="button" class="preset-load-btn" data-pload="${esc(nm)}">${esc(nm)}</button>
-                <button type="button" class="icon-btn xs" data-pdel="${esc(nm)}" aria-label="Delete">${iconSpan("x", "xs")}</button>
+                <button type="button" class="icon-btn xs" data-pdel="${esc(nm)}" aria-label="${esc(tOr("common.clear", "Delete"))}">${iconSpan("x", "xs")}</button>
               </div>`
               )
               .join("")
-          : `<div class="muted-text" style="font-size:0.8519rem;padding:8px 10px">${esc(tOr("preset.empty", "No saved settings yet"))}</div>`
+          : `<div class="muted-text" style="font-size:0.8519rem;padding:8px 10px">${esc(tOr("tp.none", "No saved settings yet"))}</div>`
       }`;
 
     document.getElementById(`preset-save-${pid}`)?.addEventListener("click", async () => {
@@ -445,7 +287,7 @@ export function bindPresetMenu(ws, pid, getSnapshot, applySnapshot) {
       next[pid] = { ...(next[pid] || {}), [nm]: getSnapshot() };
       state.settings = await invoke("save_settings", { patch: { presets: next } });
       sounds.click();
-      showToast(`${tOr("preset.saved", "Saved")}: ${nm}`);
+      showToast(`${tOr("tp.saved_toast", "Saved")}: ${nm}`);
       menu.hidden = true;
     });
     document.getElementById(`preset-in-${pid}`)?.addEventListener("keydown", (e) => {
@@ -511,12 +353,12 @@ export function dropZoneHtml({
   if (slim) {
     return `
       <div class="drop-zone compact" id="${esc(id)}" data-morph="drop" tabindex="0" role="button">
-        <span>${esc(tOr("drop.swap", "Drop another file here or click to swap"))}</span>
+        <span>${esc(multiple ? tOr("drop.swap_multi", "Drop other files or click to replace") : tOr("drop.swap", "Drop another file here or click to swap"))}</span>
       </div>`;
   }
   const title = multiple
-    ? tOr("drop.files_here", "Drop files here")
-    : tOr("drop.file_here", "Drop a file here");
+    ? tOr("drop.short_multi", "Drop files here")
+    : tOr("drop.short", "Drop a file here");
   const orClick = tOr("drop.or_click", "or click");
   const folderBtn = pickFolderId
     ? `<button type="button" class="drop-folder-link" id="${esc(pickFolderId)}">${esc(tOr("drop.pick_folder", "Pick a folder"))}</button>`
@@ -860,7 +702,7 @@ export function bindJobFooter(ws, toolId) {
         null;
       const srcPath = srcFile?.path || "";
       resCmpSlot.hidden = false;
-      resCmpSlot.innerHTML = `<div class="card" style="padding:14px"><span class="muted-text" style="font-size:0.86rem">${esc(tOr("cmp.rendering", "Rendering preview…"))}</span></div>`;
+      resCmpSlot.innerHTML = `<div class="card" style="padding:14px"><span class="muted-text" style="font-size:0.86rem">${esc(tOr("compare.rendering", "Rendering preview…"))}</span></div>`;
       try {
         const { compareViewHtml, bindCompareView } = await import("./compare.js");
         const isImgOut = IMG_EXTS.includes(outExt);

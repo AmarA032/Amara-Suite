@@ -64,7 +64,35 @@ fn is_no_space_lang(lang: &str) -> bool {
     matches!(lang, "zh" | "ja" | "th" | "lo" | "my" | "km")
 }
 
-/// Locate a directory holding bundled `.ttf` fonts (if available).
+const EMBEDDED_FONTS: &[(&str, &[u8])] = &[
+    ("Montserrat-Black.ttf", include_bytes!("../../ui/assets/fonts/Montserrat-Black.ttf")),
+    ("Montserrat-ExtraBold.ttf", include_bytes!("../../ui/assets/fonts/Montserrat-ExtraBold.ttf")),
+    ("Montserrat-Bold.ttf", include_bytes!("../../ui/assets/fonts/Montserrat-Bold.ttf")),
+    ("AmaraDisplay-Bold.ttf", include_bytes!("../../ui/assets/fonts/AmaraDisplay-Bold.ttf")),
+];
+
+/// Extract the embedded Shorts TTF fonts into `%APPDATA%\AmaraSuite\fonts` once so a
+/// standalone single-file `amara-suite.exe` works on any PC without loose asset folders.
+fn ensure_embedded_fonts_dir() -> Option<PathBuf> {
+    let dst = data_dir().join("fonts");
+    if fs::create_dir_all(&dst).is_err() {
+        return None;
+    }
+    for &(file, bytes) in EMBEDDED_FONTS {
+        let p = dst.join(file);
+        let ok = fs::metadata(&p).map(|m| m.is_file() && m.len() == bytes.len() as u64).unwrap_or(false);
+        if !ok {
+            let _ = fs::write(&p, bytes);
+        }
+    }
+    if EMBEDDED_FONTS.iter().any(|(f, _)| dst.join(f).is_file()) {
+        Some(dst)
+    } else {
+        None
+    }
+}
+
+/// Locate a directory holding bundled `.ttf` fonts (extracts embedded fonts if running standalone).
 pub fn find_fonts_dir() -> Option<PathBuf> {
     let mut cands = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
@@ -91,9 +119,12 @@ pub fn find_fonts_dir() -> Option<PathBuf> {
         }
     }
     cands.push(data_dir().join("fonts"));
-    cands.into_iter().find(|d| {
+    if let Some(found) = cands.into_iter().find(|d| {
         d.is_dir() && BUNDLED_FONTS.iter().any(|(_, f)| d.join(f).is_file())
-    })
+    }) {
+        return Some(found);
+    }
+    ensure_embedded_fonts_dir()
 }
 
 /// Return caption font names installed on this machine.

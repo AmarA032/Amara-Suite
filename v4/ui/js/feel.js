@@ -1182,7 +1182,16 @@ export function upgradeSelects(root) {
 
       const opts = [];
       let hi = Math.max(0, select.selectedIndex);
+      let lastGrp = null;
       Array.from(select.options).forEach((o, idx) => {
+        const grp = o.parentElement?.tagName === "OPTGROUP" ? o.parentElement.label : null;
+        if (grp && grp !== lastGrp) {
+          lastGrp = grp;
+          const gh = document.createElement("div");
+          gh.className = "v3-select-grp";
+          gh.textContent = grp;
+          menu.appendChild(gh);
+        }
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "v3-select-opt";

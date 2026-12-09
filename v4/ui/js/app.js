@@ -854,7 +854,7 @@ function renderSettings(ws) {
           <div>
             <label class="field-label" for="set-font">${esc(tOr("set.font", "Font"))}</label>
             <select id="set-font" class="line-select" style="width:100%">
-              <option value="auto" ${(s.font_family || "auto") === "auto" ? "selected" : ""}>Automatic (Montserrat)</option>
+              <option value="auto" ${(s.font_family || "auto") === "auto" ? "selected" : ""}>${esc(tOr("set.font_auto", "Automatic ({name})", { name: "Montserrat" }))}</option>
               <option value="segoe" ${s.font_family === "segoe" ? "selected" : ""}>Segoe UI</option>
               <option value="system" ${s.font_family === "system" ? "selected" : ""}>System default</option>
             </select>
@@ -891,7 +891,7 @@ function renderSettings(ws) {
         </div>
 
         <div class="v3-toggle-stack">
-          ${toggleRowHtml("sw-uwu", "UwU mode ✧", Boolean(s.uwu))}
+          ${toggleRowHtml("sw-uwu", tOr("set.uwu", "UwU mode ✧"), Boolean(s.uwu))}
           ${toggleRowHtml("sw-ufuk", t("set.ufuk"), isUfuk)}
         </div>
 
@@ -901,9 +901,9 @@ function renderSettings(ws) {
             <div class="row-inline" style="gap:14px;margin:14px 0 12px">
               <span class="muted-text" style="font-size:0.9333rem">${esc(t("set.ufuk_shape"))}</span>
               <select id="set-shape" class="line-select" style="min-width:128px">
-                <option value="sphere" ${(s.ufuk_shape || "sphere") === "sphere" ? "selected" : ""}>Sphere</option>
-                <option value="planet" ${s.ufuk_shape === "planet" ? "selected" : ""}>Planet</option>
-                <option value="wave" ${s.ufuk_shape === "wave" ? "selected" : ""}>Wave</option>
+                <option value="sphere" ${(s.ufuk_shape || "sphere") === "sphere" ? "selected" : ""}>${esc(tOr("set.us.sphere", "Sphere"))}</option>
+                <option value="planet" ${s.ufuk_shape === "planet" ? "selected" : ""}>${esc(tOr("set.us.planet", "Planet"))}</option>
+                <option value="wave" ${s.ufuk_shape === "wave" ? "selected" : ""}>${esc(tOr("set.us.wave", "Wave"))}</option>
               </select>
             </div>
             <div class="v3-toggle-stack">
@@ -975,8 +975,8 @@ function renderSettings(ws) {
         <div class="row-inline" style="margin-top:8px;flex-wrap:wrap">
           ${!ff?.found ? `<button type="button" class="btn-primary" id="btn-ff-dl" style="padding:8px 16px">${iconSpan("download", "xs")}<span>${esc(t("dep.ff_btn"))}</span></button>` : ""}
           <button type="button" class="btn-outline" id="btn-pick-ff">${esc(t("set.ff_pick"))}</button>
-          <button type="button" class="btn-ghost" id="btn-recheck-ff">Re-check</button>
-          ${ff?.found ? `<button type="button" class="btn-ghost" id="btn-ff-url" style="font-size:0.86rem">FFmpeg 8.0.1 (GitHub)</button>` : ""}
+          <button type="button" class="btn-ghost" id="btn-recheck-ff">${esc(tOr("set.recheck", "Re-check"))}</button>
+          ${ff?.found ? `<button type="button" class="btn-ghost" id="btn-ff-url" style="font-size:0.86rem">${esc(tOr("set.ff_github", "FFmpeg 8.0.1 (GitHub)"))}</button>` : ""}
         </div>
       </div>
 

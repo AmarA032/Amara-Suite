@@ -202,8 +202,8 @@ export function renderInterpolate(ws) {
       <div class="card">
         <span class="field-label">${esc(tOr("interp.engine", "Engine"))}</span>
         <div class="segmented" data-seg-key="ip-eng">
-          <button type="button" class="seg-btn" data-ie="rife" aria-pressed="${ip.engine === "rife"}">RIFE · AI (GPU)</button>
-          <button type="button" class="seg-btn" data-ie="cpu" aria-pressed="${ip.engine === "cpu"}">Basic (CPU)</button>
+          <button type="button" class="seg-btn" data-ie="rife" aria-pressed="${ip.engine === "rife"}">${esc(tOr("interp.rife_label", "RIFE · AI (GPU)"))}</button>
+          <button type="button" class="seg-btn" data-ie="cpu" aria-pressed="${ip.engine === "cpu"}">${esc(tOr("interp.cpu_label", "Basic (CPU)"))}</button>
         </div>
         <div class="row-inline" style="justify-content:space-between">
           <span class="muted-text" style="font-size:0.9037rem">${
@@ -393,11 +393,11 @@ export function renderUpscale(ws) {
   const slot = state.jobs.upscale;
   const f = u.file;
   const looks = [
-    ["natural", "Natural", "up_general", "Balanced cleanup that keeps faces and textures looking real. A good start for most videos and photos."],
-    ["cinematic", "Cinematic", "up_general", "Smooth film-like texture with gentle sharpening and natural shadow contrast."],
-    ["anime", "Anime", "up_anime_6b", "Razor-sharp line art and clean flat color fills built for animation and illustration."],
-    ["grain", "Film grain", "up_general", "Adds subtle organic grain after upscaling so images avoid looking overly plastic."],
-    ["detail", "Detail", "up_x4plus", "Maximum micro-texture sharpness via Real-ESRGAN x4plus (heavier on GPU)."],
+    ["natural", tOr("up.p.natural", "Natural"), "up_general", tOr("up.ph.natural", "Balanced cleanup that keeps faces and textures looking real. A good start for most videos and photos.")],
+    ["cinematic", tOr("up.p.cinematic", "Cinematic"), "up_general", tOr("up.ph.cinematic", "Smooth film-like texture with gentle sharpening and natural shadow contrast.")],
+    ["anime", tOr("up.p.anime", "Anime"), "up_anime_6b", tOr("up.ph.anime", "Razor-sharp line art and clean flat color fills built for animation and illustration.")],
+    ["grain", tOr("up.p.grain", "Film grain"), "up_general", tOr("up.ph.grain", "Adds subtle organic grain after upscaling so images avoid looking overly plastic.")],
+    ["detail", tOr("up.p.detail", "Detail"), "up_x4plus", tOr("up.ph.detail", "Maximum micro-texture sharpness via Real-ESRGAN x4plus (heavier on GPU).")],
   ];
   const sizes = [
     ["2x", 2, "2x"],
@@ -423,7 +423,7 @@ export function renderUpscale(ws) {
 
       <div class="card">
         <div class="inline-seg-row">
-          <span class="inline-lbl">${esc(tOr("up.look", "Look"))}</span>
+          <span class="inline-lbl">${esc(tOr("up.preset", "Look"))}</span>
           <div class="segmented" data-seg-key="up-look">
             ${looks.map(([k, lbl]) => `<button type="button" class="seg-btn" data-ul="${k}" aria-pressed="${u.look === k}">${esc(lbl)}</button>`).join("")}
           </div>
@@ -431,7 +431,7 @@ export function renderUpscale(ws) {
         <p class="muted-text" style="margin:0 0 18px;font-size:0.9037rem">${esc(curLook[3])}</p>
 
         <div class="inline-seg-row" style="flex-wrap:wrap">
-          <span class="inline-lbl">${esc(tOr("up.size", "Size"))}</span>
+          <span class="inline-lbl">${esc(tOr("up.scale", "Size"))}</span>
           <div class="segmented" data-seg-key="up-sz">
             ${sizes.map(([k]) => `<button type="button" class="seg-btn" data-us="${k}" aria-pressed="${u.size === k}">${esc(k.replace("x", "×"))}</button>`).join("")}
           </div>
@@ -520,7 +520,7 @@ export function renderUpscale(ws) {
             </div>
             <div class="row-inline" style="gap:10px">
               ${f.kind === "video" && f.duration > 0 ? `<span class="muted-text mono" id="up-pv-ts" style="font-size:0.82rem">${esc(fmtDur(u.pvTime || 0))} / ${esc(fmtDur(f.duration))}</span>` : ""}
-              <button type="button" class="btn-outline" id="up-pv-btn" ${u.pvBusy || slot.running ? "disabled" : ""}>${iconSpan("scan-eye", "sm")}<span>${esc(u.pvBusy ? tOr("cmp.rendering", "Rendering…") : tOr("common.preview", "Preview"))}</span></button>
+              <button type="button" class="btn-outline" id="up-pv-btn" ${u.pvBusy || slot.running ? "disabled" : ""}>${iconSpan("scan-eye", "sm")}<span>${esc(u.pvBusy ? tOr("compare.rendering", "Rendering…") : tOr("common.preview", "Preview"))}</span></button>
             </div>
           </div>
           ${compareViewHtml("up-cmp", {
@@ -602,7 +602,7 @@ export function renderUpscale(ws) {
         denoise: denoiseArg,
       }))) return;
       u.pvBusy = true;
-      cmp?.setBusy(true, tOr("cmp.rendering", "Rendering preview…"));
+      cmp?.setBusy(true, tOr("compare.rendering", "Rendering preview…"));
       const btn = document.getElementById("up-pv-btn");
       if (btn) btn.disabled = true;
       sounds.click();
@@ -707,7 +707,7 @@ export function renderSubtitles(ws) {
     whisper_turbo: "547.4 MB",
   };
   const langs = [
-    ["auto", "Detect automatically"],
+    ["auto", tOr("sub.lang_auto", "Detect automatically")],
     ["tr", "Türkçe"], ["en", "English"], ["de", "Deutsch"], ["es", "Español"],
     ["fr", "Français"], ["ru", "Русский"], ["ar", "العربية"], ["ja", "日本語"],
     ["ko", "한국어"], ["zh", "中文"],
@@ -725,9 +725,9 @@ export function renderSubtitles(ws) {
         <div class="row-inline" style="justify-content:space-between">
           <span class="muted-text" style="font-size:0.9185rem">${
             inv?.whisper_cuda
-              ? esc(tOr("sub.eng.cuda", "whisper.cpp ready · NVIDIA CUDA acceleration."))
+              ? esc(tOr("sub.eng_cuda", "whisper.cpp ready · NVIDIA CUDA acceleration."))
               : inv?.whisper_cpu
-                ? esc(tOr("sub.eng.cpu", "whisper.cpp ready (CPU)."))
+                ? esc(tOr("sub.eng_cpu", "whisper.cpp ready (CPU)."))
                 : esc(t("dep.note_ask", { size: "~4.2 MB" }))
           }</span>
           ${
@@ -743,10 +743,10 @@ export function renderSubtitles(ws) {
           <div>
             <label class="field-label" for="sub-m">${esc(tOr("sub.model", "Model"))}</label>
             <select id="sub-m" class="line-select" style="width:100%">
-              <option value="whisper_base" ${s.model === "whisper_base" ? "selected" : ""}>Fast (141.1 MB)</option>
-              <option value="whisper_small" ${s.model === "whisper_small" ? "selected" : ""}>Balanced (181.3 MB)</option>
-              <option value="whisper_medium" ${s.model === "whisper_medium" ? "selected" : ""}>Accurate (514.2 MB)</option>
-              <option value="whisper_turbo" ${s.model === "whisper_turbo" ? "selected" : ""}>Large-v3 Turbo (547.4 MB)</option>
+              <option value="whisper_base" ${s.model === "whisper_base" ? "selected" : ""}>${esc(tOr("sub.m.base", "Fast ({size})", { size: "141.1 MB" }))}</option>
+              <option value="whisper_small" ${s.model === "whisper_small" ? "selected" : ""}>${esc(tOr("sub.m.small", "Balanced ({size})", { size: "181.3 MB" }))}</option>
+              <option value="whisper_medium" ${s.model === "whisper_medium" ? "selected" : ""}>${esc(tOr("sub.m.medium", "Accurate ({size})", { size: "514.2 MB" }))}</option>
+              <option value="whisper_turbo" ${s.model === "whisper_turbo" ? "selected" : ""}>${esc(tOr("sub.m.turbo", "Large-v3 Turbo ({size})", { size: "547.4 MB" }))}</option>
             </select>
           </div>
           <div>
@@ -760,7 +760,7 @@ export function renderSubtitles(ws) {
             <select id="sub-len" class="line-select" style="width:100%" ${s.outMode === "shorts" ? "disabled" : ""}>
               <option value="natural" ${s.subLen === "natural" ? "selected" : ""}>${esc(tOr("sub.len.natural", "Natural sentences"))}</option>
               <option value="short" ${s.subLen === "short" ? "selected" : ""}>${esc(tOr("sub.len.short", "Short (Reels / Shorts)"))}</option>
-              <option value="word" ${s.subLen === "word" ? "selected" : ""}>${esc(tOr("sub.len.word", "Word by word"))}</option>
+              <option value="word" ${s.subLen === "word" ? "selected" : ""}>${esc(tOr("sub.len.words", "Word by word"))}</option>
             </select>
           </div>
           <div>
@@ -816,18 +816,18 @@ export function renderSubtitles(ws) {
         ensureCapFonts();
         const cap = s.cap || (s.cap = { ...CAP_DEFAULT });
         const anims = [
-          ["pop", tOr("cap.a.pop", "Pop")],
-          ["bounce", tOr("cap.a.bounce", "Bounce")],
-          ["karaoke", tOr("cap.a.karaoke", "Karaoke")],
-          ["typewriter", tOr("cap.a.typewriter", "Typewriter")],
-          ["slide", tOr("cap.a.slide", "Slide in")],
-          ["none", tOr("cap.a.none", "Static")],
+          ["pop", tOr("cap.anim.pop", "Pop")],
+          ["bounce", tOr("cap.anim.bounce", "Bounce")],
+          ["karaoke", tOr("cap.anim.karaoke", "Karaoke")],
+          ["typewriter", tOr("cap.anim.typewriter", "Typewriter")],
+          ["slide", tOr("cap.anim.slide", "Slide in")],
+          ["none", tOr("cap.anim.none", "Static")],
         ];
         const outlines = [
-          ["none", tOr("cap.o.none", "None")],
-          ["thin", tOr("cap.o.thin", "Thin")],
-          ["thick", tOr("cap.o.thick", "Thick")],
-          ["box", tOr("cap.o.box", "Box")],
+          ["none", tOr("cap.outline.none", "None")],
+          ["thin", tOr("cap.outline.thin", "Thin")],
+          ["thick", tOr("cap.outline.thick", "Thick")],
+          ["box", tOr("cap.outline.box", "Box")],
         ];
         const flist = cachedCapFonts || ["Montserrat Black", "Montserrat ExtraBold", "Montserrat Bold", "Amara Display Bold"];
         return `
@@ -901,7 +901,7 @@ export function renderSubtitles(ws) {
             <div>
               <span class="field-label">${esc(tOr("common.preview", "Preview"))}</span>
               <div class="cap-preview-box" id="cap-pv-box">
-                ${s.capPvUrl ? `<img id="cap-pv-img" src="${esc(s.capPvUrl)}" alt="Shorts caption preview" />` : `<span class="muted-text" id="cap-pv-ph" style="font-size:0.82rem;opacity:0.7">${esc(tOr("cmp.rendering", "Rendering preview…"))}</span>`}
+                ${s.capPvUrl ? `<img id="cap-pv-img" src="${esc(s.capPvUrl)}" alt="Shorts caption preview" />` : `<span class="muted-text" id="cap-pv-ph" style="font-size:0.82rem;opacity:0.7">${esc(tOr("compare.rendering", "Rendering preview…"))}</span>`}
               </div>
             </div>
           </div>
@@ -1030,29 +1030,29 @@ export function renderVocals(ws) {
       <div class="card">
         <div class="form-grid-2" style="margin-bottom:18px">
           <div>
-            <label class="field-label" for="vc-s">Split into</label>
+            <label class="field-label" for="vc-s">${esc(tOr("voc.mode", "Split into"))}</label>
             <select id="vc-s" class="line-select" style="width:100%">
-              <option value="2" ${v.stems === "2" ? "selected" : ""}>Vocals + music</option>
-              <option value="4" ${v.stems === "4" ? "selected" : ""}>4 stems (Vocals, Drums, Bass, Other)</option>
+              <option value="2" ${v.stems === "2" ? "selected" : ""}>${esc(tOr("voc.mode.two", "Vocals + music"))}</option>
+              <option value="4" ${v.stems === "4" ? "selected" : ""}>${esc(tOr("voc.mode.four", "4 stems (Vocals, Drums, Bass, Other)"))}</option>
             </select>
           </div>
           <div>
-            <label class="field-label" for="vc-m">AI model</label>
+            <label class="field-label" for="vc-m">${esc(tOr("voc.model", "AI model"))}</label>
             <select id="vc-m" class="line-select" style="width:100%">
-              <option value="vocals" ${v.aiModel === "vocals" ? "selected" : ""}>Vocal-focused (recommended)</option>
-              <option value="instrumental" ${v.aiModel === "instrumental" ? "selected" : ""}>Instrumental HQ</option>
+              <option value="vocals" ${v.aiModel === "vocals" ? "selected" : ""}>${esc(tOr("voc.m.vocals", "Vocal-focused (recommended)"))}</option>
+              <option value="instrumental" ${v.aiModel === "instrumental" ? "selected" : ""}>${esc(tOr("voc.m.instrumental", "Instrumental HQ"))}</option>
             </select>
           </div>
           <div>
-            <label class="field-label" for="vc-w">Save</label>
+            <label class="field-label" for="vc-w">${esc(tOr("voc.stems", "Save"))}</label>
             <select id="vc-w" class="line-select" style="width:100%">
-              <option value="both" ${v.saveWhich === "both" ? "selected" : ""}>Vocals + music</option>
-              <option value="vocals" ${v.saveWhich === "vocals" ? "selected" : ""}>Vocals only</option>
-              <option value="music" ${v.saveWhich === "music" ? "selected" : ""}>Instrumental only</option>
+              <option value="both" ${v.saveWhich === "both" ? "selected" : ""}>${esc(tOr("voc.s.both", "Vocals + music"))}</option>
+              <option value="vocals" ${v.saveWhich === "vocals" ? "selected" : ""}>${esc(tOr("voc.s.vocals", "Vocals only"))}</option>
+              <option value="music" ${v.saveWhich === "music" ? "selected" : ""}>${esc(tOr("voc.s.instrumental", "Instrumental only"))}</option>
             </select>
           </div>
           <div>
-            <label class="field-label" for="vc-f">Format</label>
+            <label class="field-label" for="vc-f">${esc(tOr("voc.fmt", "Format"))}</label>
             <select id="vc-f" class="line-select" style="width:100%">
               <option value="wav" ${v.format === "wav" ? "selected" : ""}>WAV</option>
               <option value="flac" ${v.format === "flac" ? "selected" : ""}>FLAC</option>
@@ -1063,7 +1063,7 @@ export function renderVocals(ws) {
 
         ${toggleRowHtml("vc-best", tOr("voc.best", "Best quality"), v.best)}
         ${f?.has_video ? `<div style="margin-top:8px">${toggleRowHtml("vc-kar", tOr("voc.karaoke", "Also export karaoke video (original video + instrumental)"), Boolean(v.karaoke))}</div>` : ""}
-        <p class="muted-text" style="margin:8px 0 4px;font-size:0.8889rem">Cleaner split with less background hiss. A little slower on a graphics card, about twice as long on the CPU.</p>
+        <p class="muted-text" style="margin:8px 0 4px;font-size:0.8889rem">${esc(tOr("voc.best_hint", "Cleaner split with less background hiss. A little slower on a graphics card, about twice as long on the CPU."))}</p>
         <p class="muted-text" style="margin:0;font-size:0.8889rem">${esc(t("dep.note_ask", { size: v.stems === "4" ? "120.3 MB" : "63.7 MB" }))}</p>
 
         ${advDetailsHtml(
@@ -1136,12 +1136,16 @@ export function renderEnhance(ws) {
   const slot = state.jobs.enhance;
   const f = e.file;
   const cleanModes = [
-    ["denoise", "Denoise", "Removes hum, fan, keyboard and street noise at full 48 kHz bandwidth (DeepFilterNet 3)."],
-    ["dereverb", "De-reverb", "Reduces hollow room echo while keeping natural vocal tone."],
-    ["both", "Studio (both)", "Runs 48 kHz noise suppression paired with echo cleanup for studio clarity."],
+    ["denoise", tOr("enh.m.denoise", "Denoise"), tOr("enh.h.denoise", "Removes hum, fan, keyboard and street noise at full 48 kHz bandwidth (DeepFilterNet 3).")],
+    ["dereverb", tOr("enh.m.dereverb", "De-reverb"), tOr("enh.h.dereverb", "Reduces hollow room echo while keeping natural vocal tone.")],
+    ["both", tOr("enh.m.studio", "Studio (both)"), tOr("enh.h.studio", "Runs 48 kHz noise suppression paired with echo cleanup for studio clarity.")],
   ];
   const curM = cleanModes.find((x) => x[0] === e.cleanMode) || cleanModes[0];
-  const strengths = [["light", "Light"], ["balanced", "Balanced"], ["strong", "Strong"]];
+  const strengths = [
+    ["light", tOr("enh.s.light", "Light")],
+    ["balanced", tOr("enh.s.balanced", "Balanced")],
+    ["strong", tOr("enh.s.strong", "Strong")],
+  ];
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
@@ -1152,7 +1156,7 @@ export function renderEnhance(ws) {
       ${audioCardSlotHtml("enh-wf", Boolean(f))}
 
       <div class="card">
-        <span class="field-label">Cleanup mode</span>
+        <span class="field-label">${esc(tOr("enh.mode", "Cleanup mode"))}</span>
         <div class="segmented" data-seg-key="enh-cm">
           ${cleanModes.map(([k, lbl]) => `<button type="button" class="seg-btn" data-ecm="${k}" aria-pressed="${e.cleanMode === k}">${esc(lbl)}</button>`).join("")}
         </div>
@@ -1160,13 +1164,13 @@ export function renderEnhance(ws) {
 
         <div class="form-grid-2" style="margin-bottom:16px">
           <div>
-            <span class="field-label">Noise reduction</span>
+            <span class="field-label">${esc(tOr("enh.strength", "Noise reduction"))}</span>
             <div class="segmented" data-seg-key="enh-st" style="margin-bottom:0">
               ${strengths.map(([k, lbl]) => `<button type="button" class="seg-btn" data-es="${k}" aria-pressed="${e.strength === k}">${esc(lbl)}</button>`).join("")}
             </div>
           </div>
           <div>
-            <label class="field-label" for="enh-fmt">Format</label>
+            <label class="field-label" for="enh-fmt">${esc(tOr("voc.fmt", "Format"))}</label>
             <select id="enh-fmt" class="line-select" style="width:100%">
               <option value="wav" ${e.format === "wav" ? "selected" : ""}>WAV</option>
               <option value="flac" ${e.format === "flac" ? "selected" : ""}>FLAC</option>
@@ -1175,7 +1179,7 @@ export function renderEnhance(ws) {
           </div>
         </div>
 
-        ${toggleRowHtml("enh-norm", "Level loudness (podcast / YouTube standard)", e.normalize)}
+        ${toggleRowHtml("enh-norm", tOr("enh.normalize", "Level loudness (podcast / YouTube standard)"), e.normalize)}
         <p class="muted-text" style="margin:10px 0 0;font-size:0.8889rem">${esc(t("dep.note_ask", { size: e.cleanMode === "both" ? "89.4 MB" : e.cleanMode === "dereverb" ? "63.7 MB" : "25.7 MB" }))}</p>
 
         ${advDetailsHtml(
@@ -1234,10 +1238,10 @@ export function renderBgRemove(ws) {
   const slot = state.jobs.bgremove;
   const f = b.file;
   const methods = [
-    ["ai", "AI"],
-    ["green", "Green screen"],
-    ["blue", "Blue screen"],
-    ["custom", "Custom color"],
+    ["ai", tOr("bg.m.ai", "AI")],
+    ["green", tOr("bg.m.green", "Green screen")],
+    ["blue", tOr("bg.m.blue", "Blue screen")],
+    ["custom", tOr("bg.m.custom", "Custom color")],
   ];
 
   ws.innerHTML = `
@@ -1248,7 +1252,7 @@ export function renderBgRemove(ws) {
       ${f ? fileChipHtml(f, "bg-clr", slot.running) : ""}
 
       <div class="card">
-        <span class="field-label">Method</span>
+        <span class="field-label">${esc(tOr("bg.method", "Method"))}</span>
         <div class="segmented" data-seg-key="bg-meth">
           ${methods.map(([k, lbl]) => `<button type="button" class="seg-btn" data-bm="${k}" aria-pressed="${b.method === k}">${esc(lbl)}</button>`).join("")}
         </div>
@@ -1258,7 +1262,7 @@ export function renderBgRemove(ws) {
             <label class="field-label" for="bg-m">${esc(tOr("bg.quality", "AI quality (photos)"))}</label>
             <select id="bg-m" class="line-select" style="width:100%">
               <option value="silueta" ${b.model === "silueta" ? "selected" : ""}>${esc(tOr("bg.q.silueta", "Fast general (42 MB · Silueta)"))}</option>
-              <option value="modnet" ${b.model === "modnet" ? "selected" : ""}>Fast portraits (25 MB · MODNet)</option>
+              <option value="modnet" ${b.model === "modnet" ? "selected" : ""}>${esc(tOr("bg.vq.modnet", "Fast portraits (25 MB · MODNet)"))}</option>
               <option value="isnet" ${b.model === "isnet" ? "selected" : ""}>${esc(tOr("bg.q.isnet", "High detail (170 MB · IS-Net)"))}</option>
               <option value="birefnet" ${b.model === "birefnet" ? "selected" : ""}>${esc(tOr("bg.q.birefnet", "Best hair / fine edges (BiRefNet Lite · CPU)"))}</option>
             </select>
@@ -1272,7 +1276,7 @@ export function renderBgRemove(ws) {
             </select>
           </div>
           <div>
-            <label class="field-label" for="bg-bg">New background</label>
+            <label class="field-label" for="bg-bg">${esc(tOr("bg.background", "New background"))}</label>
             <select id="bg-bg" class="line-select" style="width:100%">
               <option value="transparent" ${b.bgMode === "transparent" ? "selected" : ""}>${esc(t("bg.b.transparent"))}</option>
               <option value="color" ${b.bgMode === "color" ? "selected" : ""}>${esc(t("bg.b.color"))}</option>
@@ -1280,10 +1284,10 @@ export function renderBgRemove(ws) {
             </select>
           </div>
           <div>
-            <label class="field-label" for="bg-vf">Transparent video format</label>
+            <label class="field-label" for="bg-vf">${esc(tOr("bg.vformat", "Transparent video format"))}</label>
             <select id="bg-vf" class="line-select" style="width:100%">
-              <option value="mov" ${b.vfmt === "mov" ? "selected" : ""}>MOV · ProRes 4444 (editing)</option>
-              <option value="webm" ${b.vfmt === "webm" ? "selected" : ""}>WebM · VP9 alpha (web)</option>
+              <option value="mov" ${b.vfmt === "mov" ? "selected" : ""}>${esc(tOr("bg.v.mov", "MOV · ProRes 4444 (editing)"))}</option>
+              <option value="webm" ${b.vfmt === "webm" ? "selected" : ""}>${esc(tOr("bg.v.webm", "WebM · VP9 alpha (web)"))}</option>
             </select>
           </div>
         </div>
@@ -1342,7 +1346,7 @@ export function renderBgRemove(ws) {
               <span class="field-label" style="margin:0">${esc(tOr("common.preview", "Preview"))}</span>
               <span class="muted-text" style="display:block;font-size:0.82rem;margin-top:2px;opacity:0.75">${esc(tOr("up.preview_hint", "Scroll to zoom (1×–8×), double-click to fit"))}</span>
             </div>
-            <button type="button" class="btn-outline" id="bg-try" ${b.pvBusy || slot.running ? "disabled" : ""}>${iconSpan("scan-eye", "sm")}<span>${esc(b.pvBusy ? tOr("cmp.rendering", "Rendering…") : tOr("bg.try", "Preview"))}</span></button>
+            <button type="button" class="btn-outline" id="bg-try" ${b.pvBusy || slot.running ? "disabled" : ""}>${iconSpan("scan-eye", "sm")}<span>${esc(b.pvBusy ? tOr("compare.rendering", "Rendering…") : tOr("bg.try", "Preview"))}</span></button>
           </div>
           ${compareViewHtml("bg-cmp", {
             beforeUrl: bgBefore,
@@ -1434,7 +1438,7 @@ export function renderBgRemove(ws) {
       if (!isChroma) { pvIds.push("ort", pvModel); }
       if (pvIds.length && !(await ensureDepsOrPrompt({ tool: "bgremove", explicit_ids: pvIds }))) return;
       b.pvBusy = true;
-      bgCmp?.setBusy(true, tOr("cmp.rendering", "Rendering preview…"));
+      bgCmp?.setBusy(true, tOr("compare.rendering", "Rendering preview…"));
       const btn = document.getElementById("bg-try");
       if (btn) btn.disabled = true;
       sounds.click();
@@ -1557,20 +1561,20 @@ export function renderErase(ws) {
         <div class="row-inline" style="justify-content:space-between;align-items:flex-end;gap:20px;margin-bottom:12px">
           <div class="row-inline" style="align-items:flex-end;gap:26px">
             <div class="segmented" data-seg-key="er-m" style="margin-bottom:0">
-              <button type="button" class="seg-btn" data-em="paint" aria-pressed="${er.mode === "paint"}">Brush</button>
-              <button type="button" class="seg-btn" data-em="erase" aria-pressed="${er.mode === "erase"}">Erase mask</button>
+              <button type="button" class="seg-btn" data-em="paint" aria-pressed="${er.mode === "paint"}">${esc(tOr("er.brush", "Brush"))}</button>
+              <button type="button" class="seg-btn" data-em="erase" aria-pressed="${er.mode === "erase"}">${esc(tOr("er.eraser", "Erase mask"))}</button>
             </div>
             <div>
-              <span class="field-label" style="margin-bottom:8px">Brush size</span>
+              <span class="field-label" style="margin-bottom:8px">${esc(tOr("er.brush_size", "Brush size"))}</span>
               <div class="row-inline" style="gap:10px;padding-bottom:6px">
                 <input type="range" id="er-bs" class="range-slider" min="6" max="120" value="${er.brushSize}" style="width:92px" />
                 <span class="muted-text mono" id="er-bsv" style="font-size:0.8889rem;min-width:40px">${er.brushSize} px</span>
               </div>
             </div>
             <div>
-              <label class="field-label" for="er-fmt">Image format</label>
+              <label class="field-label" for="er-fmt">${esc(tOr("up.img_fmt", "Image format"))}</label>
               <select id="er-fmt" class="line-select" style="min-width:136px">
-                <option value="same" ${er.outFmt === "same" ? "selected" : ""}>Same as source</option>
+                <option value="same" ${er.outFmt === "same" ? "selected" : ""}>${esc(tOr("conv.same", "Same as source"))}</option>
                 <option value="png" ${er.outFmt === "png" ? "selected" : ""}>PNG</option>
                 <option value="jpg" ${er.outFmt === "jpg" ? "selected" : ""}>JPG</option>
                 <option value="webp" ${er.outFmt === "webp" ? "selected" : ""}>WebP</option>
@@ -1588,19 +1592,19 @@ export function renderErase(ws) {
           ${
             f
               ? `<canvas id="erase-cv" style="border-radius:8px;cursor:crosshair;max-width:100%"></canvas>`
-              : `<span class="muted-text" style="font-size:0.9333rem">Drop a photo above to start brushing over what you want gone</span>`
+              : `<span class="muted-text" style="font-size:0.9333rem">${esc(tOr("er.canvas_hint", "Drop a photo above to start brushing over what you want gone"))}</span>`
           }
         </div>
 
         <div class="row-inline" style="justify-content:space-between;align-items:flex-end;gap:16px">
           <div>
-            <p class="muted-text" style="margin:0 0 8px;font-size:0.8741rem;max-width:340px">Left-drag to paint the area to remove, right-drag to trim the mask. Untouched pixels stay at full original resolution.</p>
+            <p class="muted-text" style="margin:0 0 8px;font-size:0.8741rem;max-width:340px">${esc(tOr("er.tip", "Left-drag to paint the area to remove, right-drag to trim the mask. Untouched pixels stay at full original resolution."))}</p>
             <p class="muted-text" style="margin:0;font-size:0.8741rem">${esc(t("dep.note_ask", { size: "198.4 MB" }))}</p>
           </div>
           ${
             lamaInstalled
-              ? `<button type="button" class="btn-ghost" data-del-model="lama" style="font-size:0.8889rem">${iconSpan("x", "xs")}<span>Delete AI models</span></button>`
-              : `<button type="button" class="btn-ghost" data-dl-model="lama" style="font-size:0.8889rem">${iconSpan("download", "xs")}<span>Download LaMa</span></button>`
+              ? `<button type="button" class="btn-ghost" data-del-model="lama" style="font-size:0.8889rem">${iconSpan("x", "xs")}<span>${esc(tOr("ai.remove", "Delete AI models"))}</span></button>`
+              : `<button type="button" class="btn-ghost" data-dl-model="lama" style="font-size:0.8889rem">${iconSpan("download", "xs")}<span>${esc(tOr("er.dl_lama", "Download LaMa"))}</span></button>`
           }
         </div>
       </div>
@@ -1621,7 +1625,7 @@ export function renderErase(ws) {
 
       <div class="page-primary-row" data-morph="primary">
         <button type="button" class="btn-primary" id="er-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(t("er.start")))}</button>
-        ${f ? `<button type="button" class="btn-outline" id="er-pv-btn" ${er.pvBusy || slot.running ? "disabled" : ""}>${iconSpan("scan-eye", "sm")}<span>${esc(er.pvBusy ? tOr("cmp.rendering", "Rendering…") : tOr("common.preview", "Preview"))}</span></button>` : ""}
+        ${f ? `<button type="button" class="btn-outline" id="er-pv-btn" ${er.pvBusy || slot.running ? "disabled" : ""}>${iconSpan("scan-eye", "sm")}<span>${esc(er.pvBusy ? tOr("compare.rendering", "Rendering…") : tOr("common.preview", "Preview"))}</span></button>` : ""}
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-erase">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -1643,7 +1647,7 @@ export function renderErase(ws) {
   document.getElementById("er-pv-clr")?.addEventListener("click", () => { er.pvAfter = ""; er.pvBefore = ""; hooks.renderPage(); });
   document.getElementById("er-pv-btn")?.addEventListener("click", async () => {
     if (!er.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
-    if (!er.strokes.length) { shakeError(ws.querySelector(".erase-inset")); showToast("Paint over the object to remove first."); return; }
+    if (!er.strokes.length) { shakeError(ws.querySelector(".erase-inset")); showToast(tOr("er.need_mask", "Paint over the object to remove first.")); return; }
     const maskUrl = buildMaskDataUrl();
     if (!maskUrl) return;
     if (!(await ensureDepsOrPrompt({ tool: "erase" }))) return;
@@ -1702,7 +1706,7 @@ export function renderErase(ws) {
 
   document.getElementById("er-go").addEventListener("click", async () => {
     if (!er.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
-    if (!er.strokes.length) { shakeError(ws.querySelector(".erase-inset")); showToast("Paint over the object to remove first."); return; }
+    if (!er.strokes.length) { shakeError(ws.querySelector(".erase-inset")); showToast(tOr("er.need_mask", "Paint over the object to remove first.")); return; }
     const maskUrl = buildMaskDataUrl();
     if (!maskUrl) return;
     if (!(await ensureDepsOrPrompt({ tool: "erase" }))) return;

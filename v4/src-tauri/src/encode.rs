@@ -192,16 +192,73 @@ fn is_text_sub(codec: &str) -> bool {
     TEXT_SUB_CODECS.iter().any(|&t| c == t)
 }
 
+const AUDIO_CONTAINERS: &[&str] = &["mp3", "ogg", "opus", "m4a", "wav", "flac", "aiff", "wma", "ac3"];
+
+pub fn is_audio_container(c: &str) -> bool {
+    AUDIO_CONTAINERS.contains(&c)
+}
+
 pub fn normalize_options(raw: &EncodeOptions, info: Option<&MediaInfo>) -> (EncodeOptions, Vec<String>) {
     let mut o = raw.clone();
     let mut notes = Vec::new();
-    if o.vcodec == "prores" && matches!(o.container.as_str(), "mp4" | "webm") {
+
+    if is_audio_container(&o.container) {
+        o.vcodec = "none".into();
+        match o.container.as_str() {
+            "mp3" => o.acodec = "mp3".into(),
+            "ogg" => {
+                if !matches!(o.acodec.as_str(), "vorbis" | "opus" | "flac") {
+                    o.acodec = "vorbis".into();
+                }
+            }
+            "opus" => o.acodec = "opus".into(),
+            "m4a" => {
+                if !matches!(o.acodec.as_str(), "aac" | "alac") {
+                    o.acodec = "aac".into();
+                }
+            }
+            "wav" | "aiff" => o.acodec = "pcm".into(),
+            "flac" => o.acodec = "flac".into(),
+            "wma" => o.acodec = "wmav2".into(),
+            "ac3" => o.acodec = "ac3".into(),
+            _ => {}
+        }
+    } else if o.vcodec == "none" {
+        o.container = match o.acodec.as_str() {
+            "mp3" => "mp3",
+            "vorbis" => "ogg",
+            "opus" => "opus",
+            "flac" => "flac",
+            "pcm" => "wav",
+            "wmav2" => "wma",
+            "ac3" => "ac3",
+            _ => "m4a",
+        }
+        .into();
+    }
+
+    if o.vcodec == "none" {
+        o.res = 0; o.width = 0; o.height = 0; o.fps = 0.0; o.rotate = 0;
+        o.brightness = 0; o.contrast = 0; o.saturation = 0;
+        o.crop = "none".into(); o.hflip = false; o.vflip = false; o.tonemap = false;
+        o.deinterlace = "off".into(); o.denoise = "off".into(); o.sharpen = "off".into();
+        o.rc = "crf".into();
+        o.sub_mode = "soft".into();
+        return (o, notes);
+    }
+
+    if matches!(o.vcodec.as_str(), "prores" | "dnxhr") && !matches!(o.container.as_str(), "mov" | "mkv") {
+        let lbl = if o.vcodec == "dnxhr" { "DNxHR" } else { "ProRes" };
         o.container = "mov".into();
-        notes.push("ProRes requires MOV/MKV — switched container to MOV.".into());
+        notes.push(format!("{lbl} requires MOV/MKV — switched container to MOV."));
     }
     if o.container == "webm" && !matches!(o.vcodec.as_str(), "vp9" | "av1") {
         o.container = "mkv".into();
         notes.push("WebM only accepts VP9/AV1 — switched container to MKV.".into());
+    }
+    if o.container == "avi" && matches!(o.vcodec.as_str(), "av1" | "vp9" | "prores" | "dnxhr") {
+        o.vcodec = "h264".into();
+        notes.push("AVI works best with H.264/MPEG-4 — switched video codec to H.264.".into());
     }
     if o.vcodec == "copy" {
         o.res = 0; o.width = 0; o.height = 0; o.fps = 0.0; o.rotate = 0;
@@ -213,10 +270,10 @@ pub fn normalize_options(raw: &EncodeOptions, info: Option<&MediaInfo>) -> (Enco
             o.sub_mode = "soft".into();
         }
     }
-    if o.acodec == "pcm" && matches!(o.container.as_str(), "mp4" | "webm") {
-        o.acodec = "aac".into();
+    if matches!(o.acodec.as_str(), "pcm" | "vorbis" | "wmav2") && matches!(o.container.as_str(), "mp4" | "webm") {
+        o.acodec = if o.container == "webm" { "opus".into() } else { "aac".into() };
     }
-    if o.container == "webm" && o.acodec != "opus" {
+    if o.container == "webm" && !matches!(o.acodec.as_str(), "opus" | "vorbis") {
         o.acodec = "opus".into();
     }
     if let Some(inf) = info {
@@ -279,11 +336,14 @@ fn pick_video_encoder(
     notes: &mut Vec<String>,
 ) -> (String, String) {
     match o.vcodec.as_str() {
+        "none" => ("none".into(), format!("Audio only ({})", o.container.to_uppercase())),
         "copy" => ("copy".into(), "Stream copy".into()),
         "prores" => {
             let p = (o.prores_profile as usize).min(4);
             ("prores_ks".into(), format!("ProRes {}", PRORES_NAMES[p]))
         }
+        "dnxhr" => ("dnxhd".into(), "Avid DNxHR HQ".into()),
+        "mpeg4" => ("mpeg4".into(), "MPEG-4 (AVI)".into()),
         "vp9" => ("libvpx-vp9".into(), "VP9 (CPU)".into()),
         "av1" => ("libsvtav1".into(), "SVT-AV1 (CPU)".into()),
         vc @ ("h264" | "hevc") => {
@@ -383,9 +443,16 @@ fn build_vcodec_args(enc: &str, o: &EncodeOptions, kbps: Option<u32>) -> Vec<Str
         let prof = o.prores_profile % 5;
         a.extend(["-profile:v".into(), prof.to_string(), "-vendor".into(), "apl0".into()]);
         pix = if prof == 4 { "yuva444p10le" } else { "yuv422p10le" };
+    } else if enc == "dnxhd" {
+        a.extend(["-profile:v".into(), "dnxhr_hq".into()]);
+        pix = "yuv422p";
+    } else if enc == "mpeg4" {
+        let qv = (((o.crf as i32) - 10).clamp(2, 24) / 2).clamp(2, 12);
+        a.extend(["-q:v".into(), qv.to_string(), "-vtag".into(), "XVID".into()]);
+        pix = "yuv420p";
     }
 
-    if enc != "prores_ks" {
+    if !matches!(enc, "prores_ks" | "dnxhd" | "mpeg4") {
         if o.rc == "crf" {
             if matches!(enc, "libx264" | "libx265" | "libsvtav1") {
                 a.extend(["-crf".into(), crf_s]);
@@ -562,6 +629,49 @@ pub fn build_encode_passes(
         None
     };
 
+    if o.vcodec == "none" {
+        let mut p1 = vec!["-i".into(), src.to_string(), "-vn".into()];
+        let ac_bin = match o.acodec.as_str() {
+            "opus" => "libopus",
+            "mp3" => "libmp3lame",
+            "vorbis" => "libvorbis",
+            "flac" => "flac",
+            "alac" => "alac",
+            "ac3" => "ac3",
+            "wmav2" => "wmav2",
+            "pcm" => if o.container == "aiff" { "pcm_s16be" } else { "pcm_s16le" },
+            "copy" => "copy",
+            _ => "aac",
+        };
+        p1.extend(["-c:a".into(), ac_bin.into()]);
+        if matches!(o.acodec.as_str(), "aac" | "opus" | "mp3" | "vorbis" | "ac3" | "wmav2") {
+            let br = if matches!(o.acodec.as_str(), "mp3" | "wmav2") {
+                o.abitrate.min(320)
+            } else {
+                o.abitrate
+            };
+            p1.extend(["-b:a".into(), format!("{}k", br.clamp(32, 640))]);
+        }
+        if o.acodec != "copy" {
+            if o.channels > 0 {
+                p1.extend(["-ac".into(), o.channels.to_string()]);
+            } else if matches!(o.acodec.as_str(), "mp3" | "wmav2") {
+                p1.extend(["-ac".into(), "2".into()]);
+            }
+            if o.samplerate > 0 {
+                p1.extend(["-ar".into(), o.samplerate.to_string()]);
+            } else if o.acodec == "opus" {
+                p1.extend(["-ar".into(), "48000".into()]);
+            }
+        }
+        if !o.metadata {
+            p1.extend(["-map_metadata:g".into(), "-1".into()]);
+        }
+        p1.extend(split_extra_flags(&o.extra));
+        p1.push(out.to_string());
+        return Ok((vec![p1], label, notes));
+    }
+
     let mut inputs = vec!["-i".into(), src.to_string()];
     let ext_exists = !o.ext_subs.trim().is_empty() && Path::new(o.ext_subs.trim()).is_file();
     let ext_soft = o.sub_mode == "soft" && ext_exists;
@@ -614,15 +724,18 @@ pub fn build_encode_passes(
         let ac_bin = match o.acodec.as_str() {
             "opus" => "libopus",
             "mp3" => "libmp3lame",
+            "vorbis" => "libvorbis",
             "flac" => "flac",
+            "alac" => "alac",
             "ac3" => "ac3",
+            "wmav2" => "wmav2",
             "pcm" => "pcm_s16le",
             "copy" => "copy",
             _ => "aac",
         };
         aargs.extend(["-c:a".into(), ac_bin.into()]);
-        if matches!(o.acodec.as_str(), "aac" | "opus" | "mp3" | "ac3") {
-            let br = if o.acodec == "mp3" { o.abitrate.min(320) } else { o.abitrate };
+        if matches!(o.acodec.as_str(), "aac" | "opus" | "mp3" | "vorbis" | "ac3" | "wmav2") {
+            let br = if matches!(o.acodec.as_str(), "mp3" | "wmav2") { o.abitrate.min(320) } else { o.abitrate };
             aargs.extend(["-b:a".into(), format!("{}k", br.clamp(32, 640))]);
         }
         if o.acodec != "copy" {
@@ -896,5 +1009,34 @@ mod tests {
         assert!(passes[0].iter().any(|x| x == "-pass"));
         assert!(passes[1].iter().any(|x| x.contains("bwdif=mode=send_frame") && x.contains("hqdn3d") && x.contains("unsharp")));
         assert!(passes[1].iter().any(|x| x == "title=My Clip"));
+    }
+
+    #[test]
+    fn builds_audio_only_ogg_and_dnxhr_passes() {
+        let ogg = EncodeOptions {
+            container: "ogg".into(),
+            vcodec: "none".into(),
+            acodec: "vorbis".into(),
+            abitrate: 192,
+            ..Default::default()
+        };
+        let (p_ogg, lbl_ogg, _) = build_encode_passes("in.mp4", "out.ogg", &ogg, None, None, None, "p").unwrap();
+        assert_eq!(p_ogg.len(), 1);
+        assert!(lbl_ogg.contains("OGG"));
+        assert!(p_ogg[0].iter().any(|x| x == "-vn"));
+        assert!(p_ogg[0].iter().any(|x| x == "libvorbis"));
+
+        let dnx = EncodeOptions {
+            container: "mp4".into(),
+            vcodec: "dnxhr".into(),
+            acodec: "pcm".into(),
+            ..Default::default()
+        };
+        let (norm, notes) = normalize_options(&dnx, None);
+        assert_eq!(norm.container, "mov");
+        assert!(!notes.is_empty());
+        let (p_dnx, lbl_dnx, _) = build_encode_passes("in.mp4", "out.mov", &dnx, None, None, None, "p").unwrap();
+        assert!(lbl_dnx.contains("DNxHR"));
+        assert!(p_dnx[0].iter().any(|x| x == "dnxhr_hq"));
     }
 }
