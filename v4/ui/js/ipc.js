@@ -145,11 +145,11 @@ export async function copyTextSafe(text) {
 const MOCK_THEMES = [
   { id: "graphite", dark: true, bg: "#18191c", side: "#141518", surface: "#1f2125", surface2: "#272a2f", border: "#353940", text: "#ebe9e4", muted: "#9d9a94", accent: "#d8394e", accent2: "#a9bccf", on_accent: "#ffffff", glow: ["#2c3036", "#35232a", "#212b35"] },
   { id: "crimson", dark: true, bg: "#060203", side: "#0c0405", surface: "#150709", surface2: "#1f0b10", border: "#3a141d", text: "#f6ecee", muted: "#9c8086", accent: "#e0193f", accent2: "#ff5c77", on_accent: "#ffffff", glow: ["#7a0c22", "#b0102f", "#2a0409"] },
-  { id: "bordo", dark: true, bg: "#080305", side: "#0e0508", surface: "#1a0910", surface2: "#260f18", border: "#45182a", text: "#f6ebe4", muted: "#a8928a", accent: "#a8173a", accent2: "#e6b35a", on_accent: "#ffffff", glow: ["#5e0f26", "#7c1a33", "#5a3a10"] },
+  { id: "bordo", dark: true, bg: "#080305", side: "#0e0508", surface: "#1a0910", surface2: "#260f18", border: "#45182a", text: "#f6ebe4", muted: "#a8928a", accent: "#d1234d", accent2: "#e6b35a", on_accent: "#ffffff", glow: ["#5e0f26", "#7c1a33", "#5a3a10"] },
   { id: "amara_dark", dark: true, bg: "#08080f", side: "#0f0f18", surface: "#15151f", surface2: "#1e1e2c", border: "#2b2b40", text: "#ecebf5", muted: "#8b8aa3", accent: "#7556f0", accent2: "#9cc0ff", on_accent: "#ffffff", glow: ["#4c1d95", "#1e3a8a", "#2e1065"] },
   { id: "ocean", dark: true, bg: "#040c14", side: "#081420", surface: "#0d1b29", surface2: "#142637", border: "#21405a", text: "#e6f4ff", muted: "#7fa4c0", accent: "#0ea5e9", accent2: "#5eead4", on_accent: "#021721", glow: ["#075985", "#115e59", "#1e3a8a"] },
   { id: "porcelain", dark: false, bg: "#f3f1ee", side: "#ebe8e4", surface: "#ffffff", surface2: "#f2f0ed", border: "#d9d4cd", text: "#141212", muted: "#6f6a66", accent: "#b3122f", accent2: "#141212", on_accent: "#ffffff", glow: ["#f6d5db", "#e7e2dc", "#fbe9d7"] },
-  { id: "uwu", dark: false, bg: "#fff0f6", side: "#ffe3ee", surface: "#ffffff", surface2: "#ffeef5", border: "#f5c3d7", text: "#4a2340", muted: "#8c5f80", accent: "#ff5fa2", accent2: "#a86bff", on_accent: "#4a2340", glow: ["#ffbcd9", "#e2cfff", "#ffd9e8"] },
+  { id: "uwu", dark: false, bg: "#fff0f6", side: "#ffe3ee", surface: "#ffffff", surface2: "#ffeef5", border: "#f5c3d7", text: "#4a2340", muted: "#8c5f80", accent: "#d12a74", accent2: "#7c3aed", on_accent: "#ffffff", glow: ["#ffbcd9", "#e2cfff", "#ffd9e8"] },
 ];
 const MOCK_UFUK = { id: "ufuk", dark: true, bg: "#000000", side: "#050506", surface: "#111113", surface2: "#1a1a1d", border: "#2a2a2e", text: "#f5f5f7", muted: "#8e8e93", accent: "#f5f5f7", accent2: "#a1a1a6", on_accent: "#000000", glow: [] };
 const MOCK_SPECIAL_THEMES = [

@@ -48,73 +48,73 @@ export function renderClicker(ws) {
       ${pageHeaderHtml("clicker")}
 
       <div class="card">
-        <span class="field-label">Target</span>
+        <span class="field-label">${esc(tOr("clk.target", "Target"))}</span>
         <div class="segmented" data-seg-key="clk-k">
-          <button type="button" class="seg-btn" data-ck="mouse" aria-pressed="${c.kind === "mouse"}">Mouse click</button>
-          <button type="button" class="seg-btn" data-ck="key" aria-pressed="${c.kind === "key"}">Keyboard key</button>
+          <button type="button" class="seg-btn" data-ck="mouse" aria-pressed="${c.kind === "mouse"}">${esc(tOr("clk.mouse", "Mouse click"))}</button>
+          <button type="button" class="seg-btn" data-ck="key" aria-pressed="${c.kind === "key"}">${esc(tOr("clk.keyboard", "Keyboard key"))}</button>
         </div>
 
         ${
           c.kind === "mouse"
             ? `<div class="segmented" data-seg-key="clk-b">
-                 <button type="button" class="seg-btn" data-cb="left" aria-pressed="${c.button === "left"}">Left click</button>
-                 <button type="button" class="seg-btn" data-cb="right" aria-pressed="${c.button === "right"}">Right click</button>
-                 <button type="button" class="seg-btn" data-cb="middle" aria-pressed="${c.button === "middle"}">Middle click</button>
+                 <button type="button" class="seg-btn" data-cb="left" aria-pressed="${c.button === "left"}">${esc(tOr("clk.left", "Left click"))}</button>
+                 <button type="button" class="seg-btn" data-cb="right" aria-pressed="${c.button === "right"}">${esc(tOr("clk.right", "Right click"))}</button>
+                 <button type="button" class="seg-btn" data-cb="middle" aria-pressed="${c.button === "middle"}">${esc(tOr("clk.middle", "Middle click"))}</button>
                </div>`
             : `<div style="margin-bottom:18px;max-width:240px">
-                 <label class="field-label" for="clk-key">Key name</label>
-                 <input type="text" id="clk-key" class="line-input mono" value="${esc(c.key)}" placeholder="space / e / enter" style="width:100%" />
+                 <label class="field-label" for="clk-key">${esc(tOr("clk.key_name", "Key name"))}</label>
+                 <input type="text" id="clk-key" class="line-input mono" value="${esc(c.key)}" placeholder="${esc(tOr("clk.key_ph", "space, enter, a, f5 …"))}" style="width:100%" />
                </div>`
         }
 
-        <div class="row-inline" style="gap:34px;margin-bottom:20px;align-items:flex-end">
+        <div class="row-inline" style="gap:34px;margin-bottom:20px;align-items:flex-end;flex-wrap:wrap">
           <div>
-            <span class="field-label">CPS (min – max)</span>
+            <span class="field-label">${esc(tOr("clk.cps", "CPS (min – max)"))}</span>
             <div class="row-inline" style="gap:10px">
-              <input type="number" id="clk-min" class="line-input mono" min="0.5" max="100" step="0.5" value="${Number(c.cpsMin).toFixed(1)}" style="width:86px" />
-              <span class="muted-text">—</span>
-              <input type="number" id="clk-max" class="line-input mono" min="0.5" max="100" step="0.5" value="${Number(c.cpsMax).toFixed(1)}" style="width:86px" />
+              <input type="number" id="clk-min" class="line-input mono" aria-label="CPS min" min="0.5" max="100" step="0.5" value="${Number(c.cpsMin).toFixed(1)}" style="width:86px" />
+              <span class="muted-text">–</span>
+              <input type="number" id="clk-max" class="line-input mono" aria-label="CPS max" min="0.5" max="100" step="0.5" value="${Number(c.cpsMax).toFixed(1)}" style="width:86px" />
             </div>
           </div>
           <div>
-            <label class="field-label" for="clk-lim">Click limit</label>
-            <input type="text" id="clk-lim" class="line-input" value="${c.limit > 0 ? c.limit : ""}" placeholder="Unlimited" style="width:116px" />
+            <label class="field-label" for="clk-lim">${esc(tOr("clk.limit", "Click limit"))}</label>
+            <input type="text" id="clk-lim" class="line-input" value="${c.limit > 0 ? c.limit : ""}" placeholder="${esc(tOr("clk.unlimited", "Unlimited"))}" style="width:116px" />
           </div>
         </div>
 
         <div class="row-inline" style="gap:18px;margin-bottom:16px">
-          <span class="muted-text" style="font-size:0.9185rem">Jitter (random variation)</span>
-          <input type="range" id="clk-jit" class="range-slider" min="0" max="150" value="${c.jitterMs}" style="flex:1" />
+          <span class="muted-text" style="font-size:0.9185rem">${esc(tOr("clk.jitter", "Jitter (random variation)"))}</span>
+          <input type="range" id="clk-jit" class="range-slider" aria-label="${esc(tOr("clk.jitter", "Jitter (random variation)"))}" min="0" max="150" value="${c.jitterMs}" style="flex:1" />
           <span class="muted-text mono" id="clk-jitv" style="font-size:0.9037rem;min-width:44px;text-align:right">${c.jitterMs} ms</span>
         </div>
 
-        ${toggleRowHtml("clk-d3", "Wait 3 seconds before starting", c.delay3s)}
+        ${toggleRowHtml("clk-d3", tOr("clk.delay", "Wait 3 seconds before starting"), c.delay3s)}
       </div>
 
       <div class="v3-big-num" id="clk-big">${c.countdown > 0 ? c.countdown : c.count.toLocaleString()}</div>
       <p class="muted-text" id="clk-status" style="text-align:center;margin:0 0 22px;font-size:0.9259rem">
-        ${
+        ${esc(
           c.running
             ? c.countdown > 0
-              ? `Starting in ${c.countdown}…`
-              : `Running · press ${hk} to stop`
-            : `Global hotkey: ${hk} to start / stop (even when the app is in the background)`
-        }
+              ? tOr("clk.starting", "Starting in {n}…", { n: c.countdown })
+              : tOr("clk.running", "Running · press {key} to stop", { key: hk })
+            : tOr("clk.hotkey", "Global hotkey: {key} to start / stop (even when the app is in the background)", { key: hk })
+        )}
       </p>
 
       <div class="page-primary-row" data-morph="primary">
         <button type="button" class="${c.running ? "btn-danger" : "btn-primary"}" id="clk-go">
-          ${c.running ? esc(tOr("clk.stop", "Stop")) : `▸ ${esc(primaryLabel(tOr("clk.start", "Start")))}`}
+          ${c.running ? `${iconSpan("pause", "sm")}<span>${esc(tOr("clk.stop", "Stop"))}</span>` : `${iconSpan("play", "sm")}<span>${esc(primaryLabel(tOr("clk.start", "Start")))}</span>`}
         </button>
       </div>
 
       <p style="color:var(--warning);font-size:0.8741rem;margin:16px 0 4px">
-        Careful: misuse in games can get your account banned. Only use it where it's allowed, with human-like settings (jitter on, reasonable CPS).
+        ${esc(tOr("clk.warn", "Careful: misuse in games can get your account banned. Only use it where it's allowed, with human-like settings (jitter on, reasonable CPS)."))}
       </p>
 
       <details class="v3-details log-details">
         <summary><span>${esc(t("log.title"))}</span>${iconSpan("chevron-down", "xs det-chev")}</summary>
-        <pre class="log-box">Ready · Native Win32 SendInput + ${hk} global hotkey active.</pre>
+        <pre class="log-box">${esc(tOr("clk.ready", "Ready · Native Win32 SendInput + {key} global hotkey active.", { key: hk }))}</pre>
       </details>
     </div>
   `;
@@ -171,10 +171,10 @@ function tickPomo() {
     if (p.phase === "work") {
       p.doneCount += 1;
       setPomoPhase(p.doneCount % goal === 0 ? "long" : "short", true);
-      showToast("Focus session complete — take a break!");
+      showToast(tOr("pomo.n.short_title", "Short break!"));
     } else {
       setPomoPhase("work", true);
-      showToast("Break over — back to focus!");
+      showToast(tOr("pomo.n.work_title", "Back to focus!"));
     }
     if (state.activePage === "pomodoro") hooks.renderPage();
     return;
@@ -197,7 +197,8 @@ export function renderPomodoro(ws) {
   const C = 2 * Math.PI * 102;
   const frac = p.totalSec > 0 ? p.leftSec / p.totalSec : 1;
   const ringCol = p.phase === "work" ? "#f26b7a" : p.phase === "short" ? "#4ade80" : "#60a5fa";
-  const phaseLbl = p.phase === "work" ? "FOCUS" : p.phase === "short" ? "SHORT BREAK" : "LONG BREAK";
+  const phaseLbl = (p.phase === "work" ? tOr("pomo.work", "Focus") : p.phase === "short" ? tOr("pomo.short", "Short break") : tOr("pomo.long", "Long break")).toLocaleUpperCase();
+  const minUnit = tOr("pomo.min", "min");
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
@@ -206,7 +207,7 @@ export function renderPomodoro(ws) {
       <div class="two-col-32">
         <div class="card" style="display:flex;flex-direction:column;align-items:center;justify-content:center;padding:30px 24px">
           <div style="position:relative;width:232px;height:232px;display:grid;place-items:center;margin-bottom:24px">
-            <svg viewBox="0 0 232 232" width="232" height="232" style="transform:rotate(-90deg)">
+            <svg viewBox="0 0 232 232" width="232" height="232" style="transform:rotate(-90deg)" aria-hidden="true">
               <circle cx="116" cy="116" r="102" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="3" />
               <circle id="pm-arc" cx="116" cy="116" r="102" fill="none" stroke="${ringCol}" stroke-width="3.2"
                 stroke-linecap="round" stroke-dasharray="${C.toFixed(2)}" stroke-dashoffset="${(C * (1 - frac)).toFixed(2)}"
@@ -214,54 +215,54 @@ export function renderPomodoro(ws) {
             </svg>
             <div style="position:absolute;text-align:center">
               <div id="pm-time" style="font-size:3.1111rem;font-weight:300;letter-spacing:0.02em;line-height:1.05">${pomoFmt(p.leftSec)}</div>
-              <div style="font-size:0.8148rem;font-weight:500;letter-spacing:0.22em;color:${ringCol};margin-top:6px">${phaseLbl}</div>
+              <div style="font-size:0.8148rem;font-weight:500;letter-spacing:0.16em;color:${ringCol};margin-top:6px">${esc(phaseLbl)}</div>
             </div>
           </div>
 
           <div class="segmented" data-seg-key="pm-ph" style="margin-bottom:18px;border-bottom:0">
-            <button type="button" class="seg-btn" data-pp="work" aria-pressed="${p.phase === "work"}">Focus</button>
-            <button type="button" class="seg-btn" data-pp="short" aria-pressed="${p.phase === "short"}">Short break</button>
-            <button type="button" class="seg-btn" data-pp="long" aria-pressed="${p.phase === "long"}">Long break</button>
+            <button type="button" class="seg-btn" data-pp="work" aria-pressed="${p.phase === "work"}">${esc(tOr("pomo.work", "Focus"))}</button>
+            <button type="button" class="seg-btn" data-pp="short" aria-pressed="${p.phase === "short"}">${esc(tOr("pomo.short", "Short break"))}</button>
+            <button type="button" class="seg-btn" data-pp="long" aria-pressed="${p.phase === "long"}">${esc(tOr("pomo.long", "Long break"))}</button>
           </div>
 
-          <div class="row-inline" style="gap:12px">
+          <div class="row-inline" style="gap:12px;flex-wrap:wrap;justify-content:center">
             <button type="button" class="btn-primary" id="pm-go" style="min-width:136px" data-morph="primary">
-              ${p.running ? "❚❚ Pause" : `▸ ${esc(primaryLabel("Start"))}`}
+              ${p.running ? `${iconSpan("pause", "sm")}<span>${esc(tOr("pomo.pause", "Pause"))}</span>` : `${iconSpan("play", "sm")}<span>${esc(primaryLabel(tOr("pomo.start", "Start")))}</span>`}
             </button>
             <button type="button" class="btn-outline" id="pm-rst" style="min-width:118px;padding:10px 18px">
-              ${iconSpan("rotate-ccw", "sm")}<span>Reset</span>
+              ${iconSpan("rotate-ccw", "sm")}<span>${esc(tOr("pomo.reset", "Reset"))}</span>
             </button>
-            <button type="button" class="btn-ghost" id="pm-skip">${iconSpan("chevrons-right", "xs")}<span>Skip</span></button>
+            <button type="button" class="btn-ghost" id="pm-skip">${iconSpan("chevrons-right", "xs")}<span>${esc(tOr("pomo.skip", "Skip"))}</span></button>
           </div>
 
           <div class="pomo-dots">
             ${Array.from({ length: goal }, (_, i) => `<span class="pomo-dot ${i < (p.doneCount % goal) || (p.doneCount > 0 && p.doneCount % goal === 0) ? "is-done" : ""}"></span>`).join("")}
           </div>
-          <p class="muted-text" style="margin:8px 0 0;font-size:0.8889rem">${p.doneCount} pomodoro${p.doneCount === 1 ? "" : "s"} completed</p>
+          <p class="muted-text" style="margin:8px 0 0;font-size:0.8889rem">${esc(tOr("pomo.done", "{n} pomodoros completed", { n: p.doneCount }))}</p>
         </div>
 
         <div class="card">
-          <h2 class="section-title">Duration</h2>
+          <h2 class="section-title">${esc(tOr("pomo.duration", "Duration"))}</h2>
           <div class="segmented" data-seg-key="pm-dur">
-            ${[15, 25, 50].map((m) => `<button type="button" class="seg-btn" data-pm="${m}" aria-pressed="${workMin === m}">${m} min</button>`).join("")}
+            ${[15, 25, 50].map((m) => `<button type="button" class="seg-btn" data-pm="${m}" aria-pressed="${workMin === m}">${m} ${esc(minUnit)}</button>`).join("")}
           </div>
 
           <div class="row-inline" style="gap:16px;margin-bottom:16px">
-            <span class="muted-text" style="font-size:0.9185rem;min-width:108px">Custom duration</span>
+            <label for="pm-cust" class="muted-text" style="font-size:0.9185rem;min-width:108px">${esc(tOr("pomo.custom", "Custom duration"))}</label>
             <input type="number" id="pm-cust" class="line-input mono" min="1" max="120" value="${workMin}" style="width:94px" />
           </div>
           <div class="row-inline" style="gap:16px;margin-bottom:26px">
-            <span class="muted-text" style="font-size:0.9185rem;min-width:108px">Until long break</span>
+            <label for="pm-goal" class="muted-text" style="font-size:0.9185rem;min-width:108px">${esc(tOr("pomo.goal", "Until long break"))}</label>
             <input type="number" id="pm-goal" class="line-input mono" min="1" max="8" value="${goal}" style="width:72px" />
           </div>
 
-          <h2 class="section-title">Alert sound</h2>
+          <h2 class="section-title">${esc(tOr("pomo.sound", "Alert sound"))}</h2>
           <div class="segmented" data-seg-key="pm-snd">
-            <button type="button" class="seg-btn" data-ps="default" aria-pressed="${(p.soundMode || "default") === "default"}">Default</button>
-            <button type="button" class="seg-btn" data-ps="custom" aria-pressed="${p.soundMode === "custom"}">My own file</button>
-            <button type="button" class="seg-btn" data-ps="off" aria-pressed="${p.soundMode === "off"}">Off</button>
+            <button type="button" class="seg-btn" data-ps="default" aria-pressed="${(p.soundMode || "default") === "default"}">${esc(tOr("pomo.s.default", "Default"))}</button>
+            <button type="button" class="seg-btn" data-ps="custom" aria-pressed="${p.soundMode === "custom"}">${esc(tOr("pomo.s.file", "My own file"))}</button>
+            <button type="button" class="seg-btn" data-ps="off" aria-pressed="${p.soundMode === "off"}">${esc(tOr("pomo.s.off", "Off"))}</button>
           </div>
-          <button type="button" class="btn-outline" id="pm-test" style="width:100%;padding:9px 14px">${iconSpan("play", "sm")}<span>Test sound</span></button>
+          <button type="button" class="btn-outline" id="pm-test" style="width:100%;padding:9px 14px">${iconSpan("play", "sm")}<span>${esc(tOr("pomo.test", "Test sound"))}</span></button>
         </div>
       </div>
     </div>
@@ -444,7 +445,7 @@ export function renderCalculator(ws) {
 
         <div class="card" style="display:flex;flex-direction:column">
           <div class="row-inline" style="justify-content:space-between;margin-bottom:10px">
-            <h2 class="section-title" style="margin:0">History</h2>
+            <h2 class="section-title" style="margin:0">${esc(tOr("calc.history", "History"))}</h2>
             <button type="button" class="btn-ghost" id="calc-hclr" style="font-size:0.8889rem">${esc(t("common.clear"))}</button>
           </div>
           <div style="flex:1;overflow-y:auto;max-height:360px">
@@ -503,19 +504,19 @@ export function renderDrive(ws) {
 
       <div class="card">
         <div style="margin-bottom:22px">
-          <label class="field-label" for="drv-in">${esc(tOr("drive.input", "Share link"))}</label>
+          <label class="field-label" for="drv-in">${esc(tOr("drive.share", "Share link"))}</label>
           <input type="text" id="drv-in" class="line-input" value="${esc(d.input)}"
             placeholder="https://drive.google.com/file/d/…/view?usp=sharing" style="width:100%" autocomplete="off" />
         </div>
         <div>
-          <label class="field-label" for="drv-out">${esc(tOr("drive.output", "Direct download link"))}</label>
+          <label class="field-label" for="drv-out">${esc(tOr("drive.direct", "Direct download link"))}</label>
           <input type="text" id="drv-out" class="line-input mono" value="${esc(out)}" readonly
-            placeholder="${esc(tOr("drive.out_ph", "Appears here automatically…"))}" style="width:100%" />
+            placeholder="${esc(tOr("drive.auto", "Appears here automatically…"))}" style="width:100%" />
         </div>
       </div>
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="drv-copy" ${!out ? "disabled" : ""}>${esc(primaryLabel(tOr("qr.copy", "Copy")))}</button>
+        <button type="button" class="btn-primary" id="drv-copy" ${!out ? "disabled" : ""}>${esc(primaryLabel(tOr("drive.copy", "Copy")))}</button>
       </div>
     </div>
   `;
@@ -532,7 +533,7 @@ export function renderDrive(ws) {
     if (!d.output) { shakeError(document.getElementById("drv-in")); return; }
     await copyTextSafe(d.output);
     sounds.success();
-    showToast("Direct link copied!");
+    showToast(tOr("drive.copied", "Direct link copied!"));
   });
 }
 

@@ -351,11 +351,13 @@ export function dropZoneHtml({
   exts = "MP4, MKV, MOV, WEBM, AVI +14",
   pickFolderId = "",
   slim = false,
+  slimText = "",
 }) {
   if (slim) {
+    const label = slimText || (multiple ? tOr("drop.swap_multi", "Drop other files or click to replace") : tOr("drop.swap", "Drop another file here or click to swap"));
     return `
-      <div class="drop-zone compact" id="${esc(id)}" data-morph="drop" tabindex="0" role="button">
-        <span>${esc(multiple ? tOr("drop.swap_multi", "Drop other files or click to replace") : tOr("drop.swap", "Drop another file here or click to swap"))}</span>
+      <div class="drop-zone compact" id="${esc(id)}" data-morph="drop" tabindex="0" role="button" aria-label="${esc(label)}">
+        <span>${esc(label)}</span>
       </div>`;
   }
   const title = multiple
@@ -367,7 +369,7 @@ export function dropZoneHtml({
     : "";
 
   return `
-    <div class="drop-zone is-glass-drop ${demo ? "has-demo" : "is-centered"}" id="${esc(id)}" data-morph="drop" data-glass-box="1" tabindex="0" role="button">
+    <div class="drop-zone is-glass-drop ${demo ? "has-demo" : "is-centered"}" id="${esc(id)}" data-morph="drop" data-glass-box="1" tabindex="0" role="button" aria-label="${esc(`${title} (${orClick})`)}">
       ${demo ? `<canvas class="drop-demo-cv" data-demo="${esc(demo)}" data-w="222" data-h="116" aria-hidden="true"></canvas>` : ""}
       <div class="drop-copy">
         <span class="drop-title">${esc(title)}</span>
@@ -393,10 +395,11 @@ export function fileChipHtml(info, clearId, disabled = false) {
 
 /** Exact LEFT-aligned v3 Toggle switch row (`[●  ] Label`). */
 export function toggleRowHtml(id, labelText, checked, { extraStyle = "" } = {}) {
+  const lblId = `${id}-lbl`;
   return `
     <label class="v3-toggle-row" ${extraStyle ? `style="${extraStyle}"` : ""}>
-      <button type="button" class="switch" id="${esc(id)}" role="switch" aria-checked="${Boolean(checked)}"></button>
-      <span class="v3-toggle-label">${esc(labelText)}</span>
+      <button type="button" class="switch" id="${esc(id)}" role="switch" aria-checked="${Boolean(checked)}" aria-labelledby="${esc(lblId)}"></button>
+      <span class="v3-toggle-label" id="${esc(lblId)}">${esc(labelText)}</span>
     </label>`;
 }
 

@@ -1162,13 +1162,26 @@ export function upgradeSelects(root) {
 
     if (select.id) {
       const lbl = root.querySelector(`label[for="${CSS.escape(select.id)}"]`);
-      if (lbl && !lbl.dataset.v3LblBound) {
-        lbl.dataset.v3LblBound = "1";
-        lbl.addEventListener("click", (ev) => {
-          ev.preventDefault();
-          if (!trigger.disabled) { trigger.focus(); trigger.click(); }
-        });
+      if (lbl) {
+        if (!lbl.id) lbl.id = `${select.id}-lbl`;
+        trigger.setAttribute("aria-labelledby", lbl.id);
+        if (!lbl.dataset.v3LblBound) {
+          lbl.dataset.v3LblBound = "1";
+          lbl.addEventListener("click", (ev) => {
+            ev.preventDefault();
+            if (!trigger.disabled) { trigger.focus(); trigger.click(); }
+          });
+        }
       }
+    }
+    if (!trigger.hasAttribute("aria-labelledby")) {
+      const fallbackLbl =
+        select.getAttribute("aria-label") ||
+        select.title ||
+        wrap.previousElementSibling?.textContent?.trim() ||
+        select.options[select.selectedIndex]?.textContent?.trim() ||
+        "";
+      if (fallbackLbl) trigger.setAttribute("aria-label", fallbackLbl);
     }
 
     const openMenu = () => {

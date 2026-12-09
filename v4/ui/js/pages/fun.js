@@ -82,11 +82,11 @@ function loveHash(a, b) {
 }
 
 function loveVerdict(pct) {
-  if (pct >= 90) return "Made for each other — sparks everywhere.";
-  if (pct >= 75) return "Strong chemistry and natural harmony.";
-  if (pct >= 55) return "Good match with plenty of fun potential.";
-  if (pct >= 35) return "Different vibes — opposites can still attract.";
-  return "Better as great friends (or chaotic rivals).";
+  if (pct >= 90) return tOr("love.l5", "Made for each other, sparks everywhere.");
+  if (pct >= 75) return tOr("love.l4", "Strong chemistry and natural harmony.");
+  if (pct >= 55) return tOr("love.l3", "Good match with plenty of fun potential.");
+  if (pct >= 35) return tOr("love.l2", "Different vibes, opposites can still attract.");
+  return tOr("love.l1", "Better as great friends.");
 }
 
 export function renderLove(ws) {
@@ -98,11 +98,11 @@ export function renderLove(ws) {
 
       <div class="card">
         <div class="love-input-row">
-          <input type="text" id="lv-a" class="line-input" value="${esc(lv.a)}" placeholder="${esc(tOr("love.a_ph", "Your name"))}" autocomplete="off" />
+          <input type="text" id="lv-a" class="line-input" aria-label="${esc(tOr("love.you", "Your name"))}" value="${esc(lv.a)}" placeholder="${esc(tOr("love.you", "Your name"))}" autocomplete="off" />
           <svg class="love-heart-badge" width="22" height="22" viewBox="0 0 24 24" fill="#ff5d9e" aria-hidden="true">
             <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
           </svg>
-          <input type="text" id="lv-b" class="line-input" value="${esc(lv.b)}" placeholder="${esc(tOr("love.b_ph", "Their name"))}" autocomplete="off" />
+          <input type="text" id="lv-b" class="line-input" aria-label="${esc(tOr("love.them", "Their name"))}" value="${esc(lv.b)}" placeholder="${esc(tOr("love.them", "Their name"))}" autocomplete="off" />
         </div>
         <div style="text-align:center">
           <button type="button" class="btn-primary" id="lv-go" data-morph="primary">${esc(primaryLabel(tOr("love.calc", "Calculate")))}</button>
@@ -245,15 +245,15 @@ export function renderCoin(ws) {
       ${pageHeaderHtml("coin")}
 
       <div class="card" style="display:flex;flex-direction:column;align-items:center;padding:34px 24px 22px">
-        <canvas id="coin-cv" style="width:320px;height:280px;cursor:pointer"></canvas>
+        <canvas id="coin-cv" style="width:320px;max-width:100%;height:280px;cursor:pointer"></canvas>
         <p class="muted-text" id="coin-st" style="margin:6px 0 0;font-size:0.9185rem">
-          Heads: ${cn.heads} · Tails: ${cn.tails}
+          ${esc(tOr("coin.stats", "Heads: {h} · Tails: {t}", { h: cn.heads, t: cn.tails }))}
         </p>
       </div>
 
       <div class="page-primary-row" data-morph="primary">
         <button type="button" class="btn-primary" id="coin-go" ${cn.flipping ? "disabled" : ""}>${esc(primaryLabel(tOr("coin.flip", "Flip")))}</button>
-        ${cn.heads + cn.tails > 0 ? `<button type="button" class="btn-ghost" id="coin-rst">Reset</button>` : ""}
+        ${cn.heads + cn.tails > 0 ? `<button type="button" class="btn-ghost" id="coin-rst">${esc(tOr("pomo.reset", "Reset"))}</button>` : ""}
       </div>
     </div>
   `;
@@ -328,35 +328,35 @@ export function renderRandom(ws) {
       ${pageHeaderHtml("random")}
 
       <div class="card">
-        <h2 class="section-title">Random number</h2>
-        <div class="row-inline" style="gap:24px;margin-bottom:16px">
+        <h2 class="section-title">${esc(tOr("rnd.number", "Random number"))}</h2>
+        <div class="row-inline" style="gap:24px;margin-bottom:16px;flex-wrap:wrap">
           <div class="row-inline" style="gap:10px">
-            <span class="muted-text" style="font-size:0.9185rem">Min</span>
+            <label for="rn-min" class="muted-text" style="font-size:0.9185rem">${esc(tOr("rnd.min", "Min"))}</label>
             <input type="number" id="rn-min" class="line-input mono" value="${r.min}" style="width:108px" />
           </div>
           <div class="row-inline" style="gap:10px">
-            <span class="muted-text" style="font-size:0.9185rem">Max</span>
+            <label for="rn-max" class="muted-text" style="font-size:0.9185rem">${esc(tOr("rnd.max", "Max"))}</label>
             <input type="number" id="rn-max" class="line-input mono" value="${r.max}" style="width:108px" />
           </div>
           <div class="row-inline" style="gap:10px">
-            <span class="muted-text" style="font-size:0.9185rem">Count</span>
+            <label for="rn-cnt" class="muted-text" style="font-size:0.9185rem">${esc(tOr("rnd.count", "Count"))}</label>
             <input type="number" id="rn-cnt" class="line-input mono" min="1" max="50" value="${r.count}" style="width:74px" />
           </div>
         </div>
 
-        ${toggleRowHtml("rn-nr", "No repeats", r.noRepeat)}
+        ${toggleRowHtml("rn-nr", tOr("rnd.unique", "No repeats"), r.noRepeat)}
 
         <div class="v3-big-num" id="rn-out" style="font-size:${r.result.length > 16 ? "24px" : "44px"};min-height:56px;margin:20px 0 22px">
-          ${esc(r.result)}
+          ${esc(r.result === "—" ? "–" : r.result)}
         </div>
 
-        <button type="button" class="btn-primary" id="rn-go" data-morph="primary">${esc(primaryLabel("Generate"))}</button>
+        <button type="button" class="btn-primary" id="rn-go" data-morph="primary">${esc(primaryLabel(tOr("rnd.generate", "Generate")))}</button>
       </div>
 
       <div class="card">
-        <h2 class="section-title">Dice</h2>
+        <h2 class="section-title">${esc(tOr("rnd.dice", "Dice"))}</h2>
         <div class="inline-seg-row">
-          <span class="inline-lbl">Number of dice</span>
+          <span class="inline-lbl">${esc(tOr("rnd.dice_count", "Number of dice"))}</span>
           <div class="segmented" data-seg-key="rn-dc">
             ${[1, 2, 3, 4, 5, 6].map((n) => `<button type="button" class="seg-btn" data-dc="${n}" aria-pressed="${r.diceCount === n}">${n}</button>`).join("")}
           </div>
@@ -366,7 +366,7 @@ export function renderRandom(ws) {
           ${r.dice.slice(0, r.diceCount).map((f) => dieSvg(f)).join("")}
         </div>
 
-        <button type="button" class="btn-primary" id="rn-roll">${esc(primaryLabel("Roll"))}</button>
+        <button type="button" class="btn-primary" id="rn-roll">${esc(primaryLabel(tOr("rnd.roll", "Roll")))}</button>
       </div>
     </div>
   `;
@@ -556,24 +556,24 @@ export function renderWheel(ws) {
         <div class="card" style="display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 20px">
           <canvas id="wheel-cv" style="width:370px;height:370px;max-width:100%;cursor:pointer"></canvas>
           <p id="wh-win" style="margin:12px 0 0;font-size:${w.winner ? "22px" : "12.6px"};font-family:${w.winner ? "var(--f-display)" : "var(--f-body)"};color:${w.winner ? "var(--text)" : "var(--muted)"}">
-            ${w.winner ? esc(w.winner) : "Spin the wheel to pick one"}
+            ${w.winner ? esc(w.winner) : esc(tOr("wheel.ready", "Spin the wheel to pick one"))}
           </p>
         </div>
 
         <div class="card" style="display:flex;flex-direction:column">
-          <h2 class="section-title">Names</h2>
-          <textarea id="wh-txt" style="flex:1;min-height:270px;width:100%;background:rgba(255,255,255,0.025);border:1px solid var(--line);border-radius:10px;padding:12px;color:var(--text);font-size:0.9481rem;line-height:1.55;resize:none;outline:none">${esc(w.text)}</textarea>
-          <p class="muted-text" id="wh-cnt" style="margin:12px 0 10px;font-size:0.8889rem">${names.length} on the wheel</p>
-          ${toggleRowHtml("wh-rm", "Remove the winner after each spin", w.removeWin)}
+          <label for="wh-txt" class="section-title" style="display:block">${esc(tOr("wheel.names", "Names"))}</label>
+          <textarea id="wh-txt" placeholder="${esc(tOr("wheel.placeholder", "One per line"))}" style="flex:1;min-height:270px;width:100%;background:rgba(255,255,255,0.025);border:1px solid var(--line);border-radius:var(--r-md, 10px);padding:12px;color:var(--text);font-size:0.9481rem;line-height:1.55;resize:none">${esc(w.text)}</textarea>
+          <p class="muted-text" id="wh-cnt" style="margin:12px 0 10px;font-size:0.8889rem">${esc(tOr("wheel.count", "{n} on the wheel", { n: names.length }))}</p>
+          ${toggleRowHtml("wh-rm", tOr("wheel.remove", "Remove the winner after each spin"), w.removeWin)}
           <div style="margin-top:10px">
-            <button type="button" class="btn-ghost" id="wh-shuf" style="padding-inline-start:2px">${iconSpan("dices", "sm")}<span>Shuffle</span></button>
+            <button type="button" class="btn-ghost" id="wh-shuf" style="padding-inline-start:2px">${iconSpan("dices", "sm")}<span>${esc(tOr("wheel.shuffle", "Shuffle"))}</span></button>
           </div>
         </div>
       </div>
 
       <div class="page-primary-row" style="margin-top:18px" data-morph="primary">
-        <button type="button" class="btn-primary" id="wh-spin" ${w.spinning ? "disabled" : ""}>${esc(primaryLabel("Spin"))}</button>
-        <button type="button" class="btn-outline" id="wh-rst">Start over</button>
+        <button type="button" class="btn-primary" id="wh-spin" ${w.spinning ? "disabled" : ""}>${esc(primaryLabel(tOr("wheel.spin", "Spin")))}</button>
+        <button type="button" class="btn-outline" id="wh-rst">${esc(tOr("wheel.reset", "Start over"))}</button>
       </div>
     </div>
   `;
@@ -650,7 +650,7 @@ export function renderWheel(ws) {
   document.getElementById("wh-txt").addEventListener("input", (e) => {
     w.text = e.target.value;
     const cur = getWheelNames();
-    document.getElementById("wh-cnt").textContent = `${cur.length} on the wheel`;
+    document.getElementById("wh-cnt").textContent = tOr("wheel.count", "{n} on the wheel", { n: cur.length });
     drawWheelCanvas(cv, cur, w.rotation, 0);
   });
 }
@@ -688,48 +688,51 @@ export function renderMines(ws) {
       ${pageHeaderHtml("mines")}
 
       <div class="card" style="padding:18px 26px">
-        <div class="row-inline" style="justify-content:space-between;margin-bottom:10px">
+        <div class="row-inline" style="justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:10px">
           <div class="inline-seg-row" style="margin-bottom:0">
-            <span class="inline-lbl">Difficulty</span>
+            <span class="inline-lbl">${esc(tOr("mines.level", "Difficulty"))}</span>
             <div class="segmented" data-seg-key="mn-d">
-              ${[["easy", "Easy"], ["medium", "Medium"], ["hard", "Hard"], ["custom", "Custom"]].map(([k, lbl]) => `
-                <button type="button" class="seg-btn" data-md="${k}" aria-pressed="${m.diff === k}">${lbl}</button>`).join("")}
+              ${[["easy", tOr("mines.easy", "Easy")], ["medium", tOr("mines.medium", "Medium")], ["hard", tOr("mines.hard", "Hard")], ["custom", tOr("mines.custom", "Custom")]].map(([k, lbl]) => `
+                <button type="button" class="seg-btn" data-md="${k}" aria-pressed="${m.diff === k}">${esc(lbl)}</button>`).join("")}
             </div>
           </div>
-          <button type="button" class="btn-ghost" id="mn-new">${iconSpan("rotate-ccw", "sm")}<span>New game</span></button>
+          <button type="button" class="btn-ghost" id="mn-new">${iconSpan("rotate-ccw", "sm")}<span>${esc(tOr("mines.new", "New game"))}</span></button>
         </div>
 
         ${
           m.diff === "custom"
-            ? `<div class="row-inline" style="gap:16px;margin:8px 0 10px">
-                 <span class="muted-text" style="font-size:0.8889rem">Rows <input type="number" id="mn-r" class="line-input mono" min="5" max="20" value="${m.rows}" style="width:48px" /></span>
-                 <span class="muted-text" style="font-size:0.8889rem">Cols <input type="number" id="mn-c" class="line-input mono" min="5" max="24" value="${m.cols}" style="width:48px" /></span>
-                 <span class="muted-text" style="font-size:0.8889rem">Mines <input type="number" id="mn-m" class="line-input mono" min="1" max="120" value="${m.total}" style="width:54px" /></span>
+            ? `<div class="row-inline" style="gap:16px;margin:8px 0 10px;flex-wrap:wrap">
+                 <label for="mn-r" class="muted-text" style="font-size:0.8889rem">${esc(tOr("mines.height", "Rows"))} <input type="number" id="mn-r" class="line-input mono" min="5" max="20" value="${m.rows}" style="width:48px" /></label>
+                 <label for="mn-c" class="muted-text" style="font-size:0.8889rem">${esc(tOr("mines.width", "Cols"))} <input type="number" id="mn-c" class="line-input mono" min="5" max="24" value="${m.cols}" style="width:48px" /></label>
+                 <label for="mn-m" class="muted-text" style="font-size:0.8889rem">${esc(tOr("mines.count", "Mines"))} <input type="number" id="mn-m" class="line-input mono" min="1" max="120" value="${m.total}" style="width:54px" /></label>
                </div>`
             : ""
         }
 
-        <div class="row-inline" style="gap:24px;font-size:0.9333rem">
-          <span>Mines left: <strong class="mono">${Math.max(0, m.total - flags)}</strong></span>
-          <span>Time: <strong class="mono" id="mn-time">${fmtMinesTime(m.sec)}</strong></span>
-          <span class="muted-text">Best: <span class="mono">${best != null ? fmtMinesTime(best) : "—"}</span></span>
-          ${m.won ? `<span class="status-ok" style="font-weight:600">You win!</span>` : m.over ? `<span class="status-err" style="font-weight:600">Boom!</span>` : ""}
+        <div class="row-inline" style="gap:24px;font-size:0.9333rem;flex-wrap:wrap">
+          <span>${esc(tOr("mines.left", "Mines left: {n}", { n: Math.max(0, m.total - flags) }))}</span>
+          <span><span id="mn-time">${esc(tOr("mines.time", "Time: {t}", { t: fmtMinesTime(m.sec) }))}</span></span>
+          <span class="muted-text">${esc(tOr("mines.best", "Best: {t}", { t: best != null ? fmtMinesTime(best) : "–" }))}</span>
+          ${m.won ? `<span class="status-ok" style="font-weight:600">${esc(tOr("mines.won", "You win!", { t: fmtMinesTime(m.sec) }))}</span>` : m.over ? `<span class="status-err" style="font-weight:600">${esc(tOr("mines.lost", "Boom!"))}</span>` : ""}
         </div>
       </div>
 
-      <div class="card" style="display:flex;justify-content:center;padding:24px;overflow-x:auto">
+      <div class="card" style="display:flex;justify-content:center;padding:24px;overflow-x:auto;max-width:100%">
         <div id="mn-grid" style="display:grid;grid-template-columns:repeat(${m.cols},30px);gap:4px">
           ${m.grid.map((c, idx) => {
+            const r = Math.floor(idx / m.cols) + 1;
+            const colIdx = (idx % m.cols) + 1;
             const cls = `mn-tile-v3 ${c.open ? "is-open" : ""} ${c.open && c.mine ? "is-mine" : ""}`;
             const txt = c.open ? (c.mine ? "✕" : c.adj > 0 ? c.adj : "") : c.flag ? "⚑" : "";
             const col = c.open && c.adj > 0 ? `color:${MN_COLORS[c.adj]}` : c.flag ? "color:#fbbf24" : "";
-            return `<button type="button" class="${cls}" data-mc="${idx}" style="${col}">${txt}</button>`;
+            const aria = tOr("mines.tile_aria", "Row {r}, column {c}", { r, c: colIdx });
+            return `<button type="button" class="${cls}" data-mc="${idx}" aria-label="${esc(aria)}" style="${col}">${txt}</button>`;
           }).join("")}
         </div>
       </div>
 
       <p class="muted-text" style="font-size:0.8889rem;margin:2px 0 0">
-        Left click opens a square, right click puts a flag. Click a number whose flags are all placed to open the squares around it.
+        ${esc(tOr("mines.hint", "Left click opens a square, right click puts a flag. Click a number whose flags are all placed to open the squares around it."))}
       </p>
     </div>
   `;
@@ -760,7 +763,7 @@ export function renderMines(ws) {
       if (m.over || m.won) return;
       m.sec += 1;
       const el = document.getElementById("mn-time");
-      if (el) el.textContent = fmtMinesTime(m.sec);
+      if (el) el.textContent = tOr("mines.time", "Time: {t}", { t: fmtMinesTime(m.sec) });
     }, 1000);
   };
 
@@ -983,7 +986,7 @@ export function handleSnakeKey(key) {
     const ov = document.getElementById("sn-ov");
     if (ov) ov.hidden = true;
     const st = document.getElementById("sn-st");
-    if (st) st.textContent = "Playing";
+    if (st) st.textContent = tOr("snake.playing", "Playing");
     return true;
   }
   if (nd.x !== -sn.dir.x || nd.y !== -sn.dir.y) sn.nextDir = nd;
@@ -998,25 +1001,25 @@ export function renderSnake(ws) {
       ${pageHeaderHtml("snake")}
 
       <div class="card" style="padding:18px 26px">
-        <div class="row-inline" style="justify-content:space-between;margin-bottom:12px">
+        <div class="row-inline" style="justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:10px">
           <div class="inline-seg-row" style="margin-bottom:0">
-            <span class="inline-lbl">Speed</span>
+            <span class="inline-lbl">${esc(tOr("snake.speed", "Speed"))}</span>
             <div class="segmented" data-seg-key="sn-sp">
-              ${[["slow", "Slow"], ["normal", "Normal"], ["fast", "Fast"]].map(([k, lbl]) => `
-                <button type="button" class="seg-btn" data-ssp="${k}" aria-pressed="${sn.speed === k}">${lbl}</button>`).join("")}
+              ${[["slow", tOr("snake.slow", "Slow")], ["normal", tOr("snake.normal", "Normal")], ["fast", tOr("snake.fast", "Fast")]].map(([k, lbl]) => `
+                <button type="button" class="seg-btn" data-ssp="${k}" aria-pressed="${sn.speed === k}">${esc(lbl)}</button>`).join("")}
             </div>
           </div>
-          <button type="button" class="btn-ghost" id="sn-new">${iconSpan("rotate-ccw", "sm")}<span>New game</span></button>
+          <button type="button" class="btn-ghost" id="sn-new">${iconSpan("rotate-ccw", "sm")}<span>${esc(tOr("snake.new", "New game"))}</span></button>
         </div>
 
         <div style="margin-bottom:12px">
-          ${toggleRowHtml("sn-walls", "Walls (hitting the edge ends the game)", sn.walls)}
+          ${toggleRowHtml("sn-walls", tOr("snake.walls", "Walls (hitting the edge ends the game)"), sn.walls)}
         </div>
 
-        <div class="row-inline" style="gap:24px;font-size:0.9333rem">
-          <span>Score: <strong class="mono" id="sn-score">${sn.score}</strong></span>
-          <span class="muted-text">Best: <span class="mono" id="sn-best">${sn.best}</span></span>
-          <span class="muted-text" id="sn-st" style="font-size:0.8889rem">${sn.over ? "Game over — press Enter" : sn.paused ? "Paused" : sn.started ? "Playing" : ""}</span>
+        <div class="row-inline" style="gap:24px;font-size:0.9333rem;flex-wrap:wrap">
+          <span>${esc(tOr("snake.score", "Score: {n}", { n: "" }).replace(/\s*$/, ""))} <strong class="mono" id="sn-score">${sn.score}</strong></span>
+          <span class="muted-text">${esc(tOr("snake.best", "Best: {n}", { n: "" }).replace(/\s*$/, ""))} <span class="mono" id="sn-best">${sn.best}</span></span>
+          <span class="muted-text" id="sn-st" style="font-size:0.8889rem">${esc(sn.over ? tOr("snake.again", "Press Enter to play again") : sn.paused ? tOr("snake.paused", "Paused") : sn.started ? tOr("snake.playing", "Playing") : "")}</span>
         </div>
       </div>
 
@@ -1024,7 +1027,7 @@ export function renderSnake(ws) {
         <div class="snake-arena-wrap">
           <canvas id="snake-cv" style="width:640px;height:380px;max-width:100%;display:block"></canvas>
           <div class="snake-overlay-title" id="sn-ov" ${sn.started && !sn.over && !sn.paused ? "hidden" : ""}>
-            ${sn.over ? `Game over · ${sn.score}` : sn.paused ? "Paused" : "Press an arrow key to start"}
+            ${esc(sn.over ? tOr("snake.over_short", "Game over · {n}", { n: sn.score }) : sn.paused ? tOr("snake.paused", "Paused") : tOr("snake.ready", "Press an arrow key to start"))}
           </div>
         </div>
       </div>

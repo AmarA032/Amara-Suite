@@ -44,7 +44,7 @@ export function renderImages(ws) {
   const im = state.images;
   const slot = state.jobs.images;
   const isLosslessPng = im.format === "png";
-  const compLabel = im.compression >= 9 ? "maximum" : im.compression <= 2 ? "fast" : `level ${im.compression}`;
+  const compLabel = im.compression >= 9 ? tOr("img.o.level_max", "maximum") : im.compression <= 2 ? tOr("img.lvl_fast", "fast") : tOr("img.lvl_n", "level {n}", { n: im.compression });
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
@@ -64,9 +64,9 @@ export function renderImages(ws) {
           ? `
           <div class="card" style="padding:14px 20px">
             <div class="row-inline" style="justify-content:space-between;margin-bottom:8px">
-              <span style="font-weight:500;font-size:0.963rem">${im.files.length} image${im.files.length === 1 ? "" : "s"} queued</span>
+              <span style="font-weight:500;font-size:0.963rem">${esc(tOr("img.queued", "{n} images queued", { n: im.files.length }))}</span>
               <div class="row-inline" style="gap:8px">
-                <button type="button" class="btn-ghost" id="im-add-more" style="font-size:0.8889rem">+ Add more</button>
+                <button type="button" class="btn-ghost" id="im-add-more" style="font-size:0.8889rem">${esc(tOr("img.add_more", "+ Add more"))}</button>
                 <button type="button" class="btn-ghost" id="im-clr-all" style="font-size:0.8889rem">${esc(t("common.clear"))}</button>
               </div>
             </div>
@@ -109,37 +109,37 @@ export function renderImages(ws) {
         ${
           im.resizeMode !== "none"
             ? `<div class="row-inline" style="gap:12px;margin:-6px 0 18px">
-                 <span class="muted-text" style="font-size:0.8889rem">${im.resizeMode === "percent" ? "Scale (%)" : "Pixels"}</span>
+                 <label for="im-rval" class="muted-text" style="font-size:0.8889rem">${esc(im.resizeMode === "percent" ? tOr("img.scale_pct", "Scale (%)") : tOr("img.pixels", "Pixels"))}</label>
                  <input type="number" id="im-rval" class="line-input mono" min="1" max="16000" value="${im.resizeValue}" style="width:100px" />
                </div>`
             : ""
         }
 
-        <h3 class="section-title" style="font-size:0.9926rem;margin:2px 0 14px">Format settings</h3>
+        <h2 class="section-title" style="font-size:0.9926rem;margin:2px 0 14px">${esc(tOr("img.settings", "Format settings"))}</h2>
 
         <div class="form-grid-2" style="margin-bottom:18px;align-items:end">
           <div>
-            <span class="field-label">${isLosslessPng ? "Compression" : "Quality"}</span>
+            <span class="field-label">${esc(isLosslessPng ? tOr("img.o.compression", "Compression") : tOr("img.o.quality", "Quality"))}</span>
             <div class="row-inline" style="gap:14px;padding-bottom:6px">
               ${
                 isLosslessPng
-                  ? `<input type="range" id="im-comp" class="range-slider" min="1" max="9" value="${im.compression}" style="flex:1" />
+                  ? `<input type="range" id="im-comp" class="range-slider" aria-label="${esc(tOr("img.o.compression", "Compression"))}" min="1" max="9" value="${im.compression}" style="flex:1" />
                      <span class="muted-text" id="im-compv" style="font-size:0.8889rem;min-width:68px">${esc(compLabel)}</span>`
-                  : `<input type="range" id="im-qual" class="range-slider" min="10" max="100" value="${im.quality}" style="flex:1" />
+                  : `<input type="range" id="im-qual" class="range-slider" aria-label="${esc(tOr("img.o.quality", "Quality"))}" min="10" max="100" value="${im.quality}" style="flex:1" />
                      <span class="muted-text mono" id="im-qualv" style="font-size:0.8889rem;min-width:40px">${im.quality}%</span>`
               }
             </div>
           </div>
           <div>
-            <label class="field-label" for="im-col">Colors</label>
+            <label class="field-label" for="im-col">${esc(tOr("img.o.colors", "Colors"))}</label>
             <select id="im-col" class="line-select" style="width:100%">
-              <option value="full" ${!im.grayscale ? "selected" : ""}>Full color</option>
-              <option value="gray" ${im.grayscale ? "selected" : ""}>Grayscale (black &amp; white)</option>
+              <option value="full" ${!im.grayscale ? "selected" : ""}>${esc(tOr("img.o.full_color", "Full color"))}</option>
+              <option value="gray" ${im.grayscale ? "selected" : ""}>${esc(tOr("img.o.grayscale", "Grayscale (black & white)"))}</option>
             </select>
           </div>
         </div>
 
-        ${toggleRowHtml("im-exif", "Keep EXIF (camera, date, location)", im.keepExif)}
+        ${toggleRowHtml("im-exif", tOr("img.keep_exif", "Keep EXIF (camera, date, location)"), im.keepExif)}
 
         ${advDetailsHtml(
           `${tOr("enc.rotate", "Rotate")} / ${tOr("enc.hflip", "Flip")}`,
@@ -157,7 +157,7 @@ export function renderImages(ws) {
       </div>
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="im-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("img.start", "Convert")))}</button>
+        <button type="button" class="btn-primary ${im.files.length ? "" : "is-empty-hint"}" id="im-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("img.start", "Convert")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-images">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -198,7 +198,7 @@ export function renderImages(ws) {
   document.getElementById("im-rval")?.addEventListener("input", (e) => { im.resizeValue = Math.max(1, Number(e.target.value) || 100); });
   document.getElementById("im-comp")?.addEventListener("input", (e) => {
     im.compression = Number(e.target.value);
-    document.getElementById("im-compv").textContent = im.compression >= 9 ? "maximum" : im.compression <= 2 ? "fast" : `level ${im.compression}`;
+    document.getElementById("im-compv").textContent = im.compression >= 9 ? tOr("img.o.level_max", "maximum") : im.compression <= 2 ? tOr("img.lvl_fast", "fast") : tOr("img.lvl_n", "level {n}", { n: im.compression });
   });
   document.getElementById("im-qual")?.addEventListener("input", (e) => {
     im.quality = Number(e.target.value);
@@ -237,11 +237,11 @@ export function renderImages(ws) {
    2. QR STUDIO (`18_qr.png`) — Exact 2-column 3:2 layout
    ========================================================================= */
 const QR_COLORS = {
-  black: ["#000000", "Black"],
-  navy: ["#112a5c", "Navy"],
-  crimson: ["#9e142d", "Crimson"],
-  forest: ["#114b2f", "Forest"],
-  violet: ["#4c1d95", "Violet"],
+  black: ["#000000", "qr.c.black", "Black"],
+  navy: ["#112a5c", "qr.c.navy", "Navy"],
+  crimson: ["#9e142d", "qr.c.crimson", "Crimson"],
+  forest: ["#114b2f", "qr.c.forest", "Forest"],
+  violet: ["#4c1d95", "qr.c.violet", "Violet"],
 };
 
 function buildQrPayload(q) {
@@ -257,10 +257,10 @@ export function renderQr(ws) {
   const q = state.qr;
   const content = buildQrPayload(q);
   const sizes = [
-    [256, "Small"],
-    [512, "Medium"],
-    [1024, "Large"],
-    [2048, "Print"],
+    [256, tOr("qr.s.small", "Small")],
+    [512, tOr("qr.s.medium", "Medium")],
+    [1024, tOr("qr.s.large", "Large")],
+    [2048, tOr("qr.s.print", "Print")],
   ];
 
   ws.innerHTML = `
@@ -269,34 +269,34 @@ export function renderQr(ws) {
 
       <div class="two-col-32">
         <div class="card">
-          <span class="field-label">Content type</span>
+          <span class="field-label">${esc(tOr("qr.type", "Content type"))}</span>
           <div class="segmented" data-seg-key="qr-k">
-            <button type="button" class="seg-btn" data-qk="link" aria-pressed="${q.kind === "link"}">Link</button>
-            <button type="button" class="seg-btn" data-qk="text" aria-pressed="${q.kind === "text"}">Text</button>
-            <button type="button" class="seg-btn" data-qk="wifi" aria-pressed="${q.kind === "wifi"}">WiFi</button>
+            <button type="button" class="seg-btn" data-qk="link" aria-pressed="${q.kind === "link"}">${esc(tOr("qr.k.link", "Link"))}</button>
+            <button type="button" class="seg-btn" data-qk="text" aria-pressed="${q.kind === "text"}">${esc(tOr("qr.k.text", "Text"))}</button>
+            <button type="button" class="seg-btn" data-qk="wifi" aria-pressed="${q.kind === "wifi"}">${esc(tOr("qr.k.wifi", "WiFi"))}</button>
           </div>
 
           <div style="margin:36px 0 26px">
             ${
               q.kind === "link"
-                ? `<input type="text" id="qr-in" class="line-input" value="${esc(q.link)}" placeholder="example.com or youtube.com/watch?v=…" style="width:100%" autocomplete="off" />`
+                ? `<input type="text" id="qr-in" class="line-input" aria-label="${esc(tOr("qr.k.link", "Link"))}" value="${esc(q.link)}" placeholder="${esc(tOr("qr.link_ph", "example.com or youtube.com/watch?v=…"))}" style="width:100%" autocomplete="off" />`
                 : q.kind === "text"
-                  ? `<textarea id="qr-in" rows="3" class="line-input" placeholder="Type any text or note…" style="width:100%;resize:vertical">${esc(q.text)}</textarea>`
+                  ? `<textarea id="qr-in" rows="3" class="line-input" aria-label="${esc(tOr("qr.k.text", "Text"))}" placeholder="${esc(tOr("qr.text_ph", "Type any text or note…"))}" style="width:100%;resize:vertical">${esc(q.text)}</textarea>`
                   : `<div class="form-grid-2">
-                       <div><label class="field-label" for="qr-ssid">Network name (SSID)</label><input type="text" id="qr-ssid" class="line-input" value="${esc(q.ssid)}" style="width:100%" /></div>
-                       <div><label class="field-label" for="qr-pass">Password</label><input type="text" id="qr-pass" class="line-input" value="${esc(q.pass)}" style="width:100%" /></div>
+                       <div><label class="field-label" for="qr-ssid">${esc(tOr("qr.ssid", "Network name (SSID)"))}</label><input type="text" id="qr-ssid" class="line-input" value="${esc(q.ssid)}" style="width:100%" /></div>
+                       <div><label class="field-label" for="qr-pass">${esc(tOr("qr.password", "Password"))}</label><input type="text" id="qr-pass" class="line-input" value="${esc(q.pass)}" style="width:100%" /></div>
                      </div>`
             }
           </div>
 
           <div class="row-inline" style="gap:12px;margin-bottom:20px">
-            <span class="field-label" style="margin:0">Color</span>
+            <label class="field-label" for="qr-col" style="margin:0">${esc(tOr("qr.color", "Color"))}</label>
             <select id="qr-col" class="line-select" style="min-width:90px">
-              ${Object.entries(QR_COLORS).map(([k, [, lbl]]) => `<option value="${k}" ${(q.colorName || "black") === k ? "selected" : ""}>${esc(lbl)}</option>`).join("")}
+              ${Object.entries(QR_COLORS).map(([k, [, tk, fb]]) => `<option value="${k}" ${(q.colorName || "black") === k ? "selected" : ""}>${esc(tOr(tk, fb))}</option>`).join("")}
             </select>
           </div>
 
-          <span class="field-label">Size</span>
+          <span class="field-label">${esc(tOr("qr.size", "Size"))}</span>
           <div class="segmented" data-seg-key="qr-sz" style="margin-bottom:2px">
             ${sizes.map(([px, lbl]) => `<button type="button" class="seg-btn" data-qs="${px}" aria-pressed="${q.sizePx === px}">${esc(lbl)}</button>`).join("")}
           </div>
@@ -307,11 +307,11 @@ export function renderQr(ws) {
             ${
               content && q.svg
                 ? q.svg
-                : `<span>Type something and the QR code appears here</span>`
+                : `<span>${esc(tOr("qr.empty", "Type something and the QR code appears here"))}</span>`
             }
           </div>
-          <button type="button" class="btn-primary" id="qr-save-png" style="margin-bottom:10px" data-morph="primary">${esc(primaryLabel("Save PNG"))}</button>
-          <button type="button" class="btn-outline" id="qr-copy" style="width:100%">${iconSpan("copy", "sm")}<span>Copy to clipboard</span></button>
+          <button type="button" class="btn-primary ${content ? "" : "is-empty-hint"}" id="qr-save-png" style="margin-bottom:10px" data-morph="primary">${esc(primaryLabel(tOr("qr.save", "Save PNG")))}</button>
+          <button type="button" class="btn-outline" id="qr-copy" style="width:100%">${iconSpan("copy", "sm")}<span>${esc(tOr("qr.copy", "Copy to clipboard"))}</span></button>
         </div>
       </div>
     </div>
@@ -320,9 +320,11 @@ export function renderQr(ws) {
   const updatePreview = async () => {
     const val = buildQrPayload(q);
     const box = document.getElementById("qr-preview");
+    const saveBtn = document.getElementById("qr-save-png");
+    if (saveBtn) saveBtn.classList.toggle("is-empty-hint", !val);
     if (!val) {
       q.svg = "";
-      if (box) box.innerHTML = `<span>Type something and the QR code appears here</span>`;
+      if (box) box.innerHTML = `<span>${esc(tOr("qr.empty", "Type something and the QR code appears here"))}</span>`;
       return;
     }
     try {
@@ -353,21 +355,21 @@ export function renderQr(ws) {
 
   document.getElementById("qr-save-png").addEventListener("click", async () => {
     const val = buildQrPayload(q);
-    if (!val) { shakeError(document.getElementById("qr-in") || document.getElementById("qr-ssid")); showToast("Type a link or text first."); return; }
-    const dest = await saveFileDialog({ title: "Save QR PNG", defaultPath: "amara_qr.png", filters: [{ name: "PNG", extensions: ["png"] }] });
+    if (!val) { shakeError(document.getElementById("qr-in") || document.getElementById("qr-ssid")); showToast(tOr("qr.need_input", "Type a link or text first.")); return; }
+    const dest = await saveFileDialog({ title: tOr("qr.save", "Save PNG"), defaultPath: "amara_qr.png", filters: [{ name: "PNG", extensions: ["png"] }] });
     if (!dest) { if (!isTauri()) showToast("Desktop save dialog active in native Tauri app."); return; }
     try {
       await invoke("cmd_qr_save", { req: { content: val, fg: q.fg, bg: "#ffffff", ecc: "M", size_px: q.sizePx }, outPath: dest, isSvg: false });
       sounds.success();
-      showToast(`Saved: ${dest.split(/[\\/]/).pop()}`);
+      showToast(`${tOr("qr.saved", "QR saved")}: ${dest.split(/[\\/]/).pop()}`);
     } catch (e) { showToast(String(e)); }
   });
 
   document.getElementById("qr-copy").addEventListener("click", async () => {
     const val = buildQrPayload(q);
-    if (!val) { showToast("Nothing to copy yet."); return; }
+    if (!val) { showToast(tOr("qr.nothing_copy", "Nothing to copy yet.")); return; }
     await copyTextSafe(q.svg || val);
     sounds.click();
-    showToast("Copied to clipboard");
+    showToast(tOr("qr.copied", "Copied to clipboard"));
   });
 }

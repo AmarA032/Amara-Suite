@@ -773,7 +773,7 @@ function renderHome(ws) {
         <div class="stage-icon">${iconSpan("upload", "lg")}</div>
         <p class="stage-title">${esc(t("home.drop"))}</p>
         <p class="stage-sub">${esc(t("home.drop_kinds"))}</p>
-        <input type="text" class="stage-link-input" id="home-link" placeholder="${esc(t("home.link_ph"))}" autocomplete="off" />
+        <input type="text" class="stage-link-input" id="home-link" placeholder="${esc(t("home.link_ph"))}" aria-label="${esc(t("home.link_ph"))}" autocomplete="off" />
       </div>
 
       ${droppedHtml}
@@ -862,17 +862,6 @@ function renderSettings(ws) {
     <div class="${pageWrapClass()}">
       ${pageHeaderHtml("settings")}
 
-      <!-- Open Source card -->
-      <div class="card">
-        <h2 class="section-title" style="margin-bottom:8px">Open source · GPL-3.0</h2>
-        <p class="muted-text" style="margin:0 0 4px">Amara Suite is completely free and open source. Every tool is unlimited.</p>
-        <p class="muted-text" style="margin:0 0 16px">If you find it useful, you can support the project with an optional donation or star it on GitHub.</p>
-        <div class="row-inline" style="gap:14px">
-          <button type="button" class="btn-outline" id="set-donate">${iconSpan("heart", "sm")}<span>Support / Donate</span></button>
-          <button type="button" class="btn-ghost" id="set-gh">${iconSpan("external-link", "sm")}<span>GitHub</span></button>
-        </div>
-      </div>
-
       <!-- 2-column Appearance card -->
       <div class="card">
         <h2 class="section-title" style="margin-bottom:16px">${esc(t("set.look"))}</h2>
@@ -881,7 +870,7 @@ function renderSettings(ws) {
           <div>
             <label class="field-label" for="set-lang">${esc(t("set.language"))}</label>
             <select id="set-lang" class="line-select" style="width:100%">
-              <option value="" ${!s.language ? "selected" : ""}>System (${esc(state.locale.lang.toUpperCase())})</option>
+              <option value="" ${!s.language ? "selected" : ""}>${esc(tOr("set.sys_lang", "System ({code})", { code: state.locale.lang.toUpperCase() }))}</option>
               ${state.locale.available.map((l) => `<option value="${l.code}" ${s.language === l.code ? "selected" : ""}>${esc(l.label)}</option>`).join("")}
             </select>
           </div>
@@ -931,7 +920,7 @@ function renderSettings(ws) {
             <select id="set-font" class="line-select" style="width:100%">
               <option value="auto" ${(s.font_family || "auto") === "auto" ? "selected" : ""}>${esc(tOr("set.font_auto", "Automatic ({name})", { name: "Montserrat" }))}</option>
               <option value="segoe" ${s.font_family === "segoe" ? "selected" : ""}>Segoe UI</option>
-              <option value="system" ${s.font_family === "system" ? "selected" : ""}>System default</option>
+              <option value="system" ${s.font_family === "system" ? "selected" : ""}>${esc(tOr("set.font_sys", "System default"))}</option>
             </select>
           </div>
           <div>
@@ -973,7 +962,7 @@ function renderSettings(ws) {
               <div class="row-inline" style="gap:16px;flex-wrap:wrap">
                 ${toggleRowHtml("sw-viz", tOr("set.visualizer", "Music visualizer").split(/[（(]/)[0].trim(), s.visualizer !== false)}
                 <div class="morph-speed-ctrl ${s.visualizer !== false ? "" : "is-dim"}" id="viz-sens-wrap" title="${esc(tOr("set.viz_sens", "Visualizer sensitivity"))}">
-                  <input type="range" id="set-vizs" class="range-slider" min="0" max="100" value="${s.viz_sensitivity ?? 70}" ${s.visualizer !== false ? "" : "disabled"} style="width:118px" />
+                  <input type="range" id="set-vizs" class="range-slider" aria-label="${esc(tOr("set.viz_sens", "Visualizer sensitivity"))}" min="0" max="100" value="${s.viz_sensitivity ?? 70}" ${s.visualizer !== false ? "" : "disabled"} style="width:118px" />
                   <span class="muted-text mono" id="set-vizv" style="font-size:0.8741rem;min-width:36px">${s.viz_sensitivity ?? 70}%</span>
                 </div>
               </div>
@@ -988,17 +977,17 @@ function renderSettings(ws) {
             ${toggleRowHtml("sw-morph", tOr("set.morph", "Morph between pages"), s.morph !== false)}
             <div class="morph-speed-ctrl ${morphOn ? "" : "is-dim"}" id="morph-speed-wrap" title="${esc(tOr("set.morph_speed", "Morph duration"))} (300–1500 ms)">
               <span class="muted-text" style="font-size:0.8889rem">${esc(tOr("set.morph_speed", "Speed"))}</span>
-              <input type="range" id="set-morphms" class="range-slider" min="300" max="1500" step="20" value="${morphMs}" ${morphOn ? "" : "disabled"} style="width:118px" />
+              <input type="range" id="set-morphms" class="range-slider" aria-label="${esc(tOr("set.morph_speed", "Morph duration"))}" min="300" max="1500" step="20" value="${morphMs}" ${morphOn ? "" : "disabled"} style="width:118px" />
               <span class="muted-text mono" id="set-morphv" style="font-size:0.8741rem;min-width:52px">${morphMs} ms</span>
             </div>
           </div>
           <div class="row-inline" style="gap:14px">
             ${toggleRowHtml("sw-snd", tOr("set.ui_sounds", "Interface sounds"), s.ui_sounds !== false)}
-            <select id="set-sstyle" class="line-select" style="min-width:96px">
+            <select id="set-sstyle" class="line-select" aria-label="${esc(tOr("set.ui_sounds", "Interface sounds"))}" style="min-width:96px">
               <option value="new" ${(s.sound_style || "new") === "new" ? "selected" : ""}>${esc(tOr("set.snd.new", "Cinematic"))}</option>
               <option value="classic" ${s.sound_style === "classic" ? "selected" : ""}>${esc(tOr("set.snd.classic", "Classic"))}</option>
             </select>
-            <input type="range" id="set-svol" class="range-slider" min="0" max="40" value="${s.ui_volume ?? 8}" style="width:92px" />
+            <input type="range" id="set-svol" class="range-slider" aria-label="${esc(tOr("set.ui_sounds", "Interface sounds"))}" min="0" max="40" value="${s.ui_volume ?? 8}" style="width:92px" />
           </div>
           ${toggleRowHtml("sw-notify", tOr("set.system_notify", "Show a desktop notification when a job finishes in the background"), s.system_notify !== false)}
         </div>
@@ -1043,17 +1032,23 @@ function renderSettings(ws) {
       </div>
 
       <div class="card">
-        <h2 class="section-title">${esc(t("set.about"))}</h2>
-        <p class="muted-text" style="margin:0">
-          Amara Suite <span class="mono">v${esc(state.version)}</span> · Pure Rust + Tauri 2 ·
-          ${PAGES.length} / ${PAGES.length} pages live · Core boot <span class="mono">${state.bootMs} ms</span> · GNU GPL v3.0
+        <h2 class="section-title" style="margin-bottom:8px">${esc(tOr("set.oss_title", "Open source · GPL-3.0"))}</h2>
+        <p class="muted-text" style="margin:0 0 4px">${esc(tOr("set.oss_desc1", "Amara Suite is completely free and open source. Every tool is unlimited."))}</p>
+        <p class="muted-text" style="margin:0 0 14px">${esc(tOr("set.oss_desc2", "If you find it useful, you can support the project with an optional donation or star it on GitHub."))}</p>
+        <div class="row-inline" style="gap:14px;margin-bottom:14px">
+          <button type="button" class="btn-outline" id="set-donate">${iconSpan("heart", "sm")}<span>${esc(tOr("set.donate", "Support / Donate"))}</span></button>
+          <button type="button" class="btn-ghost" id="set-gh">${iconSpan("external-link", "sm")}<span>GitHub</span></button>
+        </div>
+        <p class="muted-text" style="margin:0;padding-top:12px;border-top:1px solid var(--side-line);font-size:0.8889rem">
+          Amara Suite <span class="mono">v${esc(state.version)}</span> · Rust + Tauri 2 ·
+          ${PAGES.length}/${PAGES.length} · <span class="mono">${state.bootMs} ms</span>
         </p>
-        <p class="muted-text mono" style="margin:6px 0 0;font-size:0.8519rem">${esc(state.dataDir)} (settings_v4.json)</p>
+        <p class="muted-text mono" style="margin:4px 0 0;font-size:0.8519rem">${esc(state.dataDir)} (settings_v4.json)</p>
       </div>
 
       <div class="set-hw-foot" id="set-hw-foot" aria-label="System telemetry">
         <span class="hw-dot" id="set-hw-dot"></span>
-        <span id="set-hw-txt">CPU — · RAM —</span>
+        <span id="set-hw-txt">CPU · RAM</span>
       </div>
     </div>
   `;

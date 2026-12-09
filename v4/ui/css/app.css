@@ -74,6 +74,13 @@
   --f-body: "Montserrat", "Segoe UI", system-ui, sans-serif;
   --f-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
   --sidebar-w: 236px;
+
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-xl: 18px;
+  --r-pill: 999px;
 }
 
 *,
@@ -127,7 +134,7 @@ button:disabled {
 }
 
 :focus-visible {
-  outline: 1.5px solid var(--line-hi);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -341,7 +348,7 @@ button:disabled {
   background: var(--accent);
   pointer-events: none;
   opacity: 0;
-  transition: transform 0.28s cubic-bezier(0.22, 1.25, 0.36, 1), height 0.22s ease, opacity 0.18s ease;
+  transition: transform 0.28s cubic-bezier(0.22, 1.25, 0.36, 1), opacity 0.18s ease;
   z-index: 3;
 }
 
@@ -573,8 +580,29 @@ button:disabled {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .page-wrap { animation: none; }
-  .glow-bar, .cat-tray { transition: none; }
+  .page-wrap,
+  .adv-panel-enter,
+  .btn-ripple,
+  .v3-prev-art,
+  #theme-backdrop::before,
+  #theme-backdrop::after,
+  .progress-fill.is-shimmer::after,
+  .drag-glow,
+  .wf-bar.is-loading {
+    animation: none !important;
+  }
+  .glow-bar,
+  .cat-tray,
+  .seg-ink,
+  .switch,
+  .switch::after,
+  .task-drawer,
+  .v3-select-menu,
+  .v3-select-preview,
+  .focus-ring,
+  #celestial-backdrop {
+    transition: none !important;
+  }
 }
 
 /* Custom thin auto-hiding scrollbar matching theme.py & feel._ScrollFade */
@@ -720,8 +748,10 @@ body.ufuk-glass-on .glass-stage {
   color: var(--muted);
 }
 
-.stage-link-input:focus {
+.stage-link-input:focus,
+.stage-link-input:focus-visible {
   border-bottom-color: var(--accent);
+  box-shadow: 0 2px 0 -1px var(--accent);
 }
 
 /* Suggestion cards after dropping a file on Home */
@@ -913,7 +943,7 @@ body.ufuk-glass-on .glass-stage {
   color: var(--text);
   font-size: 0.963rem;
   outline: none;
-  min-width: 120px;
+  min-width: 0;
 }
 
 .line-select option {
@@ -922,8 +952,11 @@ body.ufuk-glass-on .glass-stage {
 }
 
 .line-input:focus,
-.line-select:focus {
-  border-bottom-color: var(--accent2);
+.line-select:focus,
+.line-input:focus-visible,
+.line-select:focus-visible {
+  border-bottom-color: var(--accent);
+  box-shadow: 0 2px 0 -1px var(--accent);
 }
 
 .row-inline {
@@ -1016,7 +1049,6 @@ body.ufuk-glass-on .glass-stage {
   width: 0%;
   background: var(--chunk);
   border-radius: 2px;
-  transition: width 0.12s linear;
 }
 
 .progress-fill.ok {
@@ -1550,9 +1582,8 @@ body.theme-light .task-row-bar {
 
 .task-row-bar-fill {
   height: 100%;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--accent, #f5f5f7);
-  transition: width 180ms linear;
 }
 
 .task-row-act {
@@ -1599,11 +1630,10 @@ body.theme-light .icon-btn.is-drawer-open {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 2px;
-  background: var(--line-hi);
-  border-radius: 2px;
-  outline: none;
-  margin: 10px 0;
+  height: 22px;
+  background: transparent;
+  border-radius: var(--r-xs);
+  margin: 0;
 }
 
 .range-slider::-webkit-slider-thumb {

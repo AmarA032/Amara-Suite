@@ -58,7 +58,7 @@ pub fn all_themes() -> Vec<ThemeDef> {
     vec![
         th("graphite", true, "#18191c", "#141518", "#1f2125", "#272a2f", "#353940", "#ebe9e4", "#9d9a94", "#d8394e", "#a9bccf", "#ffffff", &["#2c3036", "#35232a", "#212b35"]),
         th("crimson", true, "#060203", "#0c0405", "#150709", "#1f0b10", "#3a141d", "#f6ecee", "#9c8086", "#e0193f", "#ff5c77", "#ffffff", &["#7a0c22", "#b0102f", "#2a0409"]),
-        th("bordo", true, "#080305", "#0e0508", "#1a0910", "#260f18", "#45182a", "#f6ebe4", "#a8928a", "#a8173a", "#e6b35a", "#ffffff", &["#5e0f26", "#7c1a33", "#5a3a10"]),
+        th("bordo", true, "#080305", "#0e0508", "#1a0910", "#260f18", "#45182a", "#f6ebe4", "#a8928a", "#d1234d", "#e6b35a", "#ffffff", &["#5e0f26", "#7c1a33", "#5a3a10"]),
         th("amara_dark", true, "#08080f", "#0f0f18", "#15151f", "#1e1e2c", "#2b2b40", "#ecebf5", "#8b8aa3", "#7556f0", "#9cc0ff", "#ffffff", &["#4c1d95", "#1e3a8a", "#2e1065"]),
         th("mt_violet", true, "#070716", "#0c0c22", "#12122a", "#1a1a38", "#2c2c5a", "#e8e6ff", "#8f8cc4", "#7c3aed", "#b9a4ff", "#ffffff", &["#4c1d95", "#312e81", "#701a75"]),
         th("neon", true, "#04050b", "#080b16", "#0d1120", "#151a2e", "#232d4d", "#e6fdff", "#7d8fb8", "#ff2bd6", "#00ffd5", "#24061e", &["#86198f", "#0e7490", "#3b0764"]),
@@ -70,7 +70,7 @@ pub fn all_themes() -> Vec<ThemeDef> {
         th("amoled", true, "#000000", "#030304", "#0b0b0e", "#141419", "#24242c", "#f0f0f0", "#8a8a94", "#bb86fc", "#03dac6", "#1a1323", &["#1e0b3d", "#022420", "#000000"]),
         th("contrast", true, "#000000", "#000000", "#0b0b0b", "#161616", "#f2f2f2", "#ffffff", "#d0d0d0", "#ffd400", "#00e5ff", "#000000", &[]),
         th("porcelain", false, "#f3f1ee", "#ebe8e4", "#ffffff", "#f2f0ed", "#d9d4cd", "#141212", "#6f6a66", "#b3122f", "#141212", "#ffffff", &["#f6d5db", "#e7e2dc", "#fbe9d7"]),
-        th("uwu", false, "#fff0f6", "#ffe3ee", "#ffffff", "#ffeef5", "#f5c3d7", "#4a2340", "#8c5f80", "#ff5fa2", "#a86bff", "#4a2340", &["#ffbcd9", "#e2cfff", "#ffd9e8"]),
+        th("uwu", false, "#fff0f6", "#ffe3ee", "#ffffff", "#ffeef5", "#f5c3d7", "#4a2340", "#8c5f80", "#d12a74", "#7c3aed", "#ffffff", &["#ffbcd9", "#e2cfff", "#ffd9e8"]),
     ]
 }
 

@@ -97,7 +97,7 @@ export function renderDownload(ws) {
 
       <div class="card">
         <div class="dl-url-row">
-          <input type="text" id="dl-url" class="line-input" value="${esc(d.url)}"
+          <input type="text" id="dl-url" class="line-input" aria-label="${esc(tOr("dl.placeholder", "Paste a video link"))}" value="${esc(d.url)}"
             placeholder="${esc(tOr("dl.placeholder", "Paste a video link… (YouTube, TikTok, Instagram, X…)"))}" autocomplete="off" />
           <button type="button" class="btn-ghost" id="dl-paste">${esc(tOr("dl.paste", "Paste"))}</button>
         </div>
@@ -220,9 +220,9 @@ export function renderDownload(ws) {
             <div>
               <label class="field-label">${esc(tOr("dl.range", "Clip time range (optional)"))}</label>
               <div class="row-inline" style="gap:8px;flex-wrap:nowrap">
-                <input type="text" id="dl-rs" class="line-input mono" value="${esc(d.startT || "")}" placeholder="0:00" style="flex:1;min-width:0" />
+                <input type="text" id="dl-rs" class="line-input mono" aria-label="${esc(tOr("gif.start_s", "Start"))}" value="${esc(d.startT || "")}" placeholder="0:00" style="flex:1;min-width:0" />
                 <span class="muted-text" style="flex:0 0 auto">–</span>
-                <input type="text" id="dl-re" class="line-input mono" value="${esc(d.endT || "")}" placeholder="1:30" style="flex:1;min-width:0" />
+                <input type="text" id="dl-re" class="line-input mono" aria-label="${esc(tOr("gif.end_s", "End"))}" value="${esc(d.endT || "")}" placeholder="1:30" style="flex:1;min-width:0" />
               </div>
             </div>
             <div>
@@ -255,7 +255,7 @@ export function renderDownload(ws) {
             </div>
           </div>
           <div class="row-inline" style="justify-content:space-between;gap:10px">
-            <button type="button" class="btn-ghost" id="dl-adv-rst" style="font-size:0.8593rem">${iconSpan("rotate-ccw", "xs")}<span>${esc(tOr("dl.reset", "Reset advanced"))}</span></button>
+            <button type="button" class="btn-ghost" id="dl-adv-rst" aria-label="${esc(tOr("dl.reset", "Reset advanced"))}" style="font-size:0.8593rem">${iconSpan("rotate-ccw", "xs")}<span>${esc(tOr("dl.reset", "Reset advanced"))}</span></button>
             ${
               yt
                 ? yt.found
@@ -524,7 +524,7 @@ export function renderConvert(ws) {
           !isNoCrf
             ? `<div class="row-inline" style="gap:20px;margin-top:20px">
                  <span class="muted-text mono" id="conv-crfv" style="min-width:74px;font-size:0.9185rem">CRF ${c.crf}</span>
-                 <input type="range" id="conv-crf" class="range-slider" min="14" max="38" value="${c.crf}" style="flex:1" />
+                 <input type="range" id="conv-crf" class="range-slider" aria-label="${esc(tOr("enc.quality", "Quality (CRF)"))}" min="14" max="38" value="${c.crf}" style="flex:1" />
                </div>
                <p class="muted-text" style="margin:6px 0 0;font-size:0.83rem;opacity:0.8">${esc(tOr("enc.quality_hint", "Lower CRF = higher quality, larger file"))}</p>`
             : ""
@@ -533,7 +533,7 @@ export function renderConvert(ws) {
       }
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="conv-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("conv.start", "Start converting")))}</button>
+        <button type="button" class="btn-primary ${f ? "" : "is-empty-hint"}" id="conv-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("conv.start", "Start converting")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-convert">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -682,7 +682,7 @@ export function renderCompress(ws) {
         </div>
         <div class="row-inline" style="gap:16px;margin-bottom:12px">
           <span class="mono muted-text" id="cimg-qv" style="min-width:120px;font-size:0.8889rem">${esc(tOr("img.o.quality", "Quality"))}: ${c.imgQuality ?? 82}</span>
-          <input type="range" id="cimg-q" class="range-slider" min="10" max="100" value="${c.imgQuality ?? 82}" style="flex:1" />
+          <input type="range" id="cimg-q" class="range-slider" aria-label="${esc(tOr("img.o.quality", "Quality"))}" min="10" max="100" value="${c.imgQuality ?? 82}" style="flex:1" />
         </div>
         <div style="max-width:220px">
           <label class="field-label" for="cimg-bg">${esc(tOr("img.o.bg", "Alpha flatten background"))}</label>
@@ -720,7 +720,7 @@ export function renderCompress(ws) {
           showTargetRow
             ? `<div class="row-inline" style="gap:10px;margin-bottom:16px;flex-wrap:wrap">
                  <span class="muted-text" style="font-size:0.9259rem">${esc(tOr("enc.target", "Target size"))}</span>
-                 <input type="number" id="comp-mb" class="line-input mono" min="0.5" max="4000" step="0.5" value="${adv.target_mb || c.targetMb}" style="width:94px" />
+                 <input type="number" id="comp-mb" class="line-input mono" aria-label="${esc(tOr("enc.target", "Target size"))}" min="0.5" max="4000" step="0.5" value="${adv.target_mb || c.targetMb}" style="width:94px" />
                  <span class="muted-text mono" style="font-size:0.8519rem">MB</span>
                  ${[9.5, 15, 24, 48, 100].map((v) => `<button type="button" class="btn-ghost mono" data-mb="${v}" style="font-size:0.8519rem">${v} MB</button>`).join("")}
                </div>`
@@ -732,7 +732,7 @@ export function renderCompress(ws) {
             <label class="field-label" for="comp-enc">${esc(tOr("conv.encoder_l", "Encoder"))}</label>
             <select id="comp-enc" class="line-select" style="width:100%">
               <option value="auto" ${c.encMode === "auto" ? "selected" : ""}>${esc(tOr("enc.auto", "Automatic (GPU if available)"))}</option>
-              <option value="cpu" ${c.encMode === "cpu" ? "selected" : ""}>${esc(tOr("enc.cpu_accurate", "CPU (x264 — most accurate)"))}</option>
+              <option value="cpu" ${c.encMode === "cpu" ? "selected" : ""}>${esc(tOr("enc.cpu_accurate", "CPU (x264, most accurate)"))}</option>
             </select>
           </div>
           <div></div>
@@ -741,7 +741,7 @@ export function renderCompress(ws) {
       }
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="comp-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("comp.start", "Start compressing")))}</button>
+        <button type="button" class="btn-primary ${f ? "" : "is-empty-hint"}" id="comp-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("comp.start", "Start compressing")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-compress">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -989,7 +989,7 @@ export function renderCut(ws) {
             </div>
             <div class="row-inline" style="gap:8px">
               <button type="button" class="icon-btn xs" id="cut-vol-btn" aria-label="Mute">${iconSpan(c.muted ? "volume-x" : "volume-2", "sm")}</button>
-              <input type="range" id="cut-vol" class="range-slider" min="0" max="100" value="${Math.round((c.muted ? 0 : c.volume) * 100)}" style="width:92px" />
+              <input type="range" id="cut-vol" class="range-slider" aria-label="${esc(tOr("set.volume", "Volume"))}" min="0" max="100" value="${Math.round((c.muted ? 0 : c.volume) * 100)}" style="width:92px" />
             </div>
           </div>
 
@@ -1038,7 +1038,7 @@ export function renderCut(ws) {
       }
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="cut-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("cut.start", "Cut and save")))}</button>
+        <button type="button" class="btn-primary ${f ? "" : "is-empty-hint"}" id="cut-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("cut.start", "Cut and save")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-cut">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -1412,7 +1412,7 @@ export function renderSpeed(ws) {
       </div>
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="spd-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("speed.start", "Create")))}</button>
+        <button type="button" class="btn-primary ${f ? "" : "is-empty-hint"}" id="spd-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("speed.start", "Create")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-speed">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -1483,7 +1483,7 @@ export function renderVertical(ws) {
           v.mode === "manual"
             ? `<div class="row-inline" style="gap:18px;margin-top:18px">
                  <span class="muted-text" style="font-size:0.8889rem">${esc(tOr("vert.pos", "Position"))}</span>
-                 <input type="range" id="vt-pan" class="range-slider" min="-100" max="100" value="${Math.round(v.pan * 100)}" style="flex:1" />
+                 <input type="range" id="vt-pan" class="range-slider" aria-label="${esc(tOr("vert.pos", "Position"))}" min="-100" max="100" value="${Math.round(v.pan * 100)}" style="flex:1" />
                  <span class="mono muted-text" id="vt-panv" style="min-width:44px;text-align:right;font-size:0.8889rem">${Math.round(v.pan * 100)}%</span>
                </div>`
             : ""
@@ -1503,7 +1503,7 @@ export function renderVertical(ws) {
         </div>` : ""}
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="vt-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("vert.start", "Make vertical")))}</button>
+        <button type="button" class="btn-primary ${f ? "" : "is-empty-hint"}" id="vt-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("vert.start", "Make vertical")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-vertical">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -1758,7 +1758,7 @@ export function renderGif(ws) {
                    <span class="field-label" style="margin:0">${esc(tOr("gif.speed", "Playback speed"))}</span>
                    <span class="mono muted-text" id="gif-spdv" style="font-size:0.84rem">${speed.toFixed(2).replace(/\.00$/, "")}×</span>
                  </div>
-                 <input type="range" id="gif-spd" class="range-slider" min="50" max="200" step="10" value="${Math.round(speed * 100)}" style="width:100%" />
+                 <input type="range" id="gif-spd" class="range-slider" aria-label="${esc(tOr("gif.speed", "Playback speed"))}" min="50" max="200" step="10" value="${Math.round(speed * 100)}" style="width:100%" />
                </div>` : ""}
            </div>`,
           Boolean(g.advOpen)
@@ -1766,7 +1766,7 @@ export function renderGif(ws) {
       </div>
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="gif-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(outFmt === "webp" ? tOr("gif.start_webp", "Create WebP") : tOr("gif.run", "Create GIF")))}</button>
+        <button type="button" class="btn-primary ${f || isPhotos ? "" : "is-empty-hint"}" id="gif-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(outFmt === "webp" ? tOr("gif.start_webp", "Create WebP") : tOr("gif.run", "Create GIF")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-gif">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -1973,7 +1973,7 @@ export function renderNormalize(ws) {
       </div>
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="nm-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("norm.start", "Normalize")))}</button>
+        <button type="button" class="btn-primary ${f ? "" : "is-empty-hint"}" id="nm-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("norm.start", "Normalize")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-normalize">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 

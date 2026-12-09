@@ -134,7 +134,7 @@ function modelListHtml(toolId) {
   const sizeNote = used > 0 ? ` (${fmtBytes(used)})` : "";
   return `
     <div class="row-inline" style="margin-top:8px;justify-content:flex-start">
-      <button type="button" class="btn-ghost" data-del-tool-models="${esc(toolId)}" style="font-size:0.86rem;color:var(--muted)">
+      <button type="button" class="btn-ghost" data-del-tool-models="${esc(toolId)}" aria-label="${esc(tOr("ai.remove", "Delete AI models"))}" style="font-size:0.86rem;color:var(--muted)">
         ${iconSpan("x", "xs")}<span>${esc(tOr("ai.remove", "Delete AI models"))}${esc(sizeNote)}</span>
       </button>
     </div>`;
@@ -247,7 +247,7 @@ export function renderInterpolate(ws) {
         ${ip.output !== "prores" ? `
           <span class="field-label">${esc(tOr("interp.quality", "Quality"))}</span>
           <div class="row-inline" style="gap:20px">
-            <input type="range" id="ip-crf" class="range-slider" min="10" max="32" value="${ip.crf}" style="flex:0 1 320px" />
+            <input type="range" id="ip-crf" class="range-slider" aria-label="${esc(tOr("interp.quality", "Quality"))}" min="10" max="32" value="${ip.crf}" style="flex:0 1 320px" />
             <span class="muted-text mono" id="ip-crfv" style="font-size:0.9037rem">CRF ${ip.crf}</span>
           </div>` : `<p class="muted-text" style="margin:0;font-size:0.8741rem">ProRes 422 HQ uses constant visually lossless bitrate (no CRF).</p>`}
 
@@ -300,7 +300,7 @@ export function renderInterpolate(ws) {
                 <span class="field-label" style="margin:0">${esc(tOr("interp.sens", "Scene cut sensitivity"))}</span>
                 <span class="mono muted-text" id="ip-sensv" style="font-size:0.8593rem">${ip.sensitivity === 0 ? esc(tOr("interp.sens_off", "Off")) : `${ip.sensitivity}%`}</span>
               </div>
-              <input type="range" id="ip-sens" class="range-slider" min="0" max="100" value="${ip.sensitivity}" style="max-width:380px;width:100%" />
+              <input type="range" id="ip-sens" class="range-slider" aria-label="${esc(tOr("interp.sens", "Scene cut sensitivity"))}" min="0" max="100" value="${ip.sensitivity}" style="max-width:380px;width:100%" />
             </div>
             <div class="v3-toggle-stack">
               <div title="${esc(tOr("interp.h.stream", "Each generated frame is encoded and deleted right away, so the video is ready when RIFE finishes and temporary files stay small even at 10×."))}">
@@ -323,7 +323,7 @@ export function renderInterpolate(ws) {
       </div>
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="ip-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(t("interp.start")))}</button>
+        <button type="button" class="btn-primary ${f ? "" : "is-empty-hint"}" id="ip-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(t("interp.start")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-interpolate">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -490,14 +490,14 @@ export function renderUpscale(ws) {
                 <span class="muted-text" style="font-size:0.8741rem">${esc(tOr("up.denoise", "Denoise strength (wdn blend)"))}</span>
                 <span class="mono" id="up-dnv" style="font-size:0.8296rem">${u.denoise ?? 50}%</span>
               </div>
-              <input type="range" id="up-dn" class="range-slider" min="0" max="100" value="${u.denoise ?? 50}" style="width:100%" />
+              <input type="range" id="up-dn" class="range-slider" aria-label="${esc(tOr("up.denoise", "Denoise strength"))}" min="0" max="100" value="${u.denoise ?? 50}" style="width:100%" />
             </div>
             <div class="lut-sl-row">
               <div class="row-inline" style="justify-content:space-between;margin-bottom:4px">
                 <span class="muted-text" style="font-size:0.8741rem">${esc(tOr("up.grain", "Film grain"))}</span>
                 <span class="mono" id="up-grv" style="font-size:0.8296rem">${u.grain ?? 0}</span>
               </div>
-              <input type="range" id="up-gr" class="range-slider" min="0" max="15" value="${u.grain ?? 0}" style="width:100%" />
+              <input type="range" id="up-gr" class="range-slider" aria-label="${esc(tOr("up.grain", "Film grain"))}" min="0" max="15" value="${u.grain ?? 0}" style="width:100%" />
             </div>
           </div>
           ${modelListHtml("upscale")}`,
@@ -538,7 +538,7 @@ export function renderUpscale(ws) {
         </div>` : ""}
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="up-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(t("up.start")))}</button>
+        <button type="button" class="btn-primary ${f ? "" : "is-empty-hint"}" id="up-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(t("up.start")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-upscale">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -861,14 +861,14 @@ export function renderSubtitles(ws) {
                     <span class="field-label" style="margin:0">${esc(tOr("cap.size", "Text size"))}</span>
                     <span class="mono muted-text" id="cap-szv" style="font-size:0.84rem">${cap.size}%</span>
                   </div>
-                  <input type="range" id="cap-size" class="range-slider" min="5" max="16" value="${cap.size}" style="width:100%" />
+                  <input type="range" id="cap-size" class="range-slider" aria-label="${esc(tOr("cap.size", "Text size"))}" min="5" max="16" value="${cap.size}" style="width:100%" />
                 </div>
                 <div>
                   <div class="row-inline" style="justify-content:space-between;margin-bottom:4px">
                     <span class="field-label" style="margin:0">${esc(tOr("cap.pos", "Vertical position"))}</span>
                     <span class="mono muted-text" id="cap-posv" style="font-size:0.84rem">${cap.pos}%</span>
                   </div>
-                  <input type="range" id="cap-pos" class="range-slider" min="10" max="90" value="${cap.pos}" style="width:100%" />
+                  <input type="range" id="cap-pos" class="range-slider" aria-label="${esc(tOr("cap.pos", "Vertical position"))}" min="10" max="90" value="${cap.pos}" style="width:100%" />
                 </div>
               </div>
 
@@ -881,13 +881,13 @@ export function renderSubtitles(ws) {
                 <div>
                   <span class="field-label">${esc(tOr("cap.color", "Text color"))}</span>
                   <div class="swatch-row">
-                    ${CAP_COLORS.map((hex) => `<button type="button" class="swatch-btn" data-ccol="${hex}" aria-pressed="${cap.color.toUpperCase() === hex}" style="background:${hex}" title="${hex}"></button>`).join("")}
+                    ${CAP_COLORS.map((hex) => `<button type="button" class="swatch-btn" data-ccol="${hex}" aria-pressed="${cap.color.toUpperCase() === hex}" aria-label="${hex}" style="background:${hex}" title="${hex}"></button>`).join("")}
                   </div>
                 </div>
                 <div>
                   <span class="field-label">${esc(tOr("cap.accent", "Spoken word highlight"))}</span>
                   <div class="swatch-row">
-                    ${CAP_COLORS.map((hex) => `<button type="button" class="swatch-btn" data-cacc="${hex}" aria-pressed="${cap.accent.toUpperCase() === hex}" style="background:${hex}" title="${hex}"></button>`).join("")}
+                    ${CAP_COLORS.map((hex) => `<button type="button" class="swatch-btn" data-cacc="${hex}" aria-pressed="${cap.accent.toUpperCase() === hex}" aria-label="${hex}" style="background:${hex}" title="${hex}"></button>`).join("")}
                   </div>
                 </div>
               </div>
@@ -909,7 +909,7 @@ export function renderSubtitles(ws) {
       })() : ""}
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="sub-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(t("sub.start")))}</button>
+        <button type="button" class="btn-primary ${f ? "" : "is-empty-hint"}" id="sub-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(t("sub.start")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-subtitles">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -1081,7 +1081,7 @@ export function renderVocals(ws) {
       </div>
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="vc-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(t("voc.start")))}</button>
+        <button type="button" class="btn-primary ${f ? "" : "is-empty-hint"}" id="vc-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(t("voc.start")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-vocals">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -1197,7 +1197,7 @@ export function renderEnhance(ws) {
       </div>
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="enh-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(t("enh.start")))}</button>
+        <button type="button" class="btn-primary ${f ? "" : "is-empty-hint"}" id="enh-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(t("enh.start")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-enhance">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -1299,14 +1299,14 @@ export function renderBgRemove(ws) {
                 <span class="muted-text" style="font-size:0.8741rem">${esc(tOr("bg.similarity", "Key similarity"))}</span>
                 <span class="mono" id="bg-simv" style="font-size:0.8296rem">${b.similarity ?? 30}%</span>
               </div>
-              <input type="range" id="bg-sim" class="range-slider" min="5" max="70" value="${b.similarity ?? 30}" style="width:100%" />
+              <input type="range" id="bg-sim" class="range-slider" aria-label="${esc(tOr("bg.similarity", "Key similarity"))}" min="5" max="70" value="${b.similarity ?? 30}" style="width:100%" />
             </div>
             <div class="lut-sl-row">
               <div class="row-inline" style="justify-content:space-between;margin-bottom:4px">
                 <span class="muted-text" style="font-size:0.8741rem">${esc(tOr("bg.blend", "Edge softness / blend"))}</span>
                 <span class="mono" id="bg-bldv" style="font-size:0.8296rem">${b.blend ?? 10}%</span>
               </div>
-              <input type="range" id="bg-bld" class="range-slider" min="0" max="40" value="${b.blend ?? 10}" style="width:100%" />
+              <input type="range" id="bg-bld" class="range-slider" aria-label="${esc(tOr("bg.blend", "Edge softness / blend"))}" min="0" max="40" value="${b.blend ?? 10}" style="width:100%" />
             </div>
           </div>` : ""}
 
@@ -1360,7 +1360,7 @@ export function renderBgRemove(ws) {
       })() : ""}
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="bg-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(t("bg.start")))}</button>
+        <button type="button" class="btn-primary ${f ? "" : "is-empty-hint"}" id="bg-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(t("bg.start")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-bgremove">${esc(t("job.cancel"))}</button>` : ""}
       </div>
 
@@ -1567,7 +1567,7 @@ export function renderErase(ws) {
             <div>
               <span class="field-label" style="margin-bottom:8px">${esc(tOr("er.brush_size", "Brush size"))}</span>
               <div class="row-inline" style="gap:10px;padding-bottom:6px">
-                <input type="range" id="er-bs" class="range-slider" min="6" max="120" value="${er.brushSize}" style="width:92px" />
+                <input type="range" id="er-bs" class="range-slider" aria-label="${esc(tOr("er.brush_size", "Brush size"))}" min="6" max="120" value="${er.brushSize}" style="width:92px" />
                 <span class="muted-text mono" id="er-bsv" style="font-size:0.8889rem;min-width:40px">${er.brushSize} px</span>
               </div>
             </div>
@@ -1624,7 +1624,7 @@ export function renderErase(ws) {
         </div>` : ""}
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="er-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(t("er.start")))}</button>
+        <button type="button" class="btn-primary ${f ? "" : "is-empty-hint"}" id="er-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(t("er.start")))}</button>
         ${f ? `<button type="button" class="btn-outline" id="er-pv-btn" ${er.pvBusy || slot.running ? "disabled" : ""}>${iconSpan("scan-eye", "sm")}<span>${esc(er.pvBusy ? tOr("compare.rendering", "Rendering…") : tOr("common.preview", "Preview"))}</span></button>` : ""}
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-erase">${esc(t("job.cancel"))}</button>` : ""}
       </div>

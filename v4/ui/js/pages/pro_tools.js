@@ -145,15 +145,15 @@ export function renderDedupe(ws) {
           ${toggleRowHtml("dd-sim", L("Also find visually similar photos (resized / recompressed via 64-bit dHash)", "Görsel olarak benzer fotoğrafları da bul (küçültülmüş / yeniden sıkıştırılmış · 64-bit dHash)"), d.includeSimilar)}
         </div>
         ${d.includeSimilar ? `
-          <div class="row-inline" style="gap:12px;margin-top:12px">
-            <span class="muted-text" style="font-size:0.8889rem">${esc(L("Similarity threshold", "Benzerlik eşiği"))}</span>
+          <div class="row-inline" style="gap:12px;margin-top:12px;flex-wrap:wrap">
+            <label for="dd-ham" class="muted-text" style="font-size:0.8889rem">${esc(L("Similarity threshold", "Benzerlik eşiği"))}</label>
             <input type="range" id="dd-ham" class="range-slider" min="2" max="14" step="1" value="${d.maxHamming}" style="max-width:200px" />
             <span class="mono muted-text" id="dd-ham-v" style="font-size:0.8593rem">≥ ${simPctMin}%</span>
           </div>` : ""}
       </div>
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="dd-scan" ${d.scanning ? "disabled" : ""}>
+        <button type="button" class="btn-primary ${d.folder ? "" : "is-empty-hint"}" id="dd-scan" ${d.scanning ? "disabled" : ""}>
           ${esc(primaryLabel(d.scanning ? L("Scanning…", "Taranıyor…") : L("Scan with BLAKE3", "BLAKE3 ile Tara")))}
         </button>
         ${allGroups.length ? `<button type="button" class="btn-tool" id="dd-auto">${esc(L("Auto-select copies", "Kopyaları seç"))}</button>` : ""}
@@ -177,7 +177,7 @@ export function renderDedupe(ws) {
             <span class="intel-pill"><strong>${fmtBytes(r.total_wasted_bytes)}</strong> ${esc(L("reclaimable", "kazanılabilir"))}</span>
             <span class="intel-pill"><strong>${r.elapsed_ms} ms</strong> · ${r.threads}T</span>
           </div>
-          ${!allGroups.length ? `<p class="muted-text" style="margin:12px 0 0;font-size:0.9481rem">${esc(L("No duplicates or similar photos found — folder is spotless!", "Kopya veya benzer fotoğraf bulunamadı — klasör tertemiz!"))}</p>` : ""}
+          ${!allGroups.length ? `<p class="muted-text" style="margin:12px 0 0;font-size:0.9481rem">${esc(L("No duplicates or similar photos found, folder is spotless.", "Kopya veya benzer fotoğraf bulunamadı, klasör tertemiz."))}</p>` : ""}
         </div>
 
         ${allGroups.slice(0, 60).map((g, gi) => `
@@ -341,7 +341,7 @@ export function renderExif(ws) {
       ${ex.files.length ? `
         <div class="card" style="padding:14px 18px">
           <div class="row-inline" style="justify-content:space-between;margin-bottom:8px">
-            <span style="font-size:0.963rem;font-weight:500">${ex.files.length} ${esc(L("file(s) queued — zero re-encode", "dosya sırada — yeniden sıkıştırmasız"))}</span>
+            <span style="font-size:0.963rem;font-weight:500">${ex.files.length} ${esc(L("file(s) queued, zero re-encode", "dosya sırada, yeniden sıkıştırmasız"))}</span>
             <div class="row-inline" style="gap:8px">
               <button type="button" class="btn-ghost" id="ex-add" style="font-size:0.8889rem">+ ${esc(L("Add", "Ekle"))}</button>
               <button type="button" class="btn-ghost" id="ex-clr" style="font-size:0.8889rem">${esc(t("common.clear"))}</button>
@@ -393,7 +393,7 @@ export function renderExif(ws) {
       </div>
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="ex-go" ${ex.cleaning ? "disabled" : ""}>
+        <button type="button" class="btn-primary ${ex.files.length ? "" : "is-empty-hint"}" id="ex-go" ${ex.cleaning ? "disabled" : ""}>
           ${esc(primaryLabel(ex.cleaning ? L("Cleaning…", "Temizleniyor…") : L("Strip metadata losslessly", "Üstveriyi kayıpsız temizle")))}
         </button>
       </div>
@@ -501,11 +501,14 @@ export function renderLut(ws) {
   const f = lt.file;
   const slot = state.jobs.lut;
 
+  const activePresetRow = LUT_PRESETS.find(([k]) => k === g.preset);
+  const activePresetLbl = lt.cubeTitle || (activePresetRow ? L(activePresetRow[1], activePresetRow[2]) : g.preset.replace(/_/g, " "));
+
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
       ${pageHeaderHtml("lut")}
 
-      ${dropZoneHtml({ id: "lut-drop", exts: "PNG, JPG, WEBP, MP4, MKV, MOV", slim: true })}
+      ${dropZoneHtml({ id: "lut-drop", exts: "PNG, JPG, WEBP, MP4, MKV, MOV", slim: true, slimText: f ? "" : tOr("lut.drop_empty", "Drop a photo or video here, or click to choose") })}
       ${f ? fileChipHtml(f, "lut-clr", slot.running) : ""}
 
       <div class="card" style="padding:14px">
@@ -515,7 +518,7 @@ export function renderLut(ws) {
             <span class="lut-split-knob"></span>
           </div>
           <span class="lut-tag is-l">${esc(L("Before", "Önce"))}</span>
-          <span class="lut-tag is-r">${esc(lt.cubeTitle || g.preset.replace(/_/g, " "))}</span>
+          <span class="lut-tag is-r">${esc(activePresetLbl)}</span>
         </div>
         <div class="row-inline" style="justify-content:space-between;margin-top:10px;flex-wrap:wrap;gap:8px">
           <div class="row-inline" style="gap:6px;flex-wrap:wrap">
@@ -535,10 +538,10 @@ export function renderLut(ws) {
           ${LUT_SLIDERS.map(([key, en, tr, min, max, step, fmt]) => `
             <div class="lut-sl-row">
               <div class="row-inline" style="justify-content:space-between;margin-bottom:4px">
-                <span class="muted-text" style="font-size:0.8741rem">${esc(L(en, tr))}</span>
+                <label for="lut-sl-${key}" class="muted-text" style="font-size:0.8741rem">${esc(L(en, tr))}</label>
                 <span class="mono" id="lv-${key}" style="font-size:0.8296rem">${esc(fmt(g[key] ?? 0))}</span>
               </div>
-              <input type="range" class="range-slider" data-lk="${key}" min="${min}" max="${max}" step="${step}" value="${g[key] ?? 0}" style="width:100%" />
+              <input type="range" id="lut-sl-${key}" class="range-slider" data-lk="${key}" min="${min}" max="${max}" step="${step}" value="${g[key] ?? 0}" style="width:100%" />
             </div>`).join("")}
         </div>
         ${f && f.kind === "image" ? `
@@ -554,7 +557,7 @@ export function renderLut(ws) {
       </div>
 
       <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary" id="lut-go" ${slot.running ? "disabled" : ""}>
+        <button type="button" class="btn-primary ${f ? "" : "is-empty-hint"}" id="lut-go" ${slot.running ? "disabled" : ""}>
           ${esc(primaryLabel(f?.kind === "video" ? L("Apply 3D LUT to Video", "Videoya 3D LUT Uygula") : L("Export Graded Photo", "Renkli Fotoğrafı Kaydet")))}
         </button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-lut">${esc(t("job.cancel"))}</button>` : ""}

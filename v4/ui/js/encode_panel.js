@@ -155,8 +155,8 @@ export function presetOptionsHtml(groups, selectedId, userPresets = {}) {
     .join("");
   const userNames = Object.keys(userPresets || {}).sort();
   const userHtml = userNames.length
-    ? `<optgroup label="★ ${esc(tOr("tp.button", "Saved settings"))}">
-        ${userNames.map((nm) => `<option value="user:${esc(nm)}" ${selectedId === `user:${nm}` ? "selected" : ""}>★ ${esc(nm)}</option>`).join("")}
+    ? `<optgroup label="${esc(tOr("tp.button", "Saved settings"))}">
+        ${userNames.map((nm) => `<option value="user:${esc(nm)}" ${selectedId === `user:${nm}` ? "selected" : ""}>${esc(nm)}</option>`).join("")}
        </optgroup>`
     : "";
   return customOpt + builtIn + userHtml;
@@ -402,7 +402,7 @@ export function encodePanelHtml(prefix, hostObj, presetGroups, fileInfo, kind = 
             </div>` : ""}
         </div>
 
-        ${isAudioOnly ? `<p class="muted-text" style="margin:14px 0 0;font-size:0.8889rem">${esc(tOr("enc.audio_only_note", "Audio-only output — video stream is stripped automatically."))}</p>` : ""}
+        ${isAudioOnly ? `<p class="muted-text" style="margin:14px 0 0;font-size:0.8889rem">${esc(tOr("enc.audio_only_note", "Audio-only output. Video stream is stripped automatically."))}</p>` : ""}
 
         ${!isAudioOnly && !isCopy && !isProres && !isDnxhr ? `
           <div style="margin-top:16px">
@@ -413,7 +413,7 @@ export function encodePanelHtml(prefix, hostObj, presetGroups, fileInfo, kind = 
             ${o.rc === "crf" ? `
               <div class="row-inline" style="gap:16px">
                 <span class="mono muted-text" id="${p}-crfv" style="min-width:140px;font-size:0.8889rem">CRF ${o.crf} · ${esc(qWord(o.vcodec, o.crf))}</span>
-                <input type="range" id="${p}-crf" class="range-slider" min="${crfLo}" max="${crfHi}" value="${o.crf}" style="flex:1" />
+                <input type="range" id="${p}-crf" class="range-slider" aria-label="${esc(tOr("enc.quality", "Quality (CRF)"))}" min="${crfLo}" max="${crfHi}" value="${o.crf}" style="flex:1" />
               </div>` : ""}
             ${o.rc === "abr" || o.rc === "2pass" ? `
               <div class="row-inline" style="gap:10px">
@@ -553,7 +553,7 @@ export function encodePanelHtml(prefix, hostObj, presetGroups, fileInfo, kind = 
                 <span class="muted-text" style="font-size:0.8741rem">${esc(tOr(lk, fb))}</span>
                 <span class="mono" id="${p}-fv-${k}" style="font-size:0.8296rem">${fmtS(o[k] || 0)}</span>
               </div>
-              <input type="range" class="range-slider" data-ep-sl="${k}" min="${lo}" max="${hi}" value="${o[k] || 0}" style="width:100%" />
+              <input type="range" class="range-slider" data-ep-sl="${k}" aria-label="${esc(tOr(lk, fb))}" min="${lo}" max="${hi}" value="${o[k] || 0}" style="width:100%" />
             </div>`).join("")}
         </div>
         <div class="v3-toggle-stack" style="margin-top:14px">
@@ -629,7 +629,7 @@ export function encodePanelHtml(prefix, hostObj, presetGroups, fileInfo, kind = 
         </div>
         <span class="field-label">${esc(tOr("enc.ext_subs", "External subtitle file"))}</span>
         <div class="row-inline" style="gap:8px">
-          <input type="text" id="${p}-extsub" class="line-input mono" readonly value="${esc(o.ext_subs || "")}" placeholder="${esc(tOr("enc.ext_none", "None (.srt / .ass / .vtt)"))}" style="flex:1;font-size:0.8741rem" />
+          <input type="text" id="${p}-extsub" class="line-input mono" aria-label="${esc(tOr("enc.ext_subs", "External subtitle file"))}" readonly value="${esc(o.ext_subs || "")}" placeholder="${esc(tOr("enc.ext_none", "None (.srt / .ass / .vtt)"))}" style="flex:1;font-size:0.8741rem" />
           <button type="button" class="btn-tool" id="${p}-picksub">${iconSpan("plus", "xs")}<span>${esc(tOr("enc.ext_pick", "Choose…"))}</span></button>
           ${o.ext_subs ? `<button type="button" class="icon-btn xs" id="${p}-clrsub" aria-label="${esc(tOr("common.clear", "Clear"))}">${iconSpan("x", "xs")}</button>` : ""}
         </div>
