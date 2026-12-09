@@ -83,6 +83,7 @@ export const state = {
   settings: {},
   themes: [],
   ufukTheme: null,
+  specialThemes: [],
   locale: { lang: "en", rtl: false, strings: {}, available: [] },
   history: [],
   ffmpeg: null,
@@ -132,6 +133,7 @@ export const state = {
 
 export const hooks = {
   ufuk: null,
+  celestial: null,
   particles: null,
   renderPage: () => {},
   renderDrawer: () => {},

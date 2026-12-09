@@ -2911,3 +2911,310 @@ body.theme-light .dep-modal {
   border-top: 1px solid var(--side-line, var(--border));
   padding-top: 9px;
 }
+
+/* ==========================================================================
+   Photographic Deep-Space Special Themes (Real NASA Earth & Moon + Parallax)
+   ========================================================================== */
+#celestial-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: #000000;
+  opacity: 0;
+  transition: opacity 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#celestial-backdrop.is-vis {
+  opacity: 1;
+}
+
+.celestial-stars {
+  position: absolute;
+  inset: -20px;
+  width: calc(100% + 40px);
+  height: calc(100% + 40px);
+  z-index: 1;
+  display: block;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.celestial-layer {
+  position: absolute;
+  inset: -34px;
+  width: calc(100% + 68px);
+  height: calc(100% + 68px);
+  z-index: 2;
+  mix-blend-mode: screen;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.celestial-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center center;
+  display: block;
+  user-select: none;
+  opacity: 0.94;
+  transform: scale(1.035);
+  transition: transform 680ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#celestial-backdrop.is-vis .celestial-img {
+  transform: scale(1.0);
+}
+
+#celestial-backdrop.mode-moon .celestial-img {
+  object-position: center 78%;
+}
+
+#celestial-backdrop.mode-earth .celestial-img {
+  object-position: 78% center;
+}
+
+/* Soft edge readability vignette so sidebar & top headers stay effortlessly legible */
+.celestial-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, rgba(0, 0, 0, 0.56) 0%, rgba(0, 0, 0, 0.22) 22%, rgba(0, 0, 0, 0) 48%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.34) 0%, rgba(0, 0, 0, 0) 18%);
+}
+
+[dir="rtl"] .celestial-vignette {
+  background:
+    linear-gradient(270deg, rgba(0, 0, 0, 0.56) 0%, rgba(0, 0, 0, 0.22) 22%, rgba(0, 0, 0, 0) 48%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.34) 0%, rgba(0, 0, 0, 0) 18%);
+}
+
+/* Crisp OLED dark frosted glass cards over real Earth & Moon scenes */
+body.celestial-on .card {
+  backdrop-filter: blur(14px) saturate(118%);
+  -webkit-backdrop-filter: blur(14px) saturate(118%);
+}
+
+body.celestial-on .sidebar {
+  backdrop-filter: blur(18px) saturate(115%);
+  -webkit-backdrop-filter: blur(18px) saturate(115%);
+}
+
+body.celestial-on .shell::before {
+  opacity: 0.92;
+}
+
+/* Keep floating headings & log disclosure razor-legible over sunlit craters/clouds */
+body.celestial-on .page-title,
+body.celestial-on .page-sub,
+body.celestial-on .home-greeting,
+body.celestial-on .log-toggle {
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.9);
+}
+
+body.celestial-on .log-toggle {
+  color: rgba(242, 245, 250, 0.84);
+}
+
+body.no-anim #celestial-backdrop,
+body.no-anim .celestial-img {
+  transition: none !important;
+  transform: scale(1.0) !important;
+}
+
+/* ==========================================================================
+   YouTube-Style Hover Preview Card for Special Theme Dropdown
+   ========================================================================== */
+.v3-select-preview {
+  position: fixed;
+  z-index: 121;
+  width: 252px;
+  border-radius: 13px;
+  overflow: hidden;
+  pointer-events: none;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(14, 15, 19, 0.94);
+  backdrop-filter: blur(22px) saturate(135%);
+  -webkit-backdrop-filter: blur(22px) saturate(135%);
+  box-shadow:
+    0 22px 54px rgba(0, 0, 0, 0.65),
+    0 4px 14px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  opacity: 0;
+  transform: translate3d(-6px, 0, 0) scale(0.96);
+  transition:
+    opacity 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 170ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.v3-select-preview.is-open {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.v3-prev-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: #000000;
+}
+
+.v3-prev-art {
+  position: absolute;
+  inset: -8px;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  transition: opacity 180ms ease;
+}
+
+.v3-select-preview[data-kind="earth"] .v3-prev-art {
+  background-position: 82% center;
+  animation: v3PrevDrift 9s ease-in-out infinite alternate;
+}
+
+.v3-select-preview[data-kind="moon"] .v3-prev-art {
+  background-position: center 76%;
+  animation: v3PrevDrift 10s ease-in-out infinite alternate;
+}
+
+.v3-select-preview[data-kind="moon"] .v3-prev-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background-image:
+    radial-gradient(1px 1px at 18% 22%, rgba(255, 255, 255, 0.72), transparent),
+    radial-gradient(1px 1px at 42% 14%, rgba(208, 226, 255, 0.65), transparent),
+    radial-gradient(1.2px 1.2px at 68% 26%, rgba(255, 255, 255, 0.78), transparent),
+    radial-gradient(1px 1px at 84% 16%, rgba(255, 255, 255, 0.55), transparent),
+    radial-gradient(1px 1px at 31% 38%, rgba(255, 255, 255, 0.45), transparent),
+    radial-gradient(1px 1px at 56% 32%, rgba(210, 225, 255, 0.6), transparent);
+}
+
+.v3-select-preview[data-kind="ufuk"] .v3-prev-art {
+  background:
+    radial-gradient(54% 48% at 54% 96%, rgba(255, 255, 255, 0.92) 0%, rgba(255, 146, 54, 0.62) 28%, rgba(77, 133, 255, 0.36) 56%, transparent 78%),
+    radial-gradient(40% 34% at 40% 100%, rgba(255, 118, 34, 0.68), transparent 72%),
+    radial-gradient(42% 36% at 72% 100%, rgba(72, 132, 255, 0.62), transparent 74%),
+    #000000;
+  animation: v3PrevDrift 7s ease-in-out infinite alternate;
+}
+
+.v3-select-preview[data-kind="uwu"] .v3-prev-art {
+  background:
+    radial-gradient(56% 52% at 24% 24%, rgba(255, 154, 204, 0.72), transparent 70%),
+    radial-gradient(50% 46% at 80% 78%, rgba(206, 178, 255, 0.68), transparent 72%),
+    #fff0f6;
+}
+
+.v3-select-preview[data-kind="none"] .v3-prev-art {
+  background:
+    radial-gradient(55% 48% at 24% 24%, var(--prev-g1, rgba(90, 96, 110, 0.42)), transparent 72%),
+    radial-gradient(52% 46% at 80% 78%, var(--prev-g2, rgba(70, 52, 62, 0.38)), transparent 74%),
+    var(--prev-bg, #18191c);
+}
+
+@keyframes v3PrevDrift {
+  0%   { transform: translate3d(-4px, -2px, 0) scale(1.03); }
+  100% { transform: translate3d(4px, 2px, 0) scale(1.06); }
+}
+
+/* Subtle miniature Amara Suite window silhouette inside preview */
+.v3-prev-chrome {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  pointer-events: none;
+}
+
+.v3-prev-side {
+  width: 22%;
+  height: 100%;
+  background: rgba(0, 0, 0, 0.38);
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.v3-prev-main {
+  flex: 1;
+  padding: 14px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.v3-prev-main i {
+  display: block;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.v3-prev-main i:first-child {
+  height: 24px;
+  width: 72%;
+}
+
+.v3-prev-main i:last-child {
+  height: 36px;
+  width: 58%;
+}
+
+.v3-select-preview.is-light .v3-prev-side {
+  background: rgba(255, 240, 247, 0.68);
+  border-right-color: rgba(140, 95, 128, 0.16);
+}
+
+.v3-select-preview.is-light .v3-prev-main i {
+  background: rgba(255, 255, 255, 0.74);
+  border-color: rgba(245, 179, 209, 0.55);
+}
+
+.v3-prev-cap {
+  padding: 9px 12px 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.v3-prev-title {
+  font-size: 0.87rem;
+  font-weight: 600;
+  color: #f5f5f7;
+  line-height: 1.25;
+}
+
+.v3-prev-sub {
+  margin-top: 2px;
+  font-size: 0.76rem;
+  color: rgba(235, 235, 240, 0.64);
+  line-height: 1.3;
+}
+
+body.theme-light .v3-select-preview {
+  background: rgba(255, 252, 254, 0.96);
+  border-color: var(--border);
+  box-shadow: 0 18px 42px rgba(20, 12, 18, 0.16);
+}
+
+body.theme-light .v3-prev-cap {
+  border-top-color: var(--line);
+}
+
+body.theme-light .v3-prev-title {
+  color: var(--text);
+}
+
+body.theme-light .v3-prev-sub {
+  color: var(--muted);
+}
+
+body.no-anim .v3-prev-art {
+  animation: none !important;
+}

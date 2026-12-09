@@ -152,6 +152,10 @@ const MOCK_THEMES = [
   { id: "uwu", dark: false, bg: "#fff0f6", side: "#ffe3ee", surface: "#ffffff", surface2: "#ffeef5", border: "#f5c3d7", text: "#4a2340", muted: "#8c5f80", accent: "#ff5fa2", accent2: "#a86bff", on_accent: "#4a2340", glow: ["#ffbcd9", "#e2cfff", "#ffd9e8"] },
 ];
 const MOCK_UFUK = { id: "ufuk", dark: true, bg: "#000000", side: "#050506", surface: "#111113", surface2: "#1a1a1d", border: "#2a2a2e", text: "#f5f5f7", muted: "#8e8e93", accent: "#f5f5f7", accent2: "#a1a1a6", on_accent: "#000000", glow: [] };
+const MOCK_SPECIAL_THEMES = [
+  { id: "earth", dark: true, bg: "#000000", side: "#04060a", surface: "#0d1118", surface2: "#141a24", border: "#222c3c", text: "#f2f6fb", muted: "#8b98ab", accent: "#60a5fa", accent2: "#fbbf64", on_accent: "#030b16", glow: [] },
+  { id: "moon", dark: true, bg: "#000000", side: "#050507", surface: "#101114", surface2: "#181a1f", border: "#2a2d35", text: "#f4f6fa", muted: "#9095a0", accent: "#d6deec", accent2: "#8fa1be", on_accent: "#07080b", glow: [] },
+];
 const MOCK_LANGS = [
   { code: "en", label: "English", rtl: false },
   { code: "tr", label: "Türkçe", rtl: false },
@@ -169,6 +173,7 @@ const mockSettings = {
   theme: "graphite",
   glass: true,
   ufuk: true,
+  special_theme: "ufuk",
   ufuk_shape: "sphere",
   glass_box: true,
   calm: false,
@@ -223,6 +228,7 @@ async function mockInvoke(cmd, args) {
       settings: { ...mockSettings },
       themes: MOCK_THEMES,
       ufuk_theme: MOCK_UFUK,
+      special_themes: MOCK_SPECIAL_THEMES,
       locale: await fetchMockLocale(mockSettings.language),
       history: [],
     };

@@ -78,6 +78,14 @@ pub fn ufuk_theme() -> ThemeDef {
     th("ufuk", true, "#000000", "#050506", "#111113", "#1a1a1d", "#2a2a2e", "#f5f5f7", "#8e8e93", "#f5f5f7", "#a1a1a6", "#000000", &[])
 }
 
+/// Photographic deep-space Special Themes (real public-domain NASA imagery + subtle parallax).
+pub fn special_themes() -> Vec<ThemeDef> {
+    vec![
+        th("earth", true, "#000000", "#04060a", "#0d1118", "#141a24", "#222c3c", "#f2f6fb", "#8b98ab", "#60a5fa", "#fbbf64", "#030b16", &[]),
+        th("moon", true, "#000000", "#050507", "#101114", "#181a1f", "#2a2d35", "#f4f6fa", "#9095a0", "#d6deec", "#8fa1be", "#07080b", &[]),
+    ]
+}
+
 pub fn data_dir() -> PathBuf {
     let base = dirs::config_dir()
         .or_else(dirs::home_dir)
@@ -105,6 +113,7 @@ pub fn default_settings() -> Map<String, Value> {
     m.insert("particle_style".into(), Value::String("stars".into()));
     m.insert("uwu".into(), Value::Bool(false));
     m.insert("ufuk".into(), Value::Bool(true));
+    m.insert("special_theme".into(), Value::String("ufuk".into()));
     m.insert("ufuk_shape".into(), Value::String("sphere".into()));
     m.insert("glass_box".into(), Value::Bool(true));
     m.insert("calm".into(), Value::Bool(false));
@@ -160,10 +169,23 @@ impl SettingsStore {
         if let Some(sp) = seed_path {
             if let Ok(raw) = fs::read_to_string(&sp) {
                 if let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(&raw) {
+                    let has_special = obj.contains_key("special_theme");
                     for (k, v) in obj {
                         if data.contains_key(&k) {
                             data.insert(k, v);
                         }
+                    }
+                    if !has_special {
+                        let legacy_uwu = data.get("uwu").and_then(Value::as_bool).unwrap_or(false);
+                        let legacy_ufuk = data.get("ufuk").and_then(Value::as_bool).unwrap_or(true);
+                        let derived = if legacy_uwu {
+                            "uwu"
+                        } else if legacy_ufuk {
+                            "ufuk"
+                        } else {
+                            "none"
+                        };
+                        data.insert("special_theme".into(), Value::String(derived.into()));
                     }
                 }
             }
@@ -226,5 +248,10 @@ mod tests {
     fn has_all_15_themes_plus_ufuk() {
         assert_eq!(all_themes().len(), 15);
         assert_eq!(ufuk_theme().id, "ufuk");
+        let sp = special_themes();
+        assert_eq!(sp.len(), 2);
+        assert_eq!(sp[0].id, "earth");
+        assert_eq!(sp[1].id, "moon");
+        assert_eq!(default_settings().get("special_theme").and_then(Value::as_str), Some("ufuk"));
     }
 }

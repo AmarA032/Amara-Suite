@@ -1031,11 +1031,15 @@ let selectGlobalsBound = false;
 
 export function closeAllSelectMenus(returnFocus = false) {
   if (!activeSelectMenu) return;
-  const { menu, trigger } = activeSelectMenu;
+  const { menu, trigger, previewEl } = activeSelectMenu;
   activeSelectMenu = null;
   trigger.classList.remove("is-open");
   trigger.setAttribute("aria-expanded", "false");
   menu.classList.remove("is-open");
+  if (previewEl) {
+    previewEl.classList.remove("is-open");
+    setTimeout(() => previewEl.remove(), 170);
+  }
   const dead = menu;
   setTimeout(() => dead.remove(), 170);
   if (returnFocus && trigger.isConnected) trigger.focus();
@@ -1072,6 +1076,7 @@ function bindSelectGlobals() {
       activeSelectMenu.hi = enabledIdx[cur];
       opts.forEach((b, i) => b.classList.toggle("is-hi", i === activeSelectMenu.hi));
       opts[activeSelectMenu.hi]?.scrollIntoView({ block: "nearest" });
+      activeSelectMenu.onHighlight?.(activeSelectMenu.hi);
       return;
     }
     if (e.key === "Enter" || e.key === " ") {
@@ -1181,9 +1186,84 @@ export function upgradeSelects(root) {
       if (select.id) menu.dataset.forSelect = select.id;
 
       const opts = [];
+      const rawOpts = Array.from(select.options);
+      const hasPreview = rawOpts.some((o) => o.dataset.previewKind || o.dataset.previewImg);
+      let previewEl = null;
+      let showPreview = null;
+      if (hasPreview) {
+        previewEl = document.createElement("div");
+        previewEl.className = "v3-select-preview";
+        previewEl.setAttribute("aria-hidden", "true");
+        previewEl.innerHTML = `
+          <div class="v3-prev-stage">
+            <div class="v3-prev-art"></div>
+            <div class="v3-prev-chrome">
+              <span class="v3-prev-side"></span>
+              <span class="v3-prev-main"><i></i><i></i></span>
+            </div>
+          </div>
+          <div class="v3-prev-cap">
+            <div class="v3-prev-title"></div>
+            <div class="v3-prev-sub"></div>
+          </div>
+        `;
+        document.body.appendChild(previewEl);
+        const artEl = previewEl.querySelector(".v3-prev-art");
+        const titleEl = previewEl.querySelector(".v3-prev-title");
+        const subEl = previewEl.querySelector(".v3-prev-sub");
+
+        showPreview = (idx) => {
+          const opt = rawOpts[idx];
+          const btn = opts[idx];
+          if (!opt || !btn || (!opt.dataset.previewKind && !opt.dataset.previewImg)) {
+            previewEl.classList.remove("is-open");
+            return;
+          }
+          const kind = opt.dataset.previewKind || "img";
+          const img = opt.dataset.previewImg || "";
+          previewEl.dataset.kind = kind;
+          previewEl.classList.toggle("is-light", opt.dataset.previewLight === "1");
+          if (img) {
+            artEl.style.backgroundImage = `url("${img}")`;
+          } else {
+            artEl.style.backgroundImage = "";
+          }
+          if (opt.dataset.previewBg) previewEl.style.setProperty("--prev-bg", opt.dataset.previewBg);
+          if (opt.dataset.previewAccent) previewEl.style.setProperty("--prev-acc", opt.dataset.previewAccent);
+          if (opt.dataset.previewG1) previewEl.style.setProperty("--prev-g1", opt.dataset.previewG1);
+          if (opt.dataset.previewG2) previewEl.style.setProperty("--prev-g2", opt.dataset.previewG2);
+          titleEl.textContent = opt.textContent || "";
+          subEl.textContent = opt.dataset.previewSub || "";
+
+          const mr = menu.getBoundingClientRect();
+          const br = btn.getBoundingClientRect();
+          const vwNow = window.innerWidth;
+          const vhNow = window.innerHeight;
+          const pw = 252;
+          const ph = previewEl.offsetHeight || 196;
+          const isRtl = document.documentElement.dir === "rtl";
+          const canRight = mr.right + 12 + pw <= vwNow - 10;
+          const canLeft = mr.left - 12 - pw >= 10;
+          let pLeft;
+          if (isRtl) {
+            pLeft = canLeft ? mr.left - 12 - pw : canRight ? mr.right + 12 : Math.max(10, vwNow - pw - 10);
+          } else {
+            pLeft = canRight ? mr.right + 12 : canLeft ? mr.left - 12 - pw : Math.max(10, vwNow - pw - 10);
+          }
+          const pTop = Math.max(10, Math.min(vhNow - ph - 10, br.top + br.height / 2 - ph / 2));
+          previewEl.style.left = `${pLeft.toFixed(1)}px`;
+          previewEl.style.top = `${pTop.toFixed(1)}px`;
+          previewEl.classList.add("is-open");
+        };
+
+        menu.addEventListener("pointerleave", () => {
+          previewEl?.classList.remove("is-open");
+        });
+      }
+
       let hi = Math.max(0, select.selectedIndex);
       let lastGrp = null;
-      Array.from(select.options).forEach((o, idx) => {
+      rawOpts.forEach((o, idx) => {
         const grp = o.parentElement?.tagName === "OPTGROUP" ? o.parentElement.label : null;
         if (grp && grp !== lastGrp) {
           lastGrp = grp;
@@ -1217,6 +1297,7 @@ export function upgradeSelects(root) {
           if (!activeSelectMenu) return;
           activeSelectMenu.hi = idx;
           opts.forEach((x, j) => x.classList.toggle("is-hi", j === idx));
+          showPreview?.(idx);
         });
         btn.addEventListener("click", (ev) => {
           ev.stopPropagation();
@@ -1269,7 +1350,7 @@ export function upgradeSelects(root) {
 
       trigger.classList.add("is-open");
       trigger.setAttribute("aria-expanded", "true");
-      activeSelectMenu = { menu, trigger, select, opts, hi, syncLabel };
+      activeSelectMenu = { menu, trigger, select, opts, hi, syncLabel, previewEl, onHighlight: showPreview };
 
       requestAnimationFrame(() => {
         menu.classList.add("is-open");

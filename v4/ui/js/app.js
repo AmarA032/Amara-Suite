@@ -11,6 +11,7 @@
  */
 import { invoke, isTauri, listen, openExternal, pickFile, pickFolder, windowControls } from "./ipc.js";
 import { UfukEngine } from "./ufuk-gl.js";
+import { CelestialBackdrop } from "./celestial.js";
 import {
   bindCardRimLight,
   bindFocusRing,
@@ -91,11 +92,13 @@ import {
 } from "./pages/ai.js";
 
 const ufuk = new UfukEngine(document.getElementById("ufuk-canvas"));
+const celestial = new CelestialBackdrop();
 const particles = createParticles(document.getElementById("particle-canvas"));
 const dragFx = createDragFX(ufuk);
 const winApi = windowControls();
 
 hooks.ufuk = ufuk;
+hooks.celestial = celestial;
 hooks.particles = particles;
 hooks.renderPage = () => renderPage(false);
 hooks.renderDrawer = renderTaskDrawer;
@@ -122,14 +125,27 @@ function hexRgba(h, a) {
 /* --------------------------------------------------------------------------
    Theme, Font Size, Locale, Sounds & Particles Application
    -------------------------------------------------------------------------- */
+function getSpecialTheme(s = state.settings) {
+  if (!s) return "ufuk";
+  const sp = s.special_theme;
+  if (sp === "none" || sp === "ufuk" || sp === "uwu" || sp === "earth" || sp === "moon") return sp;
+  if (s.uwu) return "uwu";
+  if (s.ufuk) return "ufuk";
+  return "none";
+}
+
 function applyTheme() {
   const s = state.settings;
-  const isUwu = Boolean(s.uwu);
-  const isUfuk = Boolean(s.ufuk) && !isUwu;
+  const special = getSpecialTheme(s);
+  const isUwu = special === "uwu";
+  const isUfuk = special === "ufuk";
+  const isCelestial = special === "earth" || special === "moon";
   const targetId = isUwu ? "uwu" : s.theme;
   const th = isUfuk
     ? state.ufukTheme
-    : state.themes.find((x) => x.id === targetId) || state.themes[0] || state.ufukTheme;
+    : isCelestial
+      ? state.specialThemes.find((x) => x.id === special) || state.ufukTheme
+      : state.themes.find((x) => x.id === targetId) || state.themes[0] || state.ufukTheme;
   if (!th) return;
 
   const r = document.documentElement.style;
@@ -153,9 +169,9 @@ function applyTheme() {
   r.setProperty("--line-hi", hexRgba(th.text, th.id === "contrast" ? 0.85 : 0.32));
   r.setProperty("--side-line", glass ? hexRgba(th.text, 0.055) : hexRgba(th.text, 0.13));
 
-  if (isUfuk && glass) {
-    r.setProperty("--card", "rgba(0,0,0,0.62)");
-    r.setProperty("--card-border", "rgba(255,255,255,0.072)");
+  if ((isUfuk || isCelestial) && glass) {
+    r.setProperty("--card", isCelestial ? "rgba(6,8,12,0.58)" : "rgba(0,0,0,0.62)");
+    r.setProperty("--card-border", isCelestial ? "rgba(255,255,255,0.085)" : "rgba(255,255,255,0.072)");
   } else if (glass) {
     r.setProperty(
       "--card",
@@ -181,7 +197,9 @@ function applyTheme() {
   r.setProperty(
     "--side-bg",
     glass && dark
-      ? "linear-gradient(180deg, rgba(0,0,0,0.42) 0%, rgba(0,0,0,0.36) 55%, rgba(0,0,0,0.20) 100%)"
+      ? isCelestial
+        ? "linear-gradient(180deg, rgba(0,0,0,0.52) 0%, rgba(0,0,0,0.42) 55%, rgba(0,0,0,0.28) 100%)"
+        : "linear-gradient(180deg, rgba(0,0,0,0.42) 0%, rgba(0,0,0,0.36) 55%, rgba(0,0,0,0.20) 100%)"
       : glass
         ? isUwu
           ? "rgba(255,240,247,0.78)"
@@ -190,8 +208,8 @@ function applyTheme() {
   );
   r.setProperty(
     "--popup-bg",
-    isUfuk
-      ? "rgba(14,14,17,0.92)"
+    isUfuk || isCelestial
+      ? "rgba(12,13,17,0.93)"
       : dark
         ? hexRgba(hexMix(th.surface2, th.bg, 0.25), 0.92)
         : isUwu
@@ -205,7 +223,16 @@ function applyTheme() {
   r.setProperty("--success", dark ? "#4ade80" : "#107736");
   r.setProperty("--danger", dark ? "#f87171" : "#c82323");
   r.setProperty("--warning", dark ? "#fbbf24" : "#9a5404");
-  r.setProperty("--chunk", isUfuk ? "linear-gradient(90deg, #ff8c2e 0%, #ffffff 50%, #4d85ff 100%)" : th.accent);
+  r.setProperty(
+    "--chunk",
+    isUfuk
+      ? "linear-gradient(90deg, #ff8c2e 0%, #ffffff 50%, #4d85ff 100%)"
+      : special === "earth"
+        ? "linear-gradient(90deg, #3b82f6 0%, #93c5fd 56%, #f5c97a 100%)"
+        : special === "moon"
+          ? "linear-gradient(90deg, #94a3b8 0%, #e2e8f0 56%, #f8fafc 100%)"
+          : th.accent
+  );
 
   const g = th.glow || [];
   r.setProperty("--glow-1", g[0] ? hexRgba(g[0], dark ? 0.50 : 0.78) : "transparent");
@@ -230,6 +257,9 @@ function applyTheme() {
 
   document.body.classList.toggle("ufuk-on", isUfuk);
   document.body.classList.toggle("ufuk-glass-on", isUfuk && Boolean(s.glass_box));
+  document.body.classList.toggle("celestial-on", isCelestial);
+  document.body.classList.toggle("celestial-earth", special === "earth");
+  document.body.classList.toggle("celestial-moon", special === "moon");
   document.body.classList.toggle("theme-light", !dark);
   document.body.classList.toggle("theme-uwu", isUwu);
   document.body.classList.toggle("is-calm", Boolean(s.calm));
@@ -237,8 +267,9 @@ function applyTheme() {
 
   const backdrop = document.getElementById("theme-backdrop");
   if (backdrop) {
-    backdrop.hidden = isUfuk;
-    backdrop.style.display = isUfuk ? "none" : "block";
+    const hideStd = isUfuk || isCelestial;
+    backdrop.hidden = hideStd;
+    backdrop.style.display = hideStd ? "none" : "block";
   }
 
   const brandSub = document.getElementById("brand-sub");
@@ -253,6 +284,12 @@ function applyTheme() {
     sidebarWidth: 236,
     visualizer: s.visualizer !== false,
     vizSensitivity: s.viz_sensitivity ?? 70,
+  });
+  celestial.configure({
+    mode: isCelestial ? special : null,
+    calm: Boolean(s.calm),
+    animOn: s.animations !== false,
+    rtl: Boolean(state.locale.rtl),
   });
   syncAudioTap();
 
@@ -473,7 +510,7 @@ hooks.onAllJobsIdle = triggerWhenDone;
 let audioTapWanted = null;
 function syncAudioTap() {
   const s = state.settings || {};
-  const isUfuk = Boolean(s.ufuk) && !s.uwu;
+  const isUfuk = getSpecialTheme(s) === "ufuk";
   const want = isUfuk && s.visualizer !== false && !document.hidden;
   if (want === audioTapWanted) return;
   audioTapWanted = want;
@@ -814,7 +851,10 @@ function renderSettings(ws) {
   ];
   const curP = s.particles ? (s.particle_style || "stars") : "off";
   const fontSz = Number(s.font_size) || 10;
-  const isUfuk = Boolean(s.ufuk) && !s.uwu;
+  const special = getSpecialTheme(s);
+  const isUfuk = special === "ufuk";
+  const stdThemes = state.themes.filter((th) => th.id !== "uwu");
+  const curStd = stdThemes.find((th) => th.id === s.theme) || stdThemes[0] || state.themes[0];
   const morphOn = s.animations !== false && s.morph !== false;
   const morphMs = Math.max(300, Math.min(1500, Number(s.morph_ms) || 540));
 
@@ -846,9 +886,44 @@ function renderSettings(ws) {
             </select>
           </div>
           <div>
+            <label class="field-label" for="set-start">${esc(tOr("set.start_page", "On startup"))}</label>
+            <select id="set-start" class="line-select" style="width:100%">
+              <option value="home" ${(s.start_page || "home") === "home" ? "selected" : ""}>${esc(tOr("set.sp.home", "Home"))}</option>
+              <option value="last" ${s.start_page === "last" ? "selected" : ""}>${esc(tOr("set.sp.last", "Last tool I used"))}</option>
+            </select>
+          </div>
+          <div>
             <label class="field-label" for="set-theme">${esc(t("set.theme"))}</label>
-            <select id="set-theme" class="line-select" style="width:100%" ${isUfuk ? "disabled" : ""}>
-              ${state.themes.map((th) => `<option value="${th.id}" ${(s.uwu ? "uwu" : s.theme) === th.id ? "selected" : ""}>${esc(t(`theme.${th.id}`))}</option>`).join("")}
+            <select id="set-theme" class="line-select" style="width:100%">
+              ${stdThemes.map((th) => `<option value="${th.id}" ${(curStd?.id || s.theme) === th.id ? "selected" : ""}>${esc(t(`theme.${th.id}`))}</option>`).join("")}
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="set-special">${esc(tOr("set.special_theme", "Special theme"))}</label>
+            <select id="set-special" class="line-select" style="width:100%">
+              <option value="none" ${special === "none" ? "selected" : ""}
+                data-preview-kind="none"
+                data-preview-bg="${esc(curStd?.bg || "#18191c")}"
+                data-preview-accent="${esc(curStd?.accent || "#d8394e")}"
+                data-preview-g1="${esc(curStd?.glow?.[0] ? hexRgba(curStd.glow[0], curStd.dark ? 0.65 : 0.85) : "transparent")}"
+                data-preview-g2="${esc(curStd?.glow?.[1] ? hexRgba(curStd.glow[1], curStd.dark ? 0.55 : 0.75) : "transparent")}"
+                data-preview-light="${curStd && !curStd.dark ? "1" : "0"}"
+                data-preview-sub="${esc(tOr("theme.prev.none", "Uses your chosen standard color palette"))}">${esc(tOr("theme.special_none", "Off (Standard theme)"))}</option>
+              <option value="ufuk" ${special === "ufuk" ? "selected" : ""}
+                data-preview-kind="ufuk"
+                data-preview-sub="${esc(tOr("theme.prev.ufuk", "Live horizon shader & music sync"))}">${esc(tOr("theme.ufuk", "Ufuk (Horizon)"))}</option>
+              <option value="uwu" ${special === "uwu" ? "selected" : ""}
+                data-preview-kind="uwu"
+                data-preview-light="1"
+                data-preview-sub="${esc(tOr("theme.prev.uwu", "Pastel pink theme & floating hearts"))}">${esc(t("theme.uwu"))}</option>
+              <option value="earth" ${special === "earth" ? "selected" : ""}
+                data-preview-kind="earth"
+                data-preview-img="assets/themes/earth.webp"
+                data-preview-sub="${esc(tOr("theme.prev.earth", "Real NASA Artemis II photo · Subtle parallax"))}">${esc(tOr("theme.earth", "Earth"))}</option>
+              <option value="moon" ${special === "moon" ? "selected" : ""}
+                data-preview-kind="moon"
+                data-preview-img="assets/themes/moon.webp"
+                data-preview-sub="${esc(tOr("theme.prev.moon", "Real NASA LRO crater photo · Subtle parallax"))}">${esc(tOr("theme.moon", "Moon"))}</option>
             </select>
           </div>
           <div>
@@ -873,13 +948,6 @@ function renderSettings(ws) {
             </select>
           </div>
           <div>
-            <label class="field-label" for="set-start">${esc(tOr("set.start_page", "On startup"))}</label>
-            <select id="set-start" class="line-select" style="width:100%">
-              <option value="home" ${(s.start_page || "home") === "home" ? "selected" : ""}>${esc(tOr("set.sp.home", "Home"))}</option>
-              <option value="last" ${s.start_page === "last" ? "selected" : ""}>${esc(tOr("set.sp.last", "Last tool I used"))}</option>
-            </select>
-          </div>
-          <div>
             <label class="field-label" for="set-smooth">${esc(tOr("set.smooth", "Smoothness"))}</label>
             <select id="set-smooth" class="line-select" style="width:100%">
               <option value="quality" ${(s.smoothness || "quality") === "quality" ? "selected" : ""}>${esc(tOr("set.sm.quality", "Quality (60 fps)"))}</option>
@@ -887,18 +955,12 @@ function renderSettings(ws) {
               <option value="eco" ${s.smoothness === "eco" ? "selected" : ""}>${esc(tOr("set.sm.eco", "Ultra performance"))}</option>
             </select>
           </div>
-          <div></div>
-        </div>
-
-        <div class="v3-toggle-stack">
-          ${toggleRowHtml("sw-uwu", tOr("set.uwu", "UwU mode ✧"), Boolean(s.uwu))}
-          ${toggleRowHtml("sw-ufuk", t("set.ufuk"), isUfuk)}
         </div>
 
         ${
           isUfuk
             ? `
-            <div class="row-inline" style="gap:14px;margin:14px 0 12px">
+            <div class="row-inline" style="gap:14px;margin:4px 0 12px">
               <span class="muted-text" style="font-size:0.9333rem">${esc(t("set.ufuk_shape"))}</span>
               <select id="set-shape" class="line-select" style="min-width:128px">
                 <option value="sphere" ${(s.ufuk_shape || "sphere") === "sphere" ? "selected" : ""}>${esc(tOr("set.us.sphere", "Sphere"))}</option>
@@ -1002,7 +1064,12 @@ function renderSettings(ws) {
   document.getElementById("set-donate")?.addEventListener("click", () => openExternal("https://buymeacoffee.com/Amara032"));
   document.getElementById("set-gh")?.addEventListener("click", () => openExternal("https://github.com/AmarA032/Amara-Suite"));
   document.getElementById("set-lang")?.addEventListener("change", (e) => patchSettings({ language: e.target.value }));
-  document.getElementById("set-theme")?.addEventListener("change", (e) => patchSettings({ theme: e.target.value, uwu: e.target.value === "uwu", ufuk: false }));
+  document.getElementById("set-theme")?.addEventListener("change", (e) => patchSettings({ theme: e.target.value, special_theme: "none", uwu: false, ufuk: false }));
+  document.getElementById("set-special")?.addEventListener("change", (e) => {
+    const v = e.target.value;
+    sounds.click();
+    patchSettings({ special_theme: v, ufuk: v === "ufuk", uwu: v === "uwu" });
+  });
   document.getElementById("set-font")?.addEventListener("change", (e) => patchSettings({ font_family: e.target.value }));
   ws.querySelectorAll("[data-fsz]").forEach((b) => b.addEventListener("click", () => { sounds.click(); patchSettings({ font_size: Number(b.dataset.fsz) }); }));
   document.getElementById("set-pstyle")?.addEventListener("change", (e) => {
@@ -1013,7 +1080,6 @@ function renderSettings(ws) {
   document.getElementById("set-smooth")?.addEventListener("change", (e) => patchSettings({ smoothness: e.target.value }));
   document.getElementById("set-shape")?.addEventListener("change", (e) => { sounds.click(); patchSettings({ ufuk_shape: e.target.value }); });
 
-  document.getElementById("sw-ufuk")?.addEventListener("click", () => { sounds.toggle(!isUfuk); patchSettings({ ufuk: !isUfuk, uwu: false }); });
   document.getElementById("sw-glassbox")?.addEventListener("click", () => { sounds.toggle(!s.glass_box); patchSettings({ glass_box: !s.glass_box }); });
   document.getElementById("sw-viz")?.addEventListener("click", () => { const next = s.visualizer === false; sounds.toggle(next); patchSettings({ visualizer: next }); });
   document.getElementById("set-vizs")?.addEventListener("input", (e) => {
@@ -1039,7 +1105,6 @@ function renderSettings(ws) {
   document.getElementById("sw-snd")?.addEventListener("click", () => { const next = s.ui_sounds === false; patchSettings({ ui_sounds: next }); if (next) sounds.toggle(true); });
   document.getElementById("set-sstyle")?.addEventListener("change", (e) => { patchSettings({ sound_style: e.target.value }); sounds.click(); });
   document.getElementById("set-svol")?.addEventListener("change", (e) => { patchSettings({ ui_volume: Number(e.target.value) }); sounds.click(); });
-  document.getElementById("sw-uwu")?.addEventListener("click", () => { sounds.toggle(!s.uwu); patchSettings({ uwu: !s.uwu }); });
   document.getElementById("sw-notify")?.addEventListener("click", () => { const next = s.system_notify === false; sounds.toggle(next); patchSettings({ system_notify: next }); });
   document.getElementById("sw-openafter")?.addEventListener("click", () => { sounds.toggle(!s.open_folder_after); patchSettings({ open_folder_after: !s.open_folder_after }); });
   document.getElementById("sw-tray")?.addEventListener("click", () => { sounds.toggle(!s.close_to_tray); patchSettings({ close_to_tray: !s.close_to_tray }); });
@@ -1326,7 +1391,7 @@ function runLaunchSequence() {
   const s = state.settings;
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const animOn = s.animations !== false && !reduced;
-  const isUfuk = Boolean(s.ufuk) && !s.uwu;
+  const isUfuk = getSpecialTheme(s) === "ufuk";
 
   const triggerGreetingAndBrand = (allowAnim) => {
     if (!allowAnim) return;
@@ -1362,6 +1427,7 @@ function runLaunchSequence() {
       shell.classList.remove("is-launching");
       shell.classList.add("is-revealing");
       curtain.classList.add("is-out");
+      celestial.reveal();
       triggerGreetingAndBrand(true);
       glowBar?.sync(false);
     });
@@ -1467,6 +1533,7 @@ async function boot() {
   state.settings = b.settings;
   state.themes = b.themes;
   state.ufukTheme = b.ufuk_theme;
+  state.specialThemes = b.special_themes || [];
   state.locale = b.locale;
   state.history = b.history || [];
   state.download.h264 = state.settings.dl_h264 !== false;

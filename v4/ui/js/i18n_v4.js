@@ -248,6 +248,18 @@ export const V4_I18N = {
     "drive.input": "Share link",
     "drive.output": "Direct download link",
     "drive.out_ph": "Appears here automatically…",
+
+    // Special Themes & hover preview
+    "set.special_theme": "Special theme",
+    "theme.special_none": "Off (Standard theme)",
+    "theme.ufuk": "Ufuk (Horizon)",
+    "theme.earth": "Earth",
+    "theme.moon": "Moon",
+    "theme.prev.none": "Uses your chosen standard color palette",
+    "theme.prev.ufuk": "Live horizon shader & music sync",
+    "theme.prev.uwu": "Pastel pink theme & floating hearts",
+    "theme.prev.earth": "Real NASA Artemis II photo · Subtle parallax",
+    "theme.prev.moon": "Real NASA LRO crater photo · Subtle parallax",
   },
 
   tr: {
@@ -493,6 +505,18 @@ export const V4_I18N = {
     "drive.input": "Paylaşım bağlantısı",
     "drive.output": "Doğrudan indirme bağlantısı",
     "drive.out_ph": "Burada otomatik görünür…",
+
+    // Special Themes & hover preview
+    "set.special_theme": "Özel tema",
+    "theme.special_none": "Kapalı (Standart tema)",
+    "theme.ufuk": "Ufuk",
+    "theme.earth": "Dünya",
+    "theme.moon": "Ay",
+    "theme.prev.none": "Seçili standart renk paletini kullanır",
+    "theme.prev.ufuk": "Canlı ufuk gölgelendirici & müzik ritmi",
+    "theme.prev.uwu": "Pastel pembe tema & süzülen kalpler",
+    "theme.prev.earth": "Gerçek NASA Artemis II fotoğrafı · Parallax",
+    "theme.prev.moon": "Gerçek NASA LRO krater fotoğrafı · Parallax",
   },
 
   de: {

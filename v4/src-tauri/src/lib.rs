@@ -55,7 +55,7 @@ use rust_tools::{
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
-use settings::{all_themes, data_dir, desktop_dir, ufuk_theme, SettingsStore, ThemeDef};
+use settings::{all_themes, data_dir, desktop_dir, special_themes, ufuk_theme, SettingsStore, ThemeDef};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -139,6 +139,7 @@ pub struct BootstrapPayload {
     pub settings: Map<String, Value>,
     pub themes: Vec<ThemeDef>,
     pub ufuk_theme: ThemeDef,
+    pub special_themes: Vec<ThemeDef>,
     pub locale: LocaleBundle,
     pub history: Vec<HistoryEntry>,
     pub initial_files: Vec<String>,
@@ -163,6 +164,7 @@ fn get_bootstrap(state: State<'_, AppState>) -> BootstrapPayload {
         settings: settings_map,
         themes: all_themes(),
         ufuk_theme: ufuk_theme(),
+        special_themes: special_themes(),
         locale,
         history,
         initial_files,
