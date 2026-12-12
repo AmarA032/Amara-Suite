@@ -27,6 +27,7 @@ import {
   spawnUwuBubble,
   syncAllRanges,
   syncSegmentedBars,
+  upgradeNumberInputs,
   upgradeSelects,
   upgradeSmoothDetails,
 } from "./feel.js";
@@ -592,7 +593,7 @@ function renderTaskDrawer() {
   body.innerHTML = state.tasks
     .map((tk) => {
       const def = PAGES.find((p) => p.id === tk.tool);
-      const ic = def?.icon || "sparkles";
+      const ic = def?.icon || "wrench";
       const isRun = tk.status === "running";
       const isDone = tk.status === "done";
       const isErr = tk.status === "error" || tk.status === "failed";
@@ -1195,6 +1196,7 @@ function renderPage(isNavigation = false) {
   // Mount live procedural vector demos, custom glass dropdowns, smooth disclosures, Segmented underlines & sliders
   mountDemos(ws);
   upgradeSelects(ws);
+  upgradeNumberInputs(ws);
   upgradeSmoothDetails(ws);
   syncAllRanges(ws);
 

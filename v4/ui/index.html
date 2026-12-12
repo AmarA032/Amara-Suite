@@ -153,6 +153,25 @@
     </div>
   </div>
 
+  <!-- In-App Smoked-Glass Confirm & Prompt Modal (replaces native OS window.confirm / prompt) -->
+  <div class="dep-overlay" id="amara-dialog-overlay" hidden>
+    <div class="dep-modal amara-dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+      <div class="dep-head">
+        <div class="dep-head-text">
+          <h2 class="dep-title" id="dlg-title"></h2>
+          <p class="dep-sub" id="dlg-msg"></p>
+        </div>
+      </div>
+      <div id="dlg-in-wrap" hidden>
+        <input type="text" id="dlg-input" class="line-input" style="width:100%" autocomplete="off" />
+      </div>
+      <div class="dep-foot">
+        <button type="button" class="btn-ghost" id="dlg-cancel"></button>
+        <button type="button" class="btn-primary" id="dlg-ok"></button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <script type="module" src="js/app.js"></script>

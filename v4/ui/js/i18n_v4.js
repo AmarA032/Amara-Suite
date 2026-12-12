@@ -289,6 +289,10 @@ export const V4_I18N = {
     "snake.over_short": "Game over · {n}",
     "lut.drop_empty": "Drop a photo or video here, or click to choose",
     "mines.tile_aria": "Row {r}, column {c}",
+    "dlg.confirm": "Confirm",
+    "dlg.delete": "Delete",
+    "dlg.save": "Save",
+    "dlg.cancel": "Cancel",
   },
 
   tr: {
@@ -579,6 +583,10 @@ export const V4_I18N = {
     "dl.range": "Sadece bu kısım (başlangıç – bitiş)",
     "dl.h.range": "Sadece bir bölümü indirir, ör. 1:30 – 2:45. Tamamı için boş bırakın.",
     "gif.shrinking": "{size} · limit aşıldı, ayarlar düşürülüp tekrar deneniyor…",
+    "dlg.confirm": "Onayla",
+    "dlg.delete": "Sil",
+    "dlg.save": "Kaydet",
+    "dlg.cancel": "İptal",
   },
 
   de: {
@@ -676,6 +684,10 @@ export const V4_I18N = {
     "preset.mp4_standard.desc": "فيديو MP4 بترميز H.264 يحافظ على الدقة الأصلية، الخيار الأكثر أماناً للهواتف والحواسيب.",
     "conv.fmt.h264": "MP4 · H.264 (الأكثر توافقاً)",
     "lut.drop_empty": "أفلت صورة أو فيديو هنا أو انقر للاختيار",
+    "dlg.confirm": "تأكيد",
+    "dlg.delete": "حذف",
+    "dlg.save": "حفظ",
+    "dlg.cancel": "إلغاء",
   },
   ja: {
     "nav.dedupe": "重複検索",

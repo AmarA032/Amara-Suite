@@ -6,7 +6,7 @@
  */
 import { fileToUrl, invoke, isTauri, pickFile, pickFiles, pickFolder, saveFileDialog, thumbUrl } from "../ipc.js";
 import { createLutPreview } from "../lut-gl.js";
-import { shakeError, sounds, syncAllRanges } from "../feel.js";
+import { shakeError, sounds, syncAllRanges, syncSegmentedBars } from "../feel.js";
 import {
   IMG_EDIT_EXTS,
   VIDEO_EXTS,
@@ -520,11 +520,11 @@ export function renderLut(ws) {
           <span class="lut-tag is-l">${esc(L("Before", "Önce"))}</span>
           <span class="lut-tag is-r">${esc(activePresetLbl)}</span>
         </div>
-        <div class="row-inline" style="justify-content:space-between;margin-top:10px;flex-wrap:wrap;gap:8px">
-          <div class="row-inline" style="gap:6px;flex-wrap:wrap">
-            ${LUT_PRESETS.map(([k, en, tr]) => `<button type="button" class="btn-tool lut-chip ${g.preset === k ? "is-on" : ""}" data-lp="${k}">${esc(L(en, tr))}</button>`).join("")}
+        <div class="lut-toolbar">
+          <div class="segmented compact-gap" data-seg-key="lut-pre" style="margin-bottom:0;width:100%">
+            ${LUT_PRESETS.map(([k, en, tr]) => `<button type="button" class="seg-btn" data-lp="${k}" aria-pressed="${g.preset === k}">${esc(L(en, tr))}</button>`).join("")}
           </div>
-          <div class="row-inline" style="gap:6px">
+          <div class="row-inline" style="gap:6px;justify-content:flex-end;width:100%">
             <button type="button" class="btn-ghost" id="lut-load-cube" style="font-size:0.8593rem">${iconSpan("upload", "xs")}<span>${esc(lt.cubeTitle ? `${lt.cubeTitle} (${lt.cubeSize}³)` : L("Load .cube", ".cube yükle"))}</span></button>
             ${lt.cubeData ? `<button type="button" class="icon-btn xs" id="lut-clr-cube" title="Clear .cube">${iconSpan("x", "xs")}</button>` : ""}
             <button type="button" class="btn-ghost" id="lut-save-cube" style="font-size:0.8593rem">${iconSpan("save", "xs")}<span>${esc(L("Export .cube", ".cube indir"))}</span></button>
@@ -651,9 +651,11 @@ export function renderLut(ws) {
     btn.addEventListener("click", () => {
       g.preset = btn.dataset.lp;
       sounds.click();
-      ws.querySelectorAll("[data-lp]").forEach((x) => x.classList.toggle("is-on", x === btn));
+      ws.querySelectorAll("[data-lp]").forEach((x) => x.setAttribute("aria-pressed", String(x === btn)));
+      syncSegmentedBars(ws);
       const tagR = ws.querySelector(".lut-tag.is-r");
-      if (tagR && !lt.cubeTitle) tagR.textContent = g.preset.replace(/_/g, " ");
+      const row = LUT_PRESETS.find(([k]) => k === g.preset);
+      if (tagR && !lt.cubeTitle) tagR.textContent = row ? L(row[1], row[2]) : g.preset.replace(/_/g, " ");
       redraw();
     });
   });

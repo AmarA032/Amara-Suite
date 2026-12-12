@@ -75,12 +75,13 @@
   --f-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
   --sidebar-w: 236px;
 
-  --r-xs: 4px;
-  --r-sm: 6px;
-  --r-md: 10px;
-  --r-lg: 14px;
-  --r-xl: 18px;
+  --r-xs: 3px;
+  --r-sm: 5px;
+  --r-md: 7px;
+  --r-lg: 11px;
+  --r-xl: 12px;
   --r-pill: 999px;
+  --glass-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.032'/%3E%3C/svg%3E");
 }
 
 *,
@@ -959,6 +960,18 @@ body.ufuk-glass-on .glass-stage {
   box-shadow: 0 2px 0 -1px var(--accent);
 }
 
+/* Ban Chromium's bright-white native number spin buttons app-wide */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
 .row-inline {
   display: flex;
   flex-wrap: wrap;
@@ -1275,9 +1288,11 @@ body.ufuk-glass-on .glass-stage {
 
 .palette-box {
   width: min(540px, calc(100% - 32px));
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 14px;
+  background-color: var(--surface);
+  background-image: var(--glass-grain);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--r-lg);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   overflow: hidden;
 }
 
@@ -1379,7 +1394,6 @@ body.ufuk-glass-on .glass-stage {
 .card,
 .suggest-card {
   position: relative;
-  background-image: radial-gradient(280px circle at var(--mx, -999px) var(--my, -999px), rgba(255, 255, 255, 0.035), transparent 60%);
 }
 
 /* Smooth directional page morph matching morph.py feel */
@@ -1422,11 +1436,12 @@ body.no-anim .page-wrap.morph-in {
   inset-inline-end: 0;
   width: 316px;
   max-width: calc(100vw - 48px);
-  background: color-mix(in srgb, var(--surface) 78%, var(--bg));
+  background-color: color-mix(in srgb, var(--surface) 78%, var(--bg));
+  background-image: var(--glass-grain);
   backdrop-filter: blur(26px) saturate(125%);
   -webkit-backdrop-filter: blur(26px) saturate(125%);
-  border-inline-start: 1px solid var(--side-line);
-  box-shadow: -16px 0 42px rgba(0, 0, 0, 0.34);
+  border-inline-start: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: -16px 0 42px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.10);
   display: flex;
   flex-direction: column;
   padding: 44px 16px 14px;

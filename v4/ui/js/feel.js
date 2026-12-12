@@ -1382,6 +1382,108 @@ export function upgradeSelects(root) {
 }
 
 /* --------------------------------------------------------------------------
+   Custom Monochrome Up/Down Hairline Stepper (`upgradeNumberInputs`) —
+   replaces Chromium's bright-white native `<input type="number">` spin box
+   across every page while keeping keyboard ↑/↓, direct typing, min/max/step,
+   and all existing `input`/`change` listeners 100% intact.
+   -------------------------------------------------------------------------- */
+export function upgradeNumberInputs(root) {
+  if (!root) return;
+  root.querySelectorAll('input[type="number"].line-input').forEach((input) => {
+    if (input.dataset.numUpgraded === "1" || input.closest(".v3-num-wrap")) return;
+    input.dataset.numUpgraded = "1";
+
+    const wrap = document.createElement("span");
+    wrap.className = "v3-num-wrap";
+    if (input.disabled) wrap.classList.add("is-disabled");
+
+    const rawW = (input.style.width || "").trim();
+    const rawMaxW = (input.style.maxWidth || "").trim();
+    const rawFlex = (input.style.flex || "").trim();
+    if (rawW === "100%") {
+      wrap.style.width = "100%";
+      wrap.style.display = "inline-flex";
+    } else if (rawW) {
+      const px = parseFloat(rawW);
+      wrap.style.width = Number.isFinite(px) && rawW.endsWith("px") ? `${Math.max(px, 68)}px` : rawW;
+    }
+    if (rawMaxW) wrap.style.maxWidth = rawMaxW;
+    if (rawFlex) wrap.style.flex = rawFlex;
+
+    input.style.width = "100%";
+    input.style.maxWidth = "";
+    input.style.flex = "";
+
+    const unit = (input.dataset.unit || "").trim();
+    if (unit) wrap.classList.add("has-unit");
+
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+
+    if (unit) {
+      const uEl = document.createElement("span");
+      uEl.className = "v3-num-unit mono";
+      uEl.textContent = unit;
+      uEl.setAttribute("aria-hidden", "true");
+      wrap.appendChild(uEl);
+    }
+
+    const spin = document.createElement("span");
+    spin.className = "v3-num-spin";
+    spin.setAttribute("aria-hidden", "true");
+    spin.innerHTML =
+      `<span class="v3-num-btn is-up" role="presentation"><svg viewBox="0 0 8 5" aria-hidden="true"><path d="M1.2 3.8L4 1.2L6.8 3.8" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg></span>` +
+      `<span class="v3-num-btn is-down" role="presentation"><svg viewBox="0 0 8 5" aria-hidden="true"><path d="M1.2 1.2L4 3.8L6.8 1.2" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`;
+    wrap.appendChild(spin);
+
+    const stepVal = (dir) => {
+      if (input.disabled || input.readOnly) return;
+      const before = input.value;
+      try {
+        if (dir > 0) input.stepUp();
+        else input.stepDown();
+      } catch {
+        const cur = Number(input.value) || 0;
+        const st = Number(input.step) || 1;
+        let nxt = cur + dir * st;
+        if (input.min !== "") nxt = Math.max(Number(input.min), nxt);
+        if (input.max !== "") nxt = Math.min(Number(input.max), nxt);
+        const dec = (String(input.step || "").split(".")[1] || "").length;
+        input.value = dec > 0 ? nxt.toFixed(dec) : String(nxt);
+      }
+      if (input.value !== before) {
+        sounds.tick();
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    };
+
+    let holdTimer = null;
+    let holdIv = null;
+    const stopHold = (fireChange) => {
+      if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+      if (holdIv) { clearInterval(holdIv); holdIv = null; }
+      if (fireChange) input.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+
+    spin.querySelectorAll(".v3-num-btn").forEach((btn) => {
+      const dir = btn.classList.contains("is-up") ? 1 : -1;
+      btn.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0 || input.disabled) return;
+        e.preventDefault();
+        input.focus({ preventScroll: true });
+        stepVal(dir);
+        holdTimer = setTimeout(() => {
+          holdIv = setInterval(() => stepVal(dir), 68);
+        }, 360);
+      });
+      btn.addEventListener("pointerup", () => stopHold(true));
+      btn.addEventListener("pointerleave", () => stopHold(false));
+      btn.addEventListener("pointercancel", () => stopHold(false));
+    });
+  });
+}
+
+/* --------------------------------------------------------------------------
    Physics-Based Sidebar GlowBar (`amara/widgets/sidebar.py` GlowBar + organic
    outward curved whip/recoil spring, volume-conserving squash & stretch,
    velocity sparks trail & arrival burst fan, 0% idle CPU when settled!)

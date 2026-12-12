@@ -677,7 +677,7 @@ export function renderCompress(ws) {
           </div>
           <div>
             <label class="field-label" for="cimg-max">${esc(tOr("img.resize", "Resize"))}</label>
-            <input type="number" id="cimg-max" class="line-input mono" min="0" max="16384" step="64" value="${c.imgMaxSide || 0}" style="width:100%" />
+            <input type="number" id="cimg-max" class="line-input mono" data-unit="px" min="0" max="16384" step="64" value="${c.imgMaxSide || 0}" style="width:154px" />
           </div>
         </div>
         <div class="row-inline" style="gap:16px;margin-bottom:12px">
@@ -720,8 +720,7 @@ export function renderCompress(ws) {
           showTargetRow
             ? `<div class="row-inline" style="gap:10px;margin-bottom:16px;flex-wrap:wrap">
                  <span class="muted-text" style="font-size:0.9259rem">${esc(tOr("enc.target", "Target size"))}</span>
-                 <input type="number" id="comp-mb" class="line-input mono" aria-label="${esc(tOr("enc.target", "Target size"))}" min="0.5" max="4000" step="0.5" value="${adv.target_mb || c.targetMb}" style="width:94px" />
-                 <span class="muted-text mono" style="font-size:0.8519rem">MB</span>
+                 <input type="number" id="comp-mb" class="line-input mono" data-unit="MB" aria-label="${esc(tOr("enc.target", "Target size"))}" min="0.5" max="4000" step="0.5" value="${adv.target_mb || c.targetMb}" style="width:128px" />
                  ${[9.5, 15, 24, 48, 100].map((v) => `<button type="button" class="btn-ghost mono" data-mb="${v}" style="font-size:0.8519rem">${v} MB</button>`).join("")}
                </div>`
             : ""
@@ -1697,7 +1696,7 @@ export function renderGif(ws) {
             </div>` : `
             <div>
               <label class="field-label" for="gif-pp">${esc(tOr("gif.per_photo", "Seconds per photo"))}</label>
-              <input type="number" id="gif-pp" class="line-input mono" min="0.1" max="10" step="0.1" value="${perPhoto}" style="width:100%" />
+              <input type="number" id="gif-pp" class="line-input mono" data-unit="s" min="0.1" max="10" step="0.1" value="${perPhoto}" style="width:136px" />
             </div>`}
           <div>
             <label class="field-label" for="gif-w">${esc(tOr("gif.width", "Width"))}</label>

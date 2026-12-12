@@ -4,8 +4,8 @@
  * switching Classic <-> Advanced preserves the exact selected preset & settings!
  */
 import { invoke, pickFile } from "./ipc.js";
-import { sounds, syncAllRanges, syncSegmentedBars, upgradeSelects } from "./feel.js";
-import { esc, iconSpan, showToast, state, tOr, toggleRowHtml } from "./core.js";
+import { sounds, syncAllRanges, syncSegmentedBars, upgradeNumberInputs, upgradeSelects } from "./feel.js";
+import { esc, iconSpan, showPromptDialog, showToast, state, tOr, toggleRowHtml } from "./core.js";
 
 export const ENCODE_DEFAULTS = {
   container: "mp4", vcodec: "h264", encoder: "auto", speed: "medium", tune: "", profile: "auto", bitdepth: 8,
@@ -418,26 +418,24 @@ export function encodePanelHtml(prefix, hostObj, presetGroups, fileInfo, kind = 
             ${o.rc === "abr" || o.rc === "2pass" ? `
               <div class="row-inline" style="gap:10px">
                 <label class="muted-text" for="${p}-br" style="font-size:0.8889rem">${esc(tOr("enc.bitrate", "Bitrate"))}</label>
-                <input type="number" id="${p}-br" class="line-input mono" min="100" max="200000" step="100" value="${o.bitrate}" style="width:118px" />
-                <span class="muted-text mono" style="font-size:0.8519rem">kbps</span>
+                <input type="number" id="${p}-br" class="line-input mono" data-unit="kbps" min="100" max="200000" step="100" value="${o.bitrate}" style="width:154px" />
               </div>` : ""}
             ${o.rc === "size" ? `
               <div class="row-inline" style="gap:8px;flex-wrap:wrap">
                 <label class="muted-text" for="${p}-tmb" style="font-size:0.8889rem">${esc(tOr("enc.target", "Target size"))}</label>
-                <input type="number" id="${p}-tmb" class="line-input mono" min="0.5" max="100000" step="0.5" value="${o.target_mb}" style="width:100px" />
-                <span class="muted-text mono" style="font-size:0.8519rem">MB</span>
+                <input type="number" id="${p}-tmb" class="line-input mono" data-unit="MB" min="0.5" max="100000" step="0.5" value="${o.target_mb}" style="width:130px" />
                 ${[9.5, 15, 24, 48, 100].map((v) => `<button type="button" class="btn-ghost mono" data-ep-mb="${v}" style="font-size:0.8148rem">${v} MB</button>`).join("")}
               </div>` : ""}
           </div>
 
           <div class="form-grid-2" style="margin-top:16px">
             <div>
-              <label class="field-label" for="${p}-mr">${esc(tOr("enc.maxrate", "Max bitrate cap (kbps, 0 = off)"))}</label>
-              <input type="number" id="${p}-mr" class="line-input mono" min="0" max="200000" step="500" value="${o.maxrate}" style="width:100%" />
+              <label class="field-label" for="${p}-mr">${esc(tOr("enc.maxrate", "Max bitrate cap (0 = off)"))}</label>
+              <input type="number" id="${p}-mr" class="line-input mono" data-unit="kbps" min="0" max="200000" step="500" value="${o.maxrate}" style="width:168px" />
             </div>
             <div>
-              <label class="field-label" for="${p}-ki">${esc(tOr("enc.keyint", "Keyframe interval (s, 0 = auto)"))}</label>
-              <input type="number" id="${p}-ki" class="line-input mono" min="0" max="20" step="0.5" value="${o.keyint}" style="width:100%" />
+              <label class="field-label" for="${p}-ki">${esc(tOr("enc.keyint", "Keyframe interval (0 = auto)"))}</label>
+              <input type="number" id="${p}-ki" class="line-input mono" data-unit="s" min="0" max="20" step="0.5" value="${o.keyint}" style="width:144px" />
             </div>
             <div>
               <label class="field-label" for="${p}-fps">${esc(tOr("conv.fps", "Frame rate"))}</label>
@@ -484,11 +482,11 @@ export function encodePanelHtml(prefix, hostObj, presetGroups, fileInfo, kind = 
           ${Number(o.res) === -1 ? `
             <div>
               <label class="field-label" for="${p}-w">${esc(tOr("enc.width", "Width"))}</label>
-              <input type="number" id="${p}-w" class="line-input mono" min="0" max="16384" step="2" value="${o.width}" style="width:100%" />
+              <input type="number" id="${p}-w" class="line-input mono" data-unit="px" min="0" max="16384" step="2" value="${o.width}" style="width:152px" />
             </div>
             <div>
               <label class="field-label" for="${p}-h">${esc(tOr("enc.height", "Height"))}</label>
-              <input type="number" id="${p}-h" class="line-input mono" min="0" max="16384" step="2" value="${o.height}" style="width:100%" />
+              <input type="number" id="${p}-h" class="line-input mono" data-unit="px" min="0" max="16384" step="2" value="${o.height}" style="width:152px" />
             </div>` : ""}
         </div>
 
@@ -510,7 +508,7 @@ export function encodePanelHtml(prefix, hostObj, presetGroups, fileInfo, kind = 
             ${[["crop_l", "enc.left", "Left"], ["crop_r", "enc.right", "Right"], ["crop_t", "enc.top", "Top"], ["crop_b", "enc.bottom", "Bottom"]].map(([k, lk, fb]) => `
               <div>
                 <label class="field-label" for="${p}-${k}">${esc(tOr(lk, fb))}</label>
-                <input type="number" id="${p}-${k}" class="line-input mono" min="0" max="4000" step="2" value="${o[k] || 0}" style="width:100%" />
+                <input type="number" id="${p}-${k}" class="line-input mono" data-unit="px" min="0" max="4000" step="2" value="${o[k] || 0}" style="width:100%" />
               </div>`).join("")}
           </div>` : ""}
 
@@ -699,7 +697,14 @@ export function bindEncodePanel(ws, prefix, hostObj, presetGroups, fileInfo, rer
     rerender();
   });
   document.getElementById(`${prefix}-psave`)?.addEventListener("click", async () => {
-    const nm = (window.prompt(tOr("enc.preset_name", "Preset name:")) || "").trim().slice(0, 40);
+    const raw = await showPromptDialog({
+      title: tOr("enc.preset_save", "Save preset"),
+      message: tOr("enc.preset_name", "Preset name"),
+      placeholder: "YouTube 4K",
+      maxLength: 40,
+      confirmText: tOr("dlg.save", "Save"),
+    });
+    const nm = (raw || "").trim().slice(0, 40);
     if (!nm) return;
     const ups = { ...(state.settings?.user_presets || {}) };
     const snap = { ...o };
@@ -860,4 +865,5 @@ export function bindEncodePanel(ws, prefix, hostObj, presetGroups, fileInfo, rer
   syncAllRanges(card);
   syncSegmentedBars(card);
   upgradeSelects(card);
+  upgradeNumberInputs(card);
 }

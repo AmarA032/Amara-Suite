@@ -33,6 +33,7 @@ import {
   pageWrapClass,
   primaryLabel,
   renderJobFooterHtml,
+  showConfirmDialog,
   showToast,
   state,
   t,
@@ -151,7 +152,7 @@ function bindModelActions(ws) {
   });
   ws.querySelectorAll("[data-del-model]").forEach((b) => {
     b.addEventListener("click", async () => {
-      if (!window.confirm(t("dep.remove_confirm"))) return;
+      if (!(await showConfirmDialog({ title: tOr("ai.remove", "Delete AI models"), message: t("dep.remove_confirm"), danger: true }))) return;
       await invoke("cmd_delete_model", { modelId: b.dataset.delModel }).catch((e) => showToast(String(e)));
       sounds.click();
       showToast(tOr("ai.removed", "AI models deleted."));
@@ -160,7 +161,7 @@ function bindModelActions(ws) {
   });
   ws.querySelectorAll("[data-del-tool-models]").forEach((b) => {
     b.addEventListener("click", async () => {
-      if (!window.confirm(t("dep.remove_confirm"))) return;
+      if (!(await showConfirmDialog({ title: tOr("ai.remove", "Delete AI models"), message: t("dep.remove_confirm"), danger: true }))) return;
       const freed = await invoke("cmd_delete_all_models", { tool: b.dataset.delToolModels }).catch((e) => { showToast(String(e)); return null; });
       if (freed != null) {
         sounds.click();
@@ -171,7 +172,7 @@ function bindModelActions(ws) {
   });
   ws.querySelectorAll("[data-remove-rife]").forEach((b) => {
     b.addEventListener("click", async () => {
-      if (!window.confirm(tOr("rife.remove_confirm", "Remove RIFE Vulkan files?"))) return;
+      if (!(await showConfirmDialog({ title: tOr("ai.remove", "Delete AI models"), message: tOr("rife.remove_confirm", "Remove RIFE Vulkan files?"), danger: true }))) return;
       await invoke("cmd_remove_rife").catch((e) => showToast(String(e)));
       sounds.click();
       showToast(tOr("rife.removed", "RIFE removed."));
@@ -720,25 +721,25 @@ export function renderSubtitles(ws) {
       ${dropZoneHtml({ id: "sub-drop", demo: "subtitles", exts: "MP4, MKV, MOV, WEBM, AVI +14", slim: Boolean(f) })}
       ${f ? fileChipHtml(f, "sub-clr", slot.running) : ""}
 
-      <div class="card" style="padding:18px 26px">
-        <span class="field-label" style="margin-bottom:6px">${esc(tOr("sub.engine", "Speech engine"))}</span>
-        <div class="row-inline" style="justify-content:space-between">
-          <span class="muted-text" style="font-size:0.9185rem">${
-            inv?.whisper_cuda
-              ? esc(tOr("sub.eng_cuda", "whisper.cpp ready · NVIDIA CUDA acceleration."))
-              : inv?.whisper_cpu
-                ? esc(tOr("sub.eng_cpu", "whisper.cpp ready (CPU)."))
-                : esc(t("dep.note_ask", { size: "~4.2 MB" }))
-          }</span>
+      <div class="card">
+        <div class="sub-engine-bar">
+          <div>
+            <span class="field-label" style="margin-bottom:4px">${esc(tOr("sub.engine", "Speech engine"))}</span>
+            <span class="muted-text" style="font-size:0.9037rem">${
+              inv?.whisper_cuda
+                ? esc(tOr("sub.eng_cuda", "whisper.cpp ready · NVIDIA CUDA acceleration."))
+                : inv?.whisper_cpu
+                  ? esc(tOr("sub.eng_cpu", "whisper.cpp ready (CPU)."))
+                  : esc(t("dep.note_ask", { size: "~4.2 MB" }))
+            }</span>
+          </div>
           ${
             !inv?.whisper_cuda
               ? `<button type="button" class="btn-ghost" id="sub-dl-cuda" style="font-size:0.86rem">${iconSpan("download", "xs")}<span>${esc(t("dep.cuda_btn"))}</span></button>`
               : ""
           }
         </div>
-      </div>
 
-      <div class="card">
         <div class="form-grid-2">
           <div>
             <label class="field-label" for="sub-m">${esc(tOr("sub.model", "Model"))}</label>

@@ -37,14 +37,14 @@ export const PAGES = [
   { id: "interpolate", cat: "video", icon: "gauge", phase: 3, live: true },
   { id: "upscale", cat: "video", icon: "image-upscale", phase: 3, live: true },
   { id: "subtitles", cat: "video", icon: "captions", phase: 3, live: true },
-  { id: "normalize", cat: "audio", icon: "audio-lines", phase: 2, live: true },
+  { id: "normalize", cat: "audio", icon: "volume-2", phase: 2, live: true },
   { id: "vocals", cat: "audio", icon: "mic-vocal", phase: 3, live: true },
-  { id: "enhance", cat: "audio", icon: "sparkles", phase: 3, live: true },
+  { id: "enhance", cat: "audio", icon: "audio-lines", phase: 3, live: true },
   { id: "images", cat: "image", icon: "image", phase: 2, live: true },
   { id: "lut", cat: "image", icon: "palette", phase: 5, live: true },
   { id: "exif", cat: "image", icon: "scan-eye", phase: 5, live: true },
-  { id: "bgremove", cat: "image", icon: "eraser", phase: 3, live: true },
-  { id: "erase", cat: "image", icon: "wand-sparkles", phase: 3, live: true },
+  { id: "bgremove", cat: "image", icon: "square-split-horizontal", phase: 3, live: true },
+  { id: "erase", cat: "image", icon: "eraser", phase: 3, live: true },
   { id: "qr", cat: "image", icon: "qr-code", phase: 2, live: true },
   { id: "dedupe", cat: "tools", icon: "copy", phase: 5, live: true },
   { id: "clicker", cat: "tools", icon: "mouse-pointer-click", phase: 2, live: true },
@@ -841,7 +841,7 @@ export async function ensureDepsOrPrompt(spec, { toastIfReady = false, forceToas
     const kindLabel = (k) =>
       k === "tool" ? t("dep.kind.tool") : k === "runtime" ? t("dep.kind.runtime") : t("dep.kind.model");
     const kindIcon = (k) =>
-      k === "tool" ? "wrench" : k === "runtime" ? "gauge" : "sparkles";
+      k === "tool" ? "wrench" : k === "runtime" ? "gauge" : "download";
 
     const chosenPending = () => missing.filter((m) => selected.get(m.id) && !doneIds.has(m.id));
     const calcTotals = () => {
@@ -1067,4 +1067,83 @@ export async function ensureDepsOrPrompt(spec, { toastIfReady = false, forceToas
 
 if (typeof window !== "undefined") {
   window.__amaraEnsureDeps = ensureDepsOrPrompt;
+}
+
+/* =========================================================================
+   In-App Smoked-Glass Confirm & Prompt Dialogs (replaces native OS alerts)
+   ========================================================================= */
+function openAppDialog({ mode = "confirm", title, message = "", placeholder = "", defaultValue = "", maxLength = 40, confirmText, cancelText, danger = false }) {
+  return new Promise((resolve) => {
+    const overlay = document.getElementById("amara-dialog-overlay");
+    if (!overlay) {
+      if (mode === "prompt") resolve(window.prompt(message || title, defaultValue));
+      else resolve(window.confirm(message || title));
+      return;
+    }
+    const titleEl = document.getElementById("dlg-title");
+    const msgEl = document.getElementById("dlg-msg");
+    const inWrap = document.getElementById("dlg-in-wrap");
+    const inputEl = document.getElementById("dlg-input");
+    const btnCancel = document.getElementById("dlg-cancel");
+    const btnOk = document.getElementById("dlg-ok");
+
+    titleEl.textContent = title || tOr("dlg.confirm", "Confirm");
+    msgEl.textContent = message || "";
+    msgEl.hidden = !message;
+
+    const isPrompt = mode === "prompt";
+    inWrap.hidden = !isPrompt;
+    if (isPrompt) {
+      inputEl.value = defaultValue || "";
+      inputEl.placeholder = placeholder || "";
+      inputEl.maxLength = maxLength;
+      inputEl.setAttribute("aria-label", title || message || "Value");
+    }
+
+    btnCancel.textContent = cancelText || tOr("dlg.cancel", "Cancel");
+    btnOk.textContent = confirmText || (danger ? tOr("dlg.delete", "Delete") : isPrompt ? tOr("dlg.save", "Save") : tOr("dlg.confirm", "Confirm"));
+    btnOk.className = danger ? "btn-danger" : "btn-primary";
+
+    const finish = (val) => {
+      overlay.hidden = true;
+      window.removeEventListener("keydown", onKey, true);
+      overlay.removeEventListener("pointerdown", onBackdrop);
+      btnCancel.onclick = null;
+      btnOk.onclick = null;
+      resolve(val);
+    };
+
+    const submit = () => {
+      sounds.click();
+      if (isPrompt) finish(inputEl.value.trim().slice(0, maxLength));
+      else finish(true);
+    };
+    const cancel = () => {
+      sounds.click();
+      finish(isPrompt ? null : false);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancel(); }
+      else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); submit(); }
+    };
+    const onBackdrop = (e) => { if (e.target === overlay) cancel(); };
+
+    btnCancel.onclick = cancel;
+    btnOk.onclick = submit;
+    overlay.addEventListener("pointerdown", onBackdrop);
+    window.addEventListener("keydown", onKey, true);
+    overlay.hidden = false;
+    requestAnimationFrame(() => {
+      if (isPrompt) { inputEl.focus(); inputEl.select(); }
+      else btnOk.focus();
+    });
+  });
+}
+
+export function showConfirmDialog(opts) {
+  return openAppDialog({ mode: "confirm", ...opts });
+}
+
+export function showPromptDialog(opts) {
+  return openAppDialog({ mode: "prompt", ...opts });
 }
