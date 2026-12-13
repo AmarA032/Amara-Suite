@@ -844,7 +844,7 @@ body.ufuk-glass-on .glass-stage {
    -------------------------------------------------------------------------- */
 .card {
   background: var(--card);
-  border: 1px solid var(--card-border);
+  border: 0;
   border-radius: 18px;
   padding: 22px 26px;
   margin-bottom: 16px;

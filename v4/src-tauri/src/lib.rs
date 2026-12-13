@@ -75,6 +75,7 @@ pub struct AppState {
     initial_files: Mutex<Vec<String>>,
     clicker: ClickerController,
     audio_tap: AudioTapController,
+    window_frame: Mutex<(String, bool)>,
 }
 
 impl AppState {
@@ -193,6 +194,28 @@ fn cmd_power_action(action: String, app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 fn cmd_notify(title: String, body: String) {
     system::send_system_notification(&title, &body);
+}
+
+#[tauri::command]
+fn cmd_sync_window_frame(
+    bg_hex: String,
+    is_dark: bool,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) {
+    if let Ok(mut guard) = state.window_frame.lock() {
+        *guard = (bg_hex.clone(), is_dark);
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(w) = app.get_webview_window("main") {
+        if let Ok(hwnd) = w.hwnd() {
+            system::apply_window_frame_style(hwnd.0 as isize, &bg_hex, is_dark, true);
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+    }
 }
 
 #[tauri::command]
@@ -762,6 +785,7 @@ pub fn run() {
         initial_files: Mutex::new(init_files),
         clicker: ClickerController::new(hk),
         audio_tap: AudioTapController::new(),
+        window_frame: Mutex::new(("#000000".into(), true)),
     };
 
     tauri::Builder::default()
@@ -838,8 +862,18 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
-            if start_hidden {
-                if let Some(w) = app.get_webview_window("main") {
+            if let Some(w) = app.get_webview_window("main") {
+                #[cfg(target_os = "windows")]
+                if let Ok(hwnd) = w.hwnd() {
+                    let (bg_hex, is_dark) = app
+                        .state::<AppState>()
+                        .window_frame
+                        .lock()
+                        .map(|g| g.clone())
+                        .unwrap_or_else(|_| ("#000000".into(), true));
+                    system::apply_window_frame_style(hwnd.0 as isize, &bg_hex, is_dark, true);
+                }
+                if start_hidden {
                     let _ = w.hide();
                 }
             }
@@ -882,22 +916,38 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|win, ev| {
-            if let WindowEvent::CloseRequested { api, .. } = ev {
-                let st = win.app_handle().state::<AppState>();
-                st.audio_tap.stop();
-                let to_tray = st.settings.lock().unwrap().data
-                    .get("close_to_tray")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                if to_tray {
-                    api.prevent_close();
-                    let _ = win.hide();
+            match ev {
+                WindowEvent::Focused(true) => {
+                    #[cfg(target_os = "windows")]
+                    if let Ok(hwnd) = win.hwnd() {
+                        let (bg_hex, is_dark) = win
+                            .app_handle()
+                            .state::<AppState>()
+                            .window_frame
+                            .lock()
+                            .map(|g| g.clone())
+                            .unwrap_or_else(|_| ("#000000".into(), true));
+                        system::apply_window_frame_style(hwnd.0 as isize, &bg_hex, is_dark, false);
+                    }
                 }
+                WindowEvent::CloseRequested { api, .. } => {
+                    let st = win.app_handle().state::<AppState>();
+                    st.audio_tap.stop();
+                    let to_tray = st.settings.lock().unwrap().data
+                        .get("close_to_tray")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    if to_tray {
+                        api.prevent_close();
+                        let _ = win.hide();
+                    }
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
             get_bootstrap, get_locale, save_settings, set_taskbar_progress,
-            cmd_set_autostart, cmd_power_action, cmd_notify,
+            cmd_set_autostart, cmd_power_action, cmd_notify, cmd_sync_window_frame,
             get_ffmpeg_status, cmd_probe_media,
             start_compress, start_convert, cmd_waveform, cmd_waveform_bin, cmd_analyze_audio, start_cut, start_speed,
             start_vertical, start_gif, start_normalize,

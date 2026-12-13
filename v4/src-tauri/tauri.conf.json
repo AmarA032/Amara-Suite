@@ -18,6 +18,7 @@
         "minHeight": 620,
         "center": true,
         "decorations": false,
+        "shadow": false,
         "resizable": true,
         "backgroundColor": "#000000",
         "dragDropEnabled": true

@@ -317,23 +317,26 @@ body.is-calm #theme-backdrop::after {
   height: 24px;
 }
 
-/* Architectural Smoked Card (12px industrial radius, crisp 1px top specular catch) */
+/* Seamless borderless frosted card (no outer grey line wrapping tool panels) */
 .card {
   position: relative;
   border-radius: var(--r-xl, 12px);
   padding: 24px 26px;
   margin-bottom: 18px;
   background-color: var(--card);
-  border: 1px solid var(--card-border);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.075);
-  transition: border-color 0.2s ease;
+  border: 0;
+  box-shadow: none;
 }
 
 body.ufuk-on .card,
 body.celestial-on .card {
   background-image: var(--glass-grain);
-  border-color: rgba(255, 255, 255, 0.10);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.13);
+  border: 0;
+  box-shadow: none;
+}
+
+body.theme-contrast .card {
+  border: 1px solid var(--border);
 }
 
 /* Exact `QFrame#DropZone` with optical glass bevel (`ufuk-glass-on`) + left live demo! */
@@ -377,11 +380,24 @@ body.ufuk-glass-on .drop-zone.is-glass-drop:hover {
   background: rgba(255, 255, 255, 0.04);
 }
 
-.drop-demo-cv {
+.drop-demo-cv,
+.dl-demo-stage canvas {
   flex-shrink: 0;
-  border-radius: 10px;
+  border-radius: 11px !important;
   display: block;
   pointer-events: none;
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.34),
+    0 0 22px rgba(185, 222, 255, 0.07);
+}
+
+body.theme-light .drop-demo-cv,
+body.theme-light .dl-demo-stage canvas {
+  box-shadow:
+    0 10px 26px rgba(45, 72, 108, 0.10),
+    0 2px 6px rgba(45, 72, 108, 0.05);
 }
 
 .drop-copy {
@@ -1603,13 +1619,13 @@ body.theme-light .sidebar {
 body.theme-light .card {
   background-color: var(--card);
   background-image: none;
-  box-shadow: 0 6px 22px color-mix(in srgb, var(--text) 6%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  border: 0;
+  box-shadow: 0 8px 26px color-mix(in srgb, var(--text) 7%, transparent);
 }
 
 body.theme-uwu .card {
-  box-shadow:
-    0 10px 30px rgba(190, 58, 120, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  border: 0;
+  box-shadow: 0 10px 30px rgba(190, 58, 120, 0.09);
 }
 
 body.theme-light .nav-item:hover {

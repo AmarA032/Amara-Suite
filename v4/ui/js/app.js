@@ -263,6 +263,7 @@ function applyTheme() {
   document.body.classList.toggle("celestial-moon", special === "moon");
   document.body.classList.toggle("theme-light", !dark);
   document.body.classList.toggle("theme-uwu", isUwu);
+  document.body.classList.toggle("theme-contrast", th.id === "contrast");
   document.body.classList.toggle("is-calm", Boolean(s.calm));
   document.body.classList.toggle("no-anim", s.animations === false);
 
@@ -314,6 +315,9 @@ function applyTheme() {
   glowBar?.setIdle(pOn);
   glowBar?.sync(false);
   refreshDemoThemes();
+  if (isTauri()) {
+    invoke("cmd_sync_window_frame", { bgHex: th.bg, isDark: Boolean(dark) }).catch(() => {});
+  }
 }
 
 function applyLocale() {

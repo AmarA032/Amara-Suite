@@ -110,6 +110,29 @@ mod win_ffi {
         pub fn SetSuspendState(hibernate: u8, force: u8, wakeup_events_disabled: u8) -> u8;
     }
 
+    #[link(name = "dwmapi")]
+    extern "system" {
+        pub fn DwmSetWindowAttribute(
+            hwnd: isize,
+            dw_attribute: u32,
+            pv_attribute: *const std::ffi::c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        pub fn SetWindowPos(
+            hwnd: isize,
+            hwnd_insert_after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> i32;
+    }
+
     pub fn to_wide(s: &str) -> Vec<u16> {
         OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
     }
@@ -339,9 +362,87 @@ $toast = New-Object Windows.UI.Notifications.ToastNotification $doc
     }
 }
 
+/// Parse `#RRGGBB` (or `#RGB`) into a Win32 `COLORREF` (`0x00BBGGRR`), defaulting to pure black.
+pub fn parse_hex_colorref(hex: &str) -> u32 {
+    let s = hex.trim().trim_start_matches('#');
+    let (r, g, b) = if s.len() == 6 {
+        let r = u8::from_str_radix(&s[0..2], 16).unwrap_or(0);
+        let g = u8::from_str_radix(&s[2..4], 16).unwrap_or(0);
+        let b = u8::from_str_radix(&s[4..6], 16).unwrap_or(0);
+        (r, g, b)
+    } else if s.len() == 3 {
+        let r = u8::from_str_radix(&s[0..1], 16).unwrap_or(0) * 17;
+        let g = u8::from_str_radix(&s[1..2], 16).unwrap_or(0) * 17;
+        let b = u8::from_str_radix(&s[2..3], 16).unwrap_or(0) * 17;
+        (r, g, b)
+    } else {
+        (0, 0, 0)
+    };
+    ((b as u32) << 16) | ((g as u32) << 8) | (r as u32)
+}
+
+/// Apply Windows 11 DWM rounded corners and match the outer border/caption to the active theme
+/// background color (`0x00000000` on pure-black themes) so no grey 1px system rim appears.
+pub fn apply_window_frame_style(hwnd: isize, bg_hex: &str, is_dark: bool, flush_frame: bool) {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+        const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+        const DWMWA_BORDER_COLOR: u32 = 34;
+        const DWMWA_CAPTION_COLOR: u32 = 35;
+        const DWMWCP_ROUND: u32 = 2;
+        const SWP_FLUSH: u32 = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020;
+
+        let dark: u32 = if is_dark { 1 } else { 0 };
+        let corner: u32 = DWMWCP_ROUND;
+        let colorref: u32 = parse_hex_colorref(bg_hex);
+
+        let _ = win_ffi::DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&dark as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        let _ = win_ffi::DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&corner as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        let _ = win_ffi::DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            (&colorref as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        let _ = win_ffi::DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CAPTION_COLOR,
+            (&colorref as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        if flush_frame {
+            let _ = win_ffi::SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_FLUSH);
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (hwnd, bg_hex, is_dark, flush_frame);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colorref_converts_rgb_hex_to_win32_bgr() {
+        assert_eq!(parse_hex_colorref("#000000"), 0x0000_0000);
+        assert_eq!(parse_hex_colorref("#f3f1ee"), 0x00EE_F1F3);
+        assert_eq!(parse_hex_colorref("#fff0f6"), 0x00F6_F0FF);
+        assert_eq!(parse_hex_colorref("#0f8"), 0x0088_FF00);
+        assert_eq!(parse_hex_colorref("invalid"), 0x0000_0000);
+    }
 
     #[test]
     fn autostart_command_quotes_spaces_and_tray_flag() {

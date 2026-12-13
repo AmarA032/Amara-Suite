@@ -176,12 +176,88 @@ function getPixelated(w, h, th) {
 
 function drawPanel(ctx, w, h, th) {
   ctx.save();
-  rrect(ctx, 0, 0, w, h, 10);
-  ctx.fillStyle = th.dark ? "rgba(38, 39, 44, 0.88)" : "rgba(225, 222, 218, 0.85)";
-  ctx.fill();
-  ctx.strokeStyle = th.dark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)";
-  ctx.lineWidth = 1;
-  ctx.stroke();
+  const r = 11;
+  rrect(ctx, 0.5, 0.5, w - 1, h - 1, r);
+
+  if (th.dark) {
+    // Luminous crystalline frosted ice-glass base
+    const base = ctx.createLinearGradient(0, 0, w, h);
+    base.addColorStop(0, "rgba(220, 238, 255, 0.21)");
+    base.addColorStop(0.46, "rgba(176, 210, 246, 0.10)");
+    base.addColorStop(1, "rgba(204, 230, 254, 0.16)");
+    ctx.fillStyle = base;
+    ctx.fill();
+
+    // Internal glacial frost bloom & diagonal crystal refraction sheen
+    ctx.save();
+    ctx.clip();
+
+    const tlGlow = ctx.createRadialGradient(w * 0.16, h * 0.08, 2, w * 0.16, h * 0.08, w * 0.68);
+    tlGlow.addColorStop(0, "rgba(242, 250, 255, 0.22)");
+    tlGlow.addColorStop(0.45, "rgba(196, 226, 255, 0.07)");
+    tlGlow.addColorStop(1, "rgba(180, 215, 255, 0)");
+    ctx.fillStyle = tlGlow;
+    ctx.fillRect(0, 0, w, h);
+
+    const sheen = ctx.createLinearGradient(w * 0.08, 0, w * 0.84, h);
+    sheen.addColorStop(0, "rgba(255, 255, 255, 0)");
+    sheen.addColorStop(0.36, "rgba(235, 247, 255, 0.09)");
+    sheen.addColorStop(0.50, "rgba(255, 255, 255, 0.13)");
+    sheen.addColorStop(0.64, "rgba(190, 226, 255, 0.04)");
+    sheen.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = sheen;
+    ctx.fillRect(0, 0, w, h);
+
+    const brGlow = ctx.createRadialGradient(w * 0.86, h * 0.92, 2, w * 0.86, h * 0.92, w * 0.56);
+    brGlow.addColorStop(0, "rgba(172, 216, 255, 0.13)");
+    brGlow.addColorStop(1, "rgba(172, 216, 255, 0)");
+    ctx.fillStyle = brGlow;
+    ctx.fillRect(0, 0, w, h);
+
+    // Top inner specular frost highlight
+    const topGlint = ctx.createLinearGradient(w * 0.12, 0, w * 0.88, 0);
+    topGlint.addColorStop(0, "rgba(255, 255, 255, 0)");
+    topGlint.addColorStop(0.35, "rgba(245, 251, 255, 0.42)");
+    topGlint.addColorStop(0.65, "rgba(225, 242, 255, 0.28)");
+    topGlint.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = topGlint;
+    ctx.fillRect(10, 1, w - 20, 1.3);
+    ctx.restore();
+
+    // Beveled crystalline rim
+    const rim = ctx.createLinearGradient(0, 0, w, h);
+    rim.addColorStop(0, "rgba(240, 248, 255, 0.36)");
+    rim.addColorStop(0.5, "rgba(190, 222, 255, 0.11)");
+    rim.addColorStop(1, "rgba(220, 238, 255, 0.22)");
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  } else {
+    const base = ctx.createLinearGradient(0, 0, w, h);
+    base.addColorStop(0, "rgba(255, 255, 255, 0.88)");
+    base.addColorStop(0.5, "rgba(228, 240, 252, 0.66)");
+    base.addColorStop(1, "rgba(246, 251, 255, 0.84)");
+    ctx.fillStyle = base;
+    ctx.fill();
+
+    ctx.save();
+    ctx.clip();
+    const sheen = ctx.createLinearGradient(w * 0.08, 0, w * 0.82, h);
+    sheen.addColorStop(0, "rgba(255, 255, 255, 0)");
+    sheen.addColorStop(0.45, "rgba(255, 255, 255, 0.55)");
+    sheen.addColorStop(0.7, "rgba(210, 232, 255, 0.12)");
+    sheen.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = sheen;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+
+    const rim = ctx.createLinearGradient(0, 0, w, h);
+    rim.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+    rim.addColorStop(1, "rgba(130, 165, 205, 0.30)");
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
@@ -237,10 +313,13 @@ const PAINTERS = {
     if (cardA < 0.99) {
       ctx.save();
       ctx.globalAlpha = 1 - cardA;
-      // URL pill
+      // URL pill (frosted deep obsidian capsule inside the clear ice glass)
       rrect(ctx, 14, h * 0.28, urlW, 24, 12);
-      ctx.fillStyle = th.dark ? "#16171b" : "#ffffff";
+      ctx.fillStyle = th.dark ? "rgba(8, 12, 20, 0.54)" : "rgba(255, 255, 255, 0.88)";
       ctx.fill();
+      ctx.strokeStyle = th.dark ? "rgba(225, 240, 255, 0.18)" : "rgba(110, 145, 185, 0.22)";
+      ctx.lineWidth = 0.85;
+      ctx.stroke();
       ctx.fillStyle = th.accent;
       ctx.beginPath();
       ctx.arc(26, h * 0.28 + 12, 7.5, 0, Math.PI * 2);
@@ -257,20 +336,20 @@ const PAINTERS = {
 
       const fullUrl = "https://.../video/48213";
       const chars = Math.round(fullUrl.length * ease(seg(ph, 0.0, 0.24)));
-      ctx.fillStyle = th.muted;
+      ctx.fillStyle = th.dark ? "rgba(232, 242, 255, 0.86)" : th.muted;
       ctx.font = '500 9.5px "Montserrat", sans-serif';
       ctx.textBaseline = "middle";
       ctx.fillText(fullUrl.slice(0, Math.max(10, chars)), 40, h * 0.28 + 12.5);
 
       const prog = ease(seg(ph, 0.24, 0.72));
       rrect(ctx, 14, barY, urlW, 4, 2);
-      ctx.fillStyle = rgba(th.text, 0.14);
+      ctx.fillStyle = th.dark ? "rgba(225, 240, 255, 0.22)" : rgba(th.text, 0.14);
       ctx.fill();
       rrect(ctx, 14, barY, Math.max(6, urlW * prog), 4, 2);
       ctx.fillStyle = th.accent;
       ctx.fill();
 
-      ctx.fillStyle = th.muted;
+      ctx.fillStyle = th.dark ? "rgba(232, 242, 255, 0.84)" : th.muted;
       ctx.font = '500 9px "Cascadia Mono", monospace';
       ctx.textAlign = "right";
       ctx.fillText(`${Math.round(prog * 100)}%`, w - 14, barY + 15);
