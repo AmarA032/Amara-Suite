@@ -22,6 +22,7 @@
   <!-- Frameless drag region + top-right window controls -->
   <div class="title-strip">
     <div class="drag-region" id="drag-region"></div>
+    <button type="button" class="update-pill" id="update-pill" hidden></button>
     <div class="win-controls">
       <button type="button" class="win-btn" id="win-min" aria-label="Minimize">
         <svg viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" /></svg>
@@ -168,6 +169,41 @@
       <div class="dep-foot">
         <button type="button" class="btn-ghost" id="dlg-cancel"></button>
         <button type="button" class="btn-primary" id="dlg-ok"></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Signed In-App Update Modal -->
+  <div class="dep-overlay" id="upd-overlay" hidden>
+    <div class="dep-modal upd-modal" role="dialog" aria-modal="true" aria-labelledby="upd-title">
+      <div class="dep-head">
+        <span class="dep-icon-wrap" aria-hidden="true">
+          <span class="svg-icon sm" style="-webkit-mask-image:url('assets/icons/refresh-cw.svg');mask-image:url('assets/icons/refresh-cw.svg')"></span>
+        </span>
+        <div class="dep-head-text">
+          <h2 class="dep-title" id="upd-title"></h2>
+          <p class="dep-sub" id="upd-sub"></p>
+        </div>
+      </div>
+      <div class="upd-notes-wrap" id="upd-notes-wrap" hidden>
+        <div class="upd-notes-head" id="upd-notes-head"></div>
+        <pre class="upd-notes" id="upd-notes"></pre>
+      </div>
+      <div class="dep-prog" id="upd-prog" hidden>
+        <div class="dep-prog-top">
+          <span class="dep-prog-label" id="upd-prog-label"></span>
+          <span class="dep-prog-pct mono" id="upd-prog-pct">0%</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" id="upd-prog-fill" style="width:0%"></div></div>
+        <div class="dep-prog-foot">
+          <span class="muted-text" id="upd-prog-stage"></span>
+          <span class="muted-text mono" id="upd-prog-bytes"></span>
+        </div>
+      </div>
+      <p class="dep-err" id="upd-err" hidden></p>
+      <div class="dep-foot">
+        <button type="button" class="btn-ghost" id="upd-later"></button>
+        <button type="button" class="btn-primary" id="upd-action"></button>
       </div>
     </div>
   </div>

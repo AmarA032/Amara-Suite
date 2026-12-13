@@ -3516,3 +3516,78 @@ body.theme-light .v3-num-btn:active {
   gap: 8px;
   margin-top: 12px;
 }
+
+/* Signed In-App Auto-Updater Titlebar Pill & Modal */
+.update-pill {
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  margin: auto 10px auto 0;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.update-pill:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.36);
+}
+
+.update-pill:active {
+  transform: scale(0.97);
+}
+
+body.theme-light .update-pill {
+  border-color: rgba(0, 0, 0, 0.16);
+  background: rgba(0, 0, 0, 0.06);
+}
+
+body.theme-light .update-pill:hover {
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.upd-modal {
+  width: min(500px, 100%);
+}
+
+.upd-notes-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.upd-notes-head {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.upd-notes {
+  margin: 0;
+  padding: 12px 14px;
+  max-height: 190px;
+  overflow: auto;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--side-line);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+body.theme-light .upd-notes {
+  background: rgba(0, 0, 0, 0.035);
+}

@@ -21,6 +21,7 @@ mod reframe;
 mod rust_tools;
 mod settings;
 mod system;
+mod updater;
 
 use ai_engine::{
     delete_all_models, delete_model, download_model, inspect_ai_inventory, remove_rife,
@@ -53,6 +54,7 @@ use rust_tools::{
     ExifStripResult, GradeParams, LutExportRequest, MetaInspectResult, ParsedCubePreview,
     TrashResult,
 };
+use updater::{check_for_update, download_and_apply_update, UpdateInfo};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use settings::{all_themes, data_dir, desktop_dir, special_themes, ufuk_theme, SettingsStore, ThemeDef};
@@ -194,6 +196,33 @@ fn cmd_power_action(action: String, app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 fn cmd_notify(title: String, body: String) {
     system::send_system_notification(&title, &body);
+}
+
+#[tauri::command]
+async fn cmd_check_update(state: State<'_, AppState>) -> Result<UpdateInfo, String> {
+    let res = check_for_update().await;
+    if res.is_ok() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let mut patch = HashMap::new();
+        patch.insert("update_checked".into(), Value::from(now));
+        let _ = state.settings.lock().unwrap().patch(patch);
+    }
+    res
+}
+
+#[tauri::command]
+async fn cmd_apply_update(
+    info: UpdateInfo,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let cancel = state.register_job("__app_update__");
+    let res = download_and_apply_update(app, info, cancel).await;
+    state.finish_job("__app_update__");
+    res
 }
 
 #[tauri::command]
@@ -962,7 +991,8 @@ pub fn run() {
             cmd_grab_frame, cmd_grab_filmstrip, cmd_preview_onnx,
             cmd_dedupe_scan, cmd_trash_files, cmd_inspect_exif, cmd_strip_exif,
             cmd_parse_cube_lut, cmd_export_cube_lut, start_lut_export,
-            cmd_preview_encode, start_advanced_encode
+            cmd_preview_encode, start_advanced_encode,
+            cmd_check_update, cmd_apply_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running Amara Suite v4");

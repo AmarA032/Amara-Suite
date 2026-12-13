@@ -77,7 +77,7 @@ export function makeJobSlot() {
 
 export const state = {
   bootMs: 0,
-  version: "4.0.0",
+  version: "4.0.1",
   dataDir: "",
   desktopDir: "",
   settings: {},

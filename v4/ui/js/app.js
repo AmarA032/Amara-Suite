@@ -337,6 +337,7 @@ function applyLocale() {
   `;
   ufuk.configure({ rtl: Boolean(state.locale.rtl) });
   buildSidebarDOM(); // update text labels in new language
+  syncUpdatePill();
 }
 
 async function patchSettings(patch) {
@@ -1041,10 +1042,15 @@ function renderSettings(ws) {
         <h2 class="section-title" style="margin-bottom:8px">${esc(tOr("set.oss_title", "Open source · GPL-3.0"))}</h2>
         <p class="muted-text" style="margin:0 0 4px">${esc(tOr("set.oss_desc1", "Amara Suite is completely free and open source. Every tool is unlimited."))}</p>
         <p class="muted-text" style="margin:0 0 14px">${esc(tOr("set.oss_desc2", "If you find it useful, you can support the project with an optional donation or star it on GitHub."))}</p>
-        <div class="row-inline" style="gap:14px;margin-bottom:14px">
+        <div class="row-inline" style="gap:14px;margin-bottom:14px;flex-wrap:wrap">
+          <button type="button" class="btn-outline" id="btn-check-upd">${iconSpan("refresh-cw", "sm")}<span>${esc(updateState.checking ? t("upd.checking") : t("upd.check"))}</span></button>
           <button type="button" class="btn-outline" id="set-donate">${iconSpan("heart", "sm")}<span>${esc(tOr("set.donate", "Support / Donate"))}</span></button>
           <button type="button" class="btn-ghost" id="set-gh">${iconSpan("external-link", "sm")}<span>GitHub</span></button>
         </div>
+        <div class="v3-toggle-stack" style="margin-bottom:12px">
+          ${toggleRowHtml("sw-autoupd", tOr("set.auto_update", "Check for updates automatically"), s.auto_update !== false)}
+        </div>
+        ${updateState.statusMsg ? `<p class="muted-text" id="upd-set-status" style="margin:0 0 10px;font-size:0.8889rem">${esc(updateState.statusMsg)}</p>` : ""}
         <p class="muted-text" style="margin:0;padding-top:12px;border-top:1px solid var(--side-line);font-size:0.8889rem">
           Amara Suite <span class="mono">v${esc(state.version)}</span> · Rust + Tauri 2 ·
           ${PAGES.length}/${PAGES.length} · <span class="mono">${state.bootMs} ms</span>
@@ -1064,6 +1070,8 @@ function renderSettings(ws) {
 
   document.getElementById("set-donate")?.addEventListener("click", () => openExternal("https://buymeacoffee.com/Amara032"));
   document.getElementById("set-gh")?.addEventListener("click", () => openExternal("https://github.com/AmarA032/Amara-Suite"));
+  document.getElementById("btn-check-upd")?.addEventListener("click", () => { sounds.click(); checkForUpdates(true); });
+  document.getElementById("sw-autoupd")?.addEventListener("click", () => { const next = s.auto_update === false; sounds.toggle(next); patchSettings({ auto_update: next }); });
   document.getElementById("set-lang")?.addEventListener("change", (e) => patchSettings({ language: e.target.value }));
   document.getElementById("set-theme")?.addEventListener("change", (e) => patchSettings({ theme: e.target.value, special_theme: "none", uwu: false, ufuk: false }));
   document.getElementById("set-special")?.addEventListener("change", (e) => {
@@ -1615,6 +1623,32 @@ async function boot() {
   await listen("audio-viz", (frame) => {
     ufuk.pushSystemAudio(frame);
   });
+
+  // Live signed auto-updater progress & UI triggers
+  await listen("update-progress", (p) => renderUpdateProgress(p));
+  document.getElementById("update-pill")?.addEventListener("click", () => {
+    sounds.click();
+    openUpdateModal();
+  });
+  document.getElementById("upd-later")?.addEventListener("click", () => {
+    if (updateState.applying) {
+      invoke("cancel_job", { jobId: "__app_update__" }).catch(() => {});
+    }
+    closeUpdateModal();
+  });
+  document.getElementById("upd-overlay")?.addEventListener("click", (e) => {
+    if (e.target.id === "upd-overlay" && !updateState.applying) closeUpdateModal();
+  });
+  document.getElementById("upd-action")?.addEventListener("click", () => runSelectedUpdate());
+
+  // Quiet background update check (max once every 20h, never delays startup)
+  if (isTauri() && state.settings.auto_update !== false) {
+    const lastChk = Number(state.settings.update_checked || 0);
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (nowSec - lastChk > 20 * 3600) {
+      setTimeout(() => checkForUpdates(false), 3500);
+    }
+  }
   document.addEventListener("visibilitychange", () => {
     syncAudioTap();
     if (!document.hidden && state.activePage === "settings") pollSettingsHw();
@@ -1641,6 +1675,147 @@ async function boot() {
       if (payload.paths?.length) handleDroppedPaths(payload.paths, px, py);
     }
   });
+}
+
+/* --------------------------------------------------------------------------
+   Signed In-App Auto-Updater (Windows NSIS `/S` + Linux atomic swap)
+   -------------------------------------------------------------------------- */
+const updateState = {
+  info: null,
+  checking: false,
+  applying: false,
+  statusMsg: "",
+};
+
+function syncUpdatePill() {
+  const pill = document.getElementById("update-pill");
+  if (!pill) return;
+  if (updateState.info?.available && updateState.info.latest_version) {
+    pill.textContent = t("upd.pill", { v: updateState.info.latest_version });
+    pill.hidden = false;
+  } else {
+    pill.hidden = true;
+  }
+}
+
+function renderUpdateProgress(p) {
+  const prog = document.getElementById("upd-prog");
+  if (!prog) return;
+  prog.hidden = false;
+  const pct = Math.max(0, Math.min(100, Number(p?.pct || 0)));
+  const fill = document.getElementById("upd-prog-fill");
+  const pctEl = document.getElementById("upd-prog-pct");
+  const stageEl = document.getElementById("upd-prog-stage");
+  const bytesEl = document.getElementById("upd-prog-bytes");
+  if (fill) fill.style.width = `${pct.toFixed(1)}%`;
+  if (pctEl) pctEl.textContent = `${pct.toFixed(0)}%`;
+  if (stageEl) stageEl.textContent = p?.stage || "";
+  if (bytesEl) {
+    const got = Number(p?.got_bytes || 0);
+    const tot = Number(p?.total_bytes || 0);
+    const parts = [];
+    if (tot > 0) parts.push(`${fmtBytes(got)} / ${fmtBytes(tot)}`);
+    if (p?.speed) parts.push(p.speed);
+    bytesEl.textContent = parts.join(" · ");
+  }
+}
+
+function openUpdateModal() {
+  const info = updateState.info;
+  if (!info || !info.available) return;
+  const overlay = document.getElementById("upd-overlay");
+  if (!overlay) return;
+  document.getElementById("upd-title").textContent = t("upd.title");
+  document.getElementById("upd-sub").textContent = t("upd.body", {
+    v: info.latest_version,
+    cur: info.current_version || state.version,
+  });
+  const notesWrap = document.getElementById("upd-notes-wrap");
+  if (info.notes && info.notes.trim()) {
+    document.getElementById("upd-notes-head").textContent = t("upd.notes");
+    document.getElementById("upd-notes").textContent = info.notes.trim();
+    notesWrap.hidden = false;
+  } else {
+    notesWrap.hidden = true;
+  }
+  document.getElementById("upd-prog").hidden = true;
+  const errEl = document.getElementById("upd-err");
+  errEl.hidden = true;
+  errEl.textContent = "";
+  const laterBtn = document.getElementById("upd-later");
+  const actBtn = document.getElementById("upd-action");
+  laterBtn.textContent = t("upd.later");
+  laterBtn.disabled = false;
+  const canAuto = Boolean(info.can_self_update && info.signed && info.asset_url);
+  actBtn.textContent = canAuto ? t("upd.now") : t("upd.open_page");
+  actBtn.disabled = false;
+  overlay.hidden = false;
+}
+
+function closeUpdateModal() {
+  const overlay = document.getElementById("upd-overlay");
+  if (overlay) overlay.hidden = true;
+}
+
+async function runSelectedUpdate() {
+  const info = updateState.info;
+  if (!info || updateState.applying) return;
+  const canAuto = Boolean(info.can_self_update && info.signed && info.asset_url);
+  if (!canAuto) {
+    openExternal(info.page_url || "https://github.com/AmarA032/Amara-Suite/releases/latest");
+    closeUpdateModal();
+    return;
+  }
+  updateState.applying = true;
+  const actBtn = document.getElementById("upd-action");
+  const laterBtn = document.getElementById("upd-later");
+  const errEl = document.getElementById("upd-err");
+  actBtn.disabled = true;
+  laterBtn.textContent = tOr("common.cancel", "Cancel");
+  errEl.hidden = true;
+  document.getElementById("upd-prog-label").textContent = t("upd.downloading", { v: info.latest_version });
+  renderUpdateProgress({ pct: 1, got_bytes: 0, total_bytes: info.asset_size || 0, speed: "", stage: t("upd.verifying") });
+  try {
+    await invoke("cmd_apply_update", { info });
+    document.getElementById("upd-prog-label").textContent = t("upd.restarting");
+  } catch (err) {
+    updateState.applying = false;
+    actBtn.disabled = false;
+    laterBtn.textContent = t("upd.later");
+    const msg = String(err || "");
+    if (msg !== "CANCELLED") {
+      errEl.textContent = msg || t("upd.failed");
+      errEl.hidden = false;
+    } else {
+      document.getElementById("upd-prog").hidden = true;
+    }
+  }
+}
+
+async function checkForUpdates(manual = false) {
+  if (updateState.checking) return;
+  updateState.checking = true;
+  if (manual && state.activePage === "settings") renderPage(false);
+  try {
+    const info = await invoke("cmd_check_update");
+    updateState.info = info;
+    syncUpdatePill();
+    if (info?.available) {
+      updateState.statusMsg = t("upd.pill", { v: info.latest_version });
+      if (manual) openUpdateModal();
+    } else if (manual) {
+      updateState.statusMsg = t("upd.uptodate", { v: `v${state.version}` });
+      showToast(updateState.statusMsg);
+    }
+  } catch (err) {
+    if (manual) {
+      updateState.statusMsg = t("upd.check_failed");
+      showToast(updateState.statusMsg);
+    }
+  } finally {
+    updateState.checking = false;
+    if (state.activePage === "settings") renderPage(false);
+  }
 }
 
 void tOr;

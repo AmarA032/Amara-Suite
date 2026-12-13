@@ -4,13 +4,13 @@
  */
 
 export const RELEASE_FALLBACK = {
-  version: "4.0.0",
-  winUrl: "https://github.com/AmarA032/Amara-Suite/releases/download/v4.0.0/Amara-Suite-4.0.0-windows-x64-setup.exe",
+  version: "4.0.1",
+  winUrl: "https://github.com/AmarA032/Amara-Suite/releases/download/v4.0.1/Amara.Suite.Setup.exe",
   winSizeMB: 5,
-  winSha256: "626689badb5716b55e2253acf6596427fa827c32363d0289124b22a460436ec2",
-  linUrl: "https://github.com/AmarA032/Amara-Suite/releases/download/v4.0.0/Amara-Suite-4.0.0-linux-x64.tar.gz",
+  winSha256: "See SHA256SUMS.txt on GitHub Releases",
+  linUrl: "https://github.com/AmarA032/Amara-Suite/releases/download/v4.0.1/Amara-Suite-4.0.1-linux-x64.tar.gz",
   linSizeMB: 8,
-  linSha256: "a9159abf8d795c3cc2ad7b3d71ffc365a3c1933fe9c57ada87e0b72e7eca3668",
+  linSha256: "See SHA256SUMS.txt on GitHub Releases",
   releasePage: "https://github.com/AmarA032/Amara-Suite/releases/latest",
   repoUrl: "https://github.com/AmarA032/Amara-Suite",
   itchUrl: "https://amara032.itch.io/amara-suite",
@@ -98,7 +98,7 @@ export const COPY = {
 
     ch5_num: "05 / Open Source",
     ch5_h2: "Free forever. GNU GPL v3.0.",
-    ch5_p: "Every tool unlocked permanently. Rewritten in Rust + Tauri 2, with SHA-256 verification on every release asset.",
+    ch5_p: "Every tool unlocked permanently. Signed with Ed25519 (.sig) and verifiable by SHA-256.",
 
     dl_win: "Download for Windows",
     dl_lin: "Download for Linux",
@@ -160,7 +160,7 @@ export const COPY = {
 
     ch5_num: "05 / Açık Kaynak",
     ch5_h2: "Sonsuza dek ücretsiz. GNU GPL v3.0.",
-    ch5_p: "Tüm araçlar kalıcı olarak açık. Rust + Tauri 2 ile yeniden yazıldı, her sürüm dosyası SHA-256 ile doğrulanabilir.",
+    ch5_p: "Tüm araçlar kalıcı olarak açık. Güncellemeler Ed25519 (.sig) imzalı ve SHA-256 doğrulamalı.",
 
     dl_win: "Windows için İndir",
     dl_lin: "Linux için İndir",

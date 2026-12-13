@@ -263,6 +263,7 @@ export const V4_I18N = {
 
     // Settings Open Source, Image Tools, QR, Clicker, LUT & Fun extras
     "set.oss_title": "Open source · GPL-3.0",
+    "set.auto_update": "Check for updates automatically",
     "set.oss_desc1": "Amara Suite is completely free and open source. Every tool is unlimited.",
     "set.oss_desc2": "If you find it useful, you can support the project with an optional donation or star it on GitHub.",
     "set.donate": "Support / Donate",
@@ -553,6 +554,7 @@ export const V4_I18N = {
 
     // Settings Open Source, Image Tools, QR, Clicker, LUT & Fun extras
     "set.oss_title": "Açık kaynak · GPL-3.0",
+    "set.auto_update": "Güncellemeleri otomatik denetle",
     "set.oss_desc1": "Amara Suite tamamen ücretsiz ve açık kaynaklıdır. Tüm araçlar sınırsızdır.",
     "set.oss_desc2": "İşine yarıyorsa isteğe bağlı bağış yaparak veya GitHub'da yıldız vererek projeyi destekleyebilirsin.",
     "set.donate": "Destek Ol / Bağış",
@@ -665,6 +667,7 @@ export const V4_I18N = {
     "theme.prev.earth": "صورة حقيقية من NASA Artemis II",
     "theme.prev.moon": "صورة فوهات حقيقية من NASA LRO",
     "set.oss_title": "مفتوح المصدر · GPL-3.0",
+    "set.auto_update": "التحقق من التحديثات تلقائياً",
     "set.oss_desc1": "Amara Suite مجاني ومفتوح المصدر بالكامل. جميع الأدوات بلا حدود.",
     "set.oss_desc2": "إذا وجدته مفيداً، يمكنك دعم المشروع بتبرع اختياري أو بنجمة على GitHub.",
     "set.donate": "دعم / تبرع",

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v4.0.0)"
+        description: "Release tag (e.g. v4.0.1)"
         required: true
-        default: "v4.0.0"
+        default: "v4.0.1"
 
 permissions:
   contents: write
@@ -46,7 +46,8 @@ jobs:
 
           $nsis = Get-ChildItem "v4/src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
           if (-not $nsis) { throw "NSIS setup exe not found" }
-          Copy-Item $nsis.FullName "release-assets/Amara-Suite-$ver-windows-x64-setup.exe" -Force
+          # Keep canonical "Amara.Suite.Setup.exe" filename so v3 & v4 updaters and site auto-detect it seamlessly
+          Copy-Item $nsis.FullName "release-assets/Amara.Suite.Setup.exe" -Force
 
           $portDir = "portable_stage/Amara-Suite-$ver"
           New-Item -ItemType Directory -Force -Path $portDir | Out-Null
@@ -131,39 +132,43 @@ jobs:
             cp "licenses/THIRD_PARTY_NOTICES.txt" "$STAGE/THIRD_PARTY_NOTICES.txt"
           fi
 
-          cat > "$STAGE/install.sh" <<'EOF'
+          cat > "$STAGE/install.sh" <<EOF
           #!/usr/bin/env bash
           set -euo pipefail
-          HERE="$(cd "$(dirname "$0")" && pwd)"
-          DEST="${XDG_DATA_HOME:-$HOME/.local/share}/amara-suite"
-          APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-          BIN="$HOME/.local/bin"
+          HERE="\$(cd "\$(dirname "\$0")" && pwd)"
+          DEST="\${XDG_DATA_HOME:-\$HOME/.local/share}/amara-suite"
+          APPS="\${XDG_DATA_HOME:-\$HOME/.local/share}/applications"
+          BIN="\$HOME/.local/bin"
 
-          mkdir -p "$DEST" "$APPS" "$BIN"
-          cp "$HERE/amara-suite" "$DEST/amara-suite"
-          chmod +x "$DEST/amara-suite"
-          cp "$HERE/icon.png" "$DEST/icon.png"
-          [ -f "$HERE/LICENSE" ] && cp "$HERE/LICENSE" "$DEST/LICENSE"
-          [ -f "$HERE/THIRD_PARTY_NOTICES.txt" ] && cp "$HERE/THIRD_PARTY_NOTICES.txt" "$DEST/THIRD_PARTY_NOTICES.txt"
-          [ -f "$HERE/uninstall.sh" ] && cp "$HERE/uninstall.sh" "$DEST/uninstall.sh" && chmod +x "$DEST/uninstall.sh"
+          mkdir -p "\$DEST" "\$APPS" "\$BIN"
+          # Clean up legacy Python v3 runtime leftovers when upgrading in place
+          rm -rf "\$DEST/_internal" "\$DEST/amara" "\$DEST/Main.py" "\$DEST/assets" "\$DEST/locales"
 
-          ln -sf "$DEST/amara-suite" "$BIN/amara-suite"
-          cat > "$APPS/amara-suite.desktop" <<DESK
+          cp "\$HERE/amara-suite" "\$DEST/amara-suite"
+          chmod +x "\$DEST/amara-suite"
+          cp "\$HERE/icon.png" "\$DEST/icon.png"
+          [ -f "\$HERE/LICENSE" ] && cp "\$HERE/LICENSE" "\$DEST/LICENSE"
+          [ -f "\$HERE/THIRD_PARTY_NOTICES.txt" ] && cp "\$HERE/THIRD_PARTY_NOTICES.txt" "\$DEST/THIRD_PARTY_NOTICES.txt"
+          [ -f "\$HERE/uninstall.sh" ] && cp "\$HERE/uninstall.sh" "\$DEST/uninstall.sh" && chmod +x "\$DEST/uninstall.sh"
+          printf '%s\n' "${VER}" > "\$DEST/.amara_install"
+
+          ln -sf "\$DEST/amara-suite" "\$BIN/amara-suite"
+          cat > "\$APPS/amara-suite.desktop" <<DESK
           [Desktop Entry]
           Type=Application
           Name=Amara Suite
           Comment=Offline media and AI desktop studio
-          Exec="$DEST/amara-suite" %F
-          Icon=$DEST/icon.png
+          Exec="\$DEST/amara-suite" %F
+          Icon=\$DEST/icon.png
           Terminal=false
           Categories=AudioVideo;Video;Audio;Graphics;Utility;
           StartupWMClass=amara-suite
           DESK
 
           if command -v update-desktop-database >/dev/null 2>&1; then
-            update-desktop-database "$APPS" >/dev/null 2>&1 || true
+            update-desktop-database "\$APPS" >/dev/null 2>&1 || true
           fi
-          echo "Amara Suite installed. Start it from your app menu or run: amara-suite"
+          echo "Amara Suite ${VER} installed. Start it from your app menu or run: amara-suite"
           EOF
           chmod +x "$STAGE/install.sh"
 
@@ -172,8 +177,24 @@ jobs:
           set -euo pipefail
           DEST="${XDG_DATA_HOME:-$HOME/.local/share}/amara-suite"
           APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+          CFG="${XDG_CONFIG_HOME:-$HOME/.config}/AmaraSuite"
           rm -rf "$DEST" "$HOME/.local/bin/amara-suite" "$APPS/amara-suite.desktop"
-          echo "Amara Suite removed."
+          rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/amara-suite.desktop"
+          rm -rf "$(dirname "$DEST")/.amara-suite-update" "$(dirname "$DEST")/.amara-suite-old"
+          if [ "${1:-}" = "--purge" ]; then
+            rm -rf "$CFG"
+            echo "Amara Suite and user data ($CFG) removed."
+          elif [ -d "$CFG" ] && [ -t 0 ]; then
+            printf "Also remove settings and downloaded AI models in %s? [y/N]: " "$CFG"
+            read -r ans || ans="n"
+            case "$ans" in
+              y|Y|yes|YES) rm -rf "$CFG"; echo "User data removed." ;;
+              *) echo "Kept user data in $CFG." ;;
+            esac
+            echo "Amara Suite removed."
+          else
+            echo "Amara Suite removed (user settings/models kept in $CFG; pass --purge to remove them)."
+          fi
           EOF
           chmod +x "$STAGE/uninstall.sh"
 
@@ -199,10 +220,120 @@ jobs:
           name: linux-assets
           path: release-assets
 
+      - name: Sign release packages (Ed25519) & verify against embedded public key
+        env:
+          AMARA_SIGNING_KEY: ${{ secrets.AMARA_SIGNING_KEY }}
+          REPO_NAME: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, pathlib, sys
+
+          PUBLIC_KEY_HEX = "fcc7ef9c654f0e8da0441033eacc66d649e95b21d586059f4ed3ad2f5376f885"
+          DOMAIN = b"AMARA-SUITE/UPDATE/v1"
+
+          key_hex = (os.environ.get("AMARA_SIGNING_KEY") or "").strip()
+          if not key_hex:
+              if os.environ.get("REPO_NAME") == "AmarA032/Amara-Suite":
+                  print("::error::Missing AMARA_SIGNING_KEY repository secret! Add it under Settings -> Secrets -> Actions so in-app signed updates work.", file=sys.stderr)
+                  sys.exit(1)
+              print("No AMARA_SIGNING_KEY set on fork; skipping .sig generation.")
+              sys.exit(0)
+
+          secret = bytes.fromhex(key_hex)
+          if len(secret) != 32:
+              print("::error::AMARA_SIGNING_KEY must be 64 hex chars (32 bytes).", file=sys.stderr)
+              sys.exit(1)
+
+          # Pure-Python RFC 8032 Ed25519 (zero pip installs, byte-identical to v3 & Rust ed25519-dalek)
+          p = 2**255 - 19
+          L = 2**252 + 27742317777372353535851937790883648493
+          d = -121665 * pow(121666, p - 2, p) % p
+          SQRT_M1 = pow(2, (p - 1) // 4, p)
+
+          def inv(x): return pow(x, p - 2, p)
+          def add(P, Q):
+              A = (P[1] - P[0]) * (Q[1] - Q[0]) % p
+              B = (P[1] + P[0]) * (Q[1] + Q[0]) % p
+              C = 2 * P[3] * Q[3] * d % p
+              D = 2 * P[2] * Q[2] % p
+              E, F, G, H = B - A, D - C, D + C, B + A
+              return (E * F % p, G * H % p, F * G % p, E * H % p)
+          def mul(s, P):
+              Q = (0, 1, 1, 0)
+              while s > 0:
+                  if s & 1: Q = add(Q, P)
+                  P = add(P, P)
+                  s >>= 1
+              return Q
+          def eq(P, Q):
+              return (P[0] * Q[2] - Q[0] * P[2]) % p == 0 and (P[1] * Q[2] - Q[1] * P[2]) % p == 0
+          def recover_x(y, sign):
+              x2 = (y * y - 1) * inv(d * y * y + 1) % p
+              if x2 == 0: return None if sign else 0
+              x = pow(x2, (p + 3) // 8, p)
+              if (x * x - x2) % p != 0: x = x * SQRT_M1 % p
+              if (x * x - x2) % p != 0: return None
+              return p - x if (x & 1) != sign else x
+          gy = 4 * inv(5) % p
+          gx = recover_x(gy, 0)
+          G = (gx, gy, 1, gx * gy % p)
+          def compress(P):
+              zi = inv(P[2])
+              x, y = P[0] * zi % p, P[1] * zi % p
+              return int.to_bytes(y | ((x & 1) << 255), 32, "little")
+          def decompress(s):
+              y = int.from_bytes(s, "little")
+              sign = y >> 255
+              y &= (1 << 255) - 1
+              x = recover_x(y, sign)
+              return None if x is None else (x, y, 1, x * y % p)
+          def h_int(data): return int.from_bytes(hashlib.sha512(data).digest(), "little") % L
+          def expand(sec):
+              h = hashlib.sha512(sec).digest()
+              a = int.from_bytes(h[:32], "little")
+              a &= (1 << 254) - 8
+              a |= 1 << 254
+              return a, h[32:]
+          def sign(sec, msg):
+              a, prefix = expand(sec)
+              A = compress(mul(a, G))
+              r = h_int(prefix + msg)
+              R = compress(mul(r, G))
+              s = (r + h_int(R + A + msg) * a) % L
+              return R + int.to_bytes(s, 32, "little")
+          def verify(pub, msg, sig):
+              A, R = decompress(pub), decompress(sig[:32])
+              s = int.from_bytes(sig[32:], "little")
+              if A is None or R is None or s >= L: return False
+              k = h_int(sig[:32] + pub + msg)
+              return eq(mul(s, G), add(R, mul(k, A)))
+
+          derived_pub = compress(mul(expand(secret)[0], G)).hex()
+          if derived_pub != PUBLIC_KEY_HEX:
+              print(f"::error::AMARA_SIGNING_KEY public key mismatch! Got {derived_pub}, expected {PUBLIC_KEY_HEX}", file=sys.stderr)
+              sys.exit(1)
+
+          pub_bytes = bytes.fromhex(PUBLIC_KEY_HEX)
+          rel = pathlib.Path("release-assets")
+          targets = [p for p in sorted(rel.iterdir()) if p.is_file() and (p.name.endswith(".exe") or p.name.endswith(".tar.gz"))]
+          if not targets:
+              print("::error::No .exe or .tar.gz targets found to sign!", file=sys.stderr)
+              sys.exit(1)
+
+          for target in targets:
+              digest = hashlib.sha256(target.read_bytes()).digest()
+              msg = DOMAIN + digest
+              sig = sign(secret, msg)
+              assert len(sig) == 64 and verify(pub_bytes, msg, sig), f"Self-verify failed for {target.name}"
+              sig_path = target.with_name(target.name + ".sig")
+              sig_path.write_bytes(sig)
+              print(f"SIGNED & VERIFIED: {sig_path.name} ({len(sig)} bytes, sha256={digest.hex()[:16]}...)")
+          PY
+
       - name: Generate SHA256SUMS.txt
         working-directory: release-assets
         run: |
-          sha256sum Amara-Suite-* > SHA256SUMS.txt
+          sha256sum Amara.Suite.Setup.exe Amara-Suite-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
@@ -216,13 +347,13 @@ jobs:
           body: |
             Amara Suite 4.0 is a full rewrite from Python/PySide6 into **Rust + Tauri 2**, shrinking the core desktop app from ~151 MB down to under 20 MB while keeping all 27 offline tools and adding 3 new pure-Rust tools (30 total).
 
-            ### What's new in 4.0.0
-            - **Rust + Tauri 2 rewrite:** No bundled Python runtime, fast startup, native multithreaded image/audio/hash pipelines, and dynamic ONNX Runtime support (DirectML on Windows, CUDA/CPU on Linux).
-            - **3 new native Rust tools:** 3D LUT Studio (`.cube` import/export & live grading), Lossless EXIF Scrubber (inspect & strip GPS/camera tags without re-encoding), and Smart Deduplicator (BLAKE3 + perceptual dHash clustering with safe Trash/Recycle Bin).
-            - **Explicit-consent downloads:** Nothing downloads silently in the background. Missing FFmpeg, `yt-dlp`, Deno, RIFE, `whisper.cpp`, ONNX Runtime, and AI models ask for confirmation with file sizes first, using HTTP Range partial extraction and SHA-256 verification.
-            - **Updated UI & themes:** Borderless theme-matched window, WebGL2 Horizon ("Ufuk") shader, optional Earth and Moon space themes with hover previews, optical glass drop zones, smoked-glass cards, unified Converter & Compressor presets, and 10 languages.
+            ### What's new in 4.0.1
+            - **Automatic upgrade from v3.0.0:** The Windows installer (`Amara.Suite.Setup.exe`) and Linux `install.sh` automatically remove old Python v3 binaries, shortcuts, and duplicate Uninstall entries while preserving all your settings, FFmpeg, and downloaded AI models.
+            - **Signed in-app auto-updater (Windows + Linux):** Verifies every update against the embedded Ed25519 public key (`.sig`) and SHA-256 before installing silently and restarting.
+            - **Clean Uninstaller:** Windows uninstaller cleans startup entries and asks whether to keep or delete downloaded AI models/settings; Linux `uninstall.sh` offers the same prompt (`--purge` supported).
+            - **Pure Rust + Tauri 2 core:** 30 offline tools including new 3D LUT Studio, Lossless EXIF Scrubber, Smart Deduplicator, explicit-consent dependency downloads, WebGL2 Horizon + Earth/Moon themes, and optical glass drop zones.
 
             ### Downloads
-            - **Windows (64-bit):** `Amara-Suite-4.0.0-windows-x64-setup.exe` (installer) or `Amara-Suite-4.0.0-windows-x64-portable.zip` (portable)
-            - **Linux (64-bit):** `Amara-Suite-4.0.0-linux-x64.tar.gz` (extract and run `./install.sh`), `Amara-Suite-4.0.0-linux-x64.deb`, or `Amara-Suite-4.0.0-linux-x64.AppImage`
-            - **Verification:** Checksums for every file are in `SHA256SUMS.txt`.
+            - **Windows (64-bit):** `Amara.Suite.Setup.exe` (installer, auto-replaces v3 & supports silent updates) or `Amara-Suite-4.0.1-windows-x64-portable.zip`
+            - **Linux (64-bit):** `Amara-Suite-4.0.1-linux-x64.tar.gz` (extract and run `./install.sh`, supports in-app updates), `Amara-Suite-4.0.1-linux-x64.deb`, or `Amara-Suite-4.0.1-linux-x64.AppImage`
+            - **Verification:** Ed25519 signatures (`.sig`) and `SHA256SUMS.txt` are included with every release.

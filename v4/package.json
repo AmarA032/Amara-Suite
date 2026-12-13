@@ -1,6 +1,6 @@
 {
   "name": "amara-suite",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "private": true,
   "description": "Amara Suite v4.0 — Pure Rust + Tauri 2 desktop studio",
   "scripts": {

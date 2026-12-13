@@ -4,6 +4,16 @@ All notable changes to **Amara Suite** are documented in this file.
 
 ---
 
+## [4.0.1] - Signed Auto-Updater & Seamless v3 Upgrade
+
+### Added
+- **Pure-Rust Ed25519 Signed Auto-Updater (Windows + Linux):** Checks GitHub Releases (once per day or on demand in Settings), verifies downloaded updates against the embedded Ed25519 public key (`.sig`) and SHA-256, and silently installs and restarts the app.
+- **Automatic v3 → v4 Upgrade Cleanup:** Windows NSIS hooks (`hooks.nsh`) automatically remove legacy Python v3 files (`%LOCALAPPDATA%\Programs\Amara Suite`), old shortcuts, and duplicate Uninstall/Run registry entries while keeping `%APPDATA%\AmaraSuite` (settings, FFmpeg, and downloaded AI models) intact. Linux `install.sh` cleans up legacy `_internal/` Python leftovers automatically.
+- **Uninstaller Data Prompt:** Interactive Windows uninstall and Linux `uninstall.sh` now clean autostart entries and ask whether to keep or delete downloaded AI models and settings (No by default).
+- Automated Ed25519 `.sig` signing in GitHub Actions Release workflow using the canonical `Amara.Suite.Setup.exe` and `Amara-Suite-<ver>-linux-x64.tar.gz` names.
+
+---
+
 ## [4.0.0] - Pure Rust + Tauri 2 Rewrite
 
 Complete rewrite of Amara Suite from Python/PySide6 into **Rust + Tauri 2**, shrinking the core desktop executable from ~151 MB down to ~17 MB while keeping all 27 tools and adding 3 new native Rust tools (30 total).

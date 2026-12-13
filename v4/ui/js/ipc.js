@@ -222,7 +222,7 @@ async function fetchMockLocale(code) {
 async function mockInvoke(cmd, args) {
   if (cmd === "get_bootstrap") {
     return {
-      version: "4.0.0",
+      version: "4.0.1",
       boot_ms: 4,
       platform: "windows",
       data_dir: "C:\\Users\\Demo\\AppData\\Roaming\\AmaraSuite",
@@ -239,6 +239,22 @@ async function mockInvoke(cmd, args) {
   if (cmd === "save_settings") { Object.assign(mockSettings, args.patch || {}); return { ...mockSettings }; }
   if (cmd === "cmd_set_autostart") { mockSettings.autostart = Boolean(args.enabled); return mockSettings.autostart; }
   if (cmd === "cmd_power_action" || cmd === "cmd_notify") return null;
+  if (cmd === "cmd_check_update") {
+    return {
+      available: false,
+      current_version: "4.0.1",
+      latest_version: "4.0.1",
+      notes: "",
+      page_url: "https://github.com/AmarA032/Amara-Suite/releases/latest",
+      asset_name: "",
+      asset_url: "",
+      asset_size: 0,
+      sha256: "",
+      sig_url: "",
+      can_self_update: false,
+      signed: false,
+    };
+  }
   if (cmd === "get_ffmpeg_status") {
     return { found: true, path: "C:\\AmaraSuite\\ffmpeg.exe", version: "ffmpeg version 8.0.1", hw_encoder: "h264_nvenc", hw_label: "NVIDIA NVENC", nvenc_driver_warning: false, pinned_url: "" };
   }

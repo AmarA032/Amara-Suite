@@ -89,13 +89,13 @@ I got tired of keeping 7 or 8 separate tools installed just to get everyday vide
 
 Grab the latest release from **[GitHub Releases](https://github.com/AmarA032/Amara-Suite/releases)**:
 
-* **Windows 10 / 11 (64-bit):** Run `Amara-Suite-4.0.0-windows-x64-setup.exe` (or grab the portable `.zip`). If FFmpeg is not on your system, the app will ask before downloading it.
+* **Windows 10 / 11 (64-bit):** Run `Amara.Suite.Setup.exe` (automatically replaces any previous v3 installation while keeping your settings and downloaded AI models, and supports signed in-app auto-updates) or grab the portable `.zip`.
 * **Linux (64-bit):**
-  * **Tarball:** Extract `Amara-Suite-4.0.0-linux-x64.tar.gz` and run `./install.sh` (or launch `./amara-suite` directly).
-  * **Debian / Ubuntu:** Install `Amara-Suite-4.0.0-linux-x64.deb`.
-  * **Universal:** Run `Amara-Suite-4.0.0-linux-x64.AppImage`.
+  * **Tarball:** Extract `Amara-Suite-4.0.1-linux-x64.tar.gz` and run `./install.sh` (supports signed in-app auto-updates and cleans up old v3 files automatically; `./uninstall.sh` removes cleanly).
+  * **Debian / Ubuntu:** Install `Amara-Suite-4.0.1-linux-x64.deb`.
+  * **Universal:** Run `Amara-Suite-4.0.1-linux-x64.AppImage`.
   * Uses your system's `ffmpeg` (`sudo apt install ffmpeg`, `sudo pacman -S ffmpeg`, or `sudo dnf install ffmpeg`).
-* Checksums for every release file are included in `SHA256SUMS.txt`.
+* Every release includes Ed25519 signatures (`.sig`) and `SHA256SUMS.txt`.
 
 ---
 
