@@ -535,6 +535,11 @@ button:disabled {
   height: 26px;
 }
 
+.svg-icon.xl {
+  width: 44px;
+  height: 44px;
+}
+
 /* --------------------------------------------------------------------------
    Main Content Area & Scrollbars
    -------------------------------------------------------------------------- */
@@ -680,15 +685,19 @@ button:disabled {
 }
 
 /* --------------------------------------------------------------------------
-   Optical Glass Drop Stage (Home — synced to Ufuk GLSL shader u_box!)
+   Optical Glass Drop Stage (Home — WebGL2 In-Element Refraction Shader)
    -------------------------------------------------------------------------- */
 .glass-stage {
   position: relative;
   width: 100%;
-  min-height: 300px;
+  min-height: 292px;
   border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  background: rgba(0, 0, 0, 0.08);
+  border: 0;
+  background: transparent;
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.34);
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -696,27 +705,47 @@ button:disabled {
   padding: 40px 28px;
   text-align: center;
   cursor: pointer;
-  transition: border-color 0.2s ease, background 0.2s ease;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
+}
+
+.glass-stage > :not(.glass-refract-cv) {
+  position: relative;
+  z-index: 2;
+}
+
+body.theme-light .glass-stage {
+  box-shadow: 0 14px 36px rgba(30, 48, 72, 0.09);
 }
 
 body.ufuk-glass-on .glass-stage {
-  border-color: rgba(255, 255, 255, 0.06);
+  border: 0;
   background: transparent;
 }
 
 .glass-stage:hover {
-  border-color: rgba(255, 255, 255, 0.18);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.42);
 }
 
 .glass-stage.is-drag {
-  border-color: var(--accent);
-  background: rgba(255, 255, 255, 0.04);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.48);
 }
 
 .stage-icon {
   color: var(--text);
-  opacity: 0.9;
-  margin-bottom: 12px;
+  opacity: 0.92;
+  margin-bottom: 14px;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+}
+
+.stage-icon .svg-icon.xl {
+  width: 50px;
+  height: 50px;
+}
+
+.glass-stage:hover .stage-icon,
+.glass-stage.is-drag .stage-icon {
+  opacity: 1;
+  transform: translateY(-4px);
 }
 
 .stage-title {

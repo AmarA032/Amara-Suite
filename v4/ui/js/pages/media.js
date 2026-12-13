@@ -113,7 +113,7 @@ export function renderDownload(ws) {
               <button type="button" class="icon-btn xs" id="dl-meta-clr" aria-label="Clear">${iconSpan("x", "xs")}</button>
             </div>`
             : !d.url.trim()
-              ? `<div class="dl-demo-stage"><canvas data-demo="download" data-w="224" data-h="104" style="border-radius:10px" aria-hidden="true"></canvas></div>`
+              ? ""
               : `<div class="row-inline" style="margin:-8px 0 14px;justify-content:space-between">
                    <span class="muted-text" style="font-size:0.8889rem">${d.fetching ? esc(t("common.reading")) : esc(tOr("dl.ready_check", "Press Enter or click Check to inspect metadata"))}</span>
                    <button type="button" class="btn-ghost" id="dl-check" ${d.fetching ? "disabled" : ""}>${esc(tOr("dl.check", "Check"))}</button>

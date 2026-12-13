@@ -359,6 +359,7 @@ export class UfukEngine {
     this.lastTs = 0;
 
     this._initGL();
+    this._optical = { cx: 640, cy: 900, r: 500, shape: 0, theta: -Math.PI * 0.5, heat: 0.35, boost: 0, audio: 0 };
     this._bindEvents();
     this.resize();
     this.renderFrame(0.016);
@@ -916,6 +917,17 @@ export class UfukEngine {
       }
     }
 
+    this._optical = {
+      cx: geo.cx,
+      cy: geo.cy,
+      r: geo.r,
+      shape: isWave ? 1 : 0,
+      theta: shownTheta,
+      heat: this.heat,
+      boost: this.boost,
+      audio: this.audioLevel,
+    };
+
     gl.useProgram(this.program);
     gl.uniform2f(this.u.u_res, this.canvas.width, this.canvas.height);
     gl.uniform2f(this.u.u_c, geo.cx * dpr, (h - geo.cy) * dpr);
@@ -958,6 +970,10 @@ export class UfukEngine {
     gl.uniform1f(this.u.u_live, live);
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  getOpticalState() {
+    return this._optical;
   }
 
   start() {

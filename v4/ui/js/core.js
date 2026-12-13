@@ -369,9 +369,9 @@ export function dropZoneHtml({
     : "";
 
   return `
-    <div class="drop-zone is-glass-drop ${demo ? "has-demo" : "is-centered"}" id="${esc(id)}" data-morph="drop" data-glass-box="1" tabindex="0" role="button" aria-label="${esc(`${title} (${orClick})`)}">
-      ${demo ? `<canvas class="drop-demo-cv" data-demo="${esc(demo)}" data-w="222" data-h="116" aria-hidden="true"></canvas>` : ""}
+    <div class="drop-zone is-glass-drop is-centered" id="${esc(id)}" data-morph="drop" data-glass-box="1" tabindex="0" role="button" aria-label="${esc(`${title} (${orClick})`)}">
       <div class="drop-copy">
+        <div class="drop-upload-ic" aria-hidden="true">${iconSpan("upload", "xl")}</div>
         <span class="drop-title">${esc(title)}</span>
         <span class="drop-sub-row"><span>${esc(orClick)}</span>${folderBtn}</span>
         <span class="drop-exts">${esc(exts)}</span>

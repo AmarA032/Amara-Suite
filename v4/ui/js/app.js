@@ -32,7 +32,7 @@ import {
   upgradeSmoothDetails,
 } from "./feel.js";
 import { captureMorph, flashCurtain, playMorph, playWriteLabel } from "./morph.js";
-import { mountDemos, refreshDemoThemes } from "./demos.js";
+import { attachUfukSource, mountGlassDropZones, refreshGlassTheme } from "./glass-refract.js";
 import {
   AUDIO_EXTS,
   CATEGORIES,
@@ -93,6 +93,7 @@ import {
 } from "./pages/ai.js";
 
 const ufuk = new UfukEngine(document.getElementById("ufuk-canvas"));
+attachUfukSource(ufuk);
 const celestial = new CelestialBackdrop();
 const particles = createParticles(document.getElementById("particle-canvas"));
 const dragFx = createDragFX(ufuk);
@@ -314,7 +315,7 @@ function applyTheme() {
 
   glowBar?.setIdle(pOn);
   glowBar?.sync(false);
-  refreshDemoThemes();
+  refreshGlassTheme();
   if (isTauri()) {
     invoke("cmd_sync_window_frame", { bgHex: th.bg, isDark: Boolean(dark) }).catch(() => {});
   }
@@ -775,7 +776,7 @@ function renderHome(ws) {
       <h1 class="home-greeting" id="home-ask" data-morph="title">${esc(t("home.ask"))}</h1>
 
       <div class="glass-stage" id="home-stage" data-morph="drop" data-glass-box="1" tabindex="0" role="button" aria-label="${esc(t("home.drop"))}">
-        <div class="stage-icon">${iconSpan("upload", "lg")}</div>
+        <div class="stage-icon" aria-hidden="true">${iconSpan("upload", "xl")}</div>
         <p class="stage-title">${esc(t("home.drop"))}</p>
         <p class="stage-sub">${esc(t("home.drop_kinds"))}</p>
         <input type="text" class="stage-link-input" id="home-link" placeholder="${esc(t("home.link_ph"))}" aria-label="${esc(t("home.link_ph"))}" autocomplete="off" />
@@ -1197,8 +1198,8 @@ function renderPage(isNavigation = false) {
     }
   }
 
-  // Mount live procedural vector demos, custom glass dropdowns, smooth disclosures, Segmented underlines & sliders
-  mountDemos(ws);
+  // Mount in-element WebGL2 optical glass drop zones, custom dropdowns, smooth disclosures & sliders
+  mountGlassDropZones(ws);
   upgradeSelects(ws);
   upgradeNumberInputs(ws);
   upgradeSmoothDetails(ws);
@@ -1209,16 +1210,13 @@ function renderPage(isNavigation = false) {
     ws.scrollTop = savedScroll;
   }
 
-  // Optical glass refraction (`u_box`) lives ONLY on Home's `#home-stage`; other pages use pure Ufuk edge rim glow
-  const glassTarget = state.activePage === "home" ? ws.querySelector("#home-stage[data-glass-box='1']") : null;
-  ufuk.setGlassTarget(glassTarget || null, { lens: 1.0, boost: 0.0, glide: false });
-  if (glassTarget) ufuk.snapGlass();
+  // Hand off optical glass refraction cleanly to in-element `glass-refract.js` (0px scroll lag on Home & all tools)
+  ufuk.setGlassTarget(null, { lens: 0.0, boost: 0.0, glide: false });
 
   requestAnimationFrame(() => {
     if (!isNavigation && savedScroll > 0) {
       ws.scrollTop = Math.min(savedScroll, Math.max(0, ws.scrollHeight - ws.clientHeight));
       wsScrollbar?.resetTop?.();
-      ufuk.snapGlass();
     }
     syncSegmentedBars(ws);
     refreshScrollbars();
@@ -1633,15 +1631,12 @@ async function boot() {
     const py = payload.position?.y;
     if (payload.type === "enter" || payload.type === "over") {
       target?.classList.add("is-drag");
-      if (state.activePage === "home" && target?.id === "home-stage") ufuk.setGlassTarget(target, { lens: 1.0, boost: 1.0 });
       dragFx.track(px, py);
     } else if (payload.type === "leave") {
       target?.classList.remove("is-drag");
-      if (state.activePage === "home" && target?.id === "home-stage") ufuk.setGlassTarget(target, { lens: 1.0, boost: 0.0 });
       dragFx.leave();
     } else if (payload.type === "drop") {
       target?.classList.remove("is-drag");
-      if (state.activePage === "home" && target?.id === "home-stage") ufuk.setGlassTarget(target, { lens: 1.0, boost: 0.0 });
       dragFx.drop();
       if (payload.paths?.length) handleDroppedPaths(payload.paths, px, py);
     }
