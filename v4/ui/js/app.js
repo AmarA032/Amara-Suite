@@ -172,7 +172,7 @@ function applyTheme() {
   r.setProperty("--side-line", glass ? hexRgba(th.text, 0.055) : hexRgba(th.text, 0.13));
 
   if ((isUfuk || isCelestial) && glass) {
-    r.setProperty("--card", isCelestial ? "rgba(13,15,21,0.68)" : "rgba(10,12,17,0.66)");
+    r.setProperty("--card", isCelestial ? "rgba(8,8,9,0.68)" : "rgba(6,6,7,0.66)");
     r.setProperty("--card-border", isCelestial ? "rgba(255,255,255,0.085)" : "rgba(255,255,255,0.072)");
   } else if (glass) {
     r.setProperty(
