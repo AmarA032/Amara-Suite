@@ -43,12 +43,22 @@ pub struct ModelSpec {
 
 pub const MODEL_SPECS: &[ModelSpec] = &[
     // DeepFilterNet 3 (native Rust CLI!)
+    #[cfg(target_os = "windows")]
     ModelSpec {
         id: "deepfilter", tool: "enhance", subdir: "deepfilter",
         file: "deep-filter-0.5.6-x86_64-pc-windows-msvc.exe",
         url: "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-pc-windows-msvc.exe",
         size: 26_912_256,
         sha256: "75e11fa16445f560cb6b021521ddb89e89270d13b83089705d98776f58fd7915",
+        label: "DeepFilterNet 3 (48 kHz voice cleanup CLI)",
+    },
+    #[cfg(not(target_os = "windows"))]
+    ModelSpec {
+        id: "deepfilter", tool: "enhance", subdir: "deepfilter",
+        file: "deep-filter-0.5.6-x86_64-unknown-linux-musl",
+        url: "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-unknown-linux-musl",
+        size: 36_417_296,
+        sha256: "70775e251eee44c0f2451a1e833326cf8bcbbe304d3e7cd12851e6fce72ef7da",
         label: "DeepFilterNet 3 (48 kHz voice cleanup CLI)",
     },
     // Whisper GGML models
@@ -259,6 +269,14 @@ pub fn find_whisper_cli(prefer_gpu: bool) -> Option<(String, PathBuf)> {
             }
         }
     }
+    if let Some(path_var) = env::var_os("PATH") {
+        for d in env::split_paths(&path_var) {
+            let full = d.join(exe_name);
+            if full.is_file() {
+                return Some(("system".to_string(), full));
+            }
+        }
+    }
     None
 }
 
@@ -423,6 +441,9 @@ pub async fn download_model(
     }
 
     fs::rename(&part, &dest).map_err(|e| e.to_string())?;
+    if spec.id == "deepfilter" {
+        crate::installer::make_executable(&dest);
+    }
     emit_progress(&app, JobProgressEvent { job_id: job_id.clone(), pct: 100.0, speed: "verified".into(), fps: String::new(), eta_sec: Some(0.0), pass: 1 });
     emit_log(&app, &job_id, format!("Verified OK: {}", clean_win_path(&dest)));
     Ok(clean_win_path(&dest))

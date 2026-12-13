@@ -322,8 +322,29 @@ pub fn execute_power_action(action: &str) -> Result<(), String> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = action;
-        Ok(())
+        match action {
+            "sleep" => {
+                let st = std::process::Command::new("systemctl")
+                    .arg("suspend")
+                    .status()
+                    .map_err(|e| e.to_string())?;
+                if !st.success() {
+                    return Err(format!("systemctl suspend exited with {:?}", st.code()));
+                }
+                Ok(())
+            }
+            "shutdown" => {
+                let st = std::process::Command::new("systemctl")
+                    .arg("poweroff")
+                    .status()
+                    .map_err(|e| e.to_string())?;
+                if !st.success() {
+                    return Err(format!("systemctl poweroff exited with {:?}", st.code()));
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
     }
 }
 
@@ -358,7 +379,16 @@ $toast = New-Object Windows.UI.Notifications.ToastNotification $doc
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (title, body);
+        let t = title.to_string();
+        let b = body.to_string();
+        std::thread::spawn(move || {
+            let _ = std::process::Command::new("notify-send")
+                .args(["-a", "Amara Suite", &t, &b])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        });
     }
 }
 

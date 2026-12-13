@@ -4,6 +4,28 @@ All notable changes to **Amara Suite** are documented in this file.
 
 ---
 
+## [4.0.0] - Pure Rust + Tauri 2 Rewrite
+
+Complete rewrite of Amara Suite from Python/PySide6 into **Rust + Tauri 2**, shrinking the core desktop executable from ~151 MB down to ~17 MB while keeping all 27 tools and adding 3 new native Rust tools (30 total).
+
+### Added
+- **Pure Rust + Tauri 2 core:** Zero Python runtime bundled. Native multithreaded pipelines for batch image processing (`fast_image_resize` + `rayon`), audio waveform and EBU R128 loudness analysis (`symphonia` + `ebur128`), and direct ONNX Runtime execution (`ort`) with DirectML on Windows and CUDA/CPU on Linux.
+- **3D LUT Studio:** Import/export `.cube` LUTs, tweak color grading live, export graded images directly in Rust or grade videos via FFmpeg.
+- **Lossless EXIF Scrubber:** Inspect camera, GPS, and XMP metadata and strip sensitive tags losslessly from JPEG, PNG, and WebP files without re-encoding pixels.
+- **Smart Deduplicator:** Fast folder scanning using streaming BLAKE3 exact hashes and 64-bit perceptual dHash image clustering, moving selected duplicates safely to the OS Recycle Bin / Trash.
+- **Explicit-consent dependency manager:** Nothing downloads silently in the background. Missing FFmpeg, `yt-dlp`, Deno, RIFE, `whisper.cpp`, ONNX Runtime, and AI models show a confirmation dialog with file sizes and destination path before downloading, using HTTP Range partial extraction and SHA-256 verification.
+- **Redesigned WebGL2 visuals:** Custom optical glass refraction drop zones, smoked-glass cards, borderless theme-matched Windows 11 DWM framing, optional NASA Earth and Moon space themes with live hover previews, plus audio-reactive Horizon ("Ufuk") shader.
+- **Expanded Converter & Compressor presets:** Unified Classic and Advanced presets with clearer names, added YouTube 1080p/2K/4K targets, and expanded audio/video container support (including OGG, OPUS, FLAC, ALAC, WebM, ProRes).
+- **Linux packages in CI:** Automated GitHub Releases now ship Windows Setup (`.exe`) + portable `.zip` alongside Linux `.tar.gz` (with `install.sh`), `.deb`, and `.AppImage`, plus `SHA256SUMS.txt`.
+
+### Changed
+- Retired the legacy Python/PySide6 codebase from `main` (v3.0.0 remains tagged in git history).
+- Rebuilt Cut & Trim, GIF Studio, FPS Booster (including streaming encode while frames generate), AI Subtitles Shorts burn-in captions, and full Task Logs natively in Rust + vanilla JS/WebGL2.
+- Moved hardware CPU/RAM/GPU telemetry cleanly into Settings (native Win32 + Linux `/proc` + dynamic NVML, zero subprocess polling).
+- Filled missing localization strings across all 10 languages (`en`, `tr`, `de`, `es`, `fr`, `ru`, `ar`, `zh`, `ja`, `ko`).
+
+---
+
 ## [3.0.0] — Free & Open Source
 
 Amara Suite is now **100% free and open source under the GNU GPL v3.0 license**, bringing **27 offline tools** with three major new AI upgrades.

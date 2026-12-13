@@ -1,12 +1,11 @@
 {
-  "name": "amara-suite-v4",
-  "version": "4.0.0-alpha.1",
+  "name": "amara-suite",
+  "version": "4.0.0",
   "private": true,
   "description": "Amara Suite v4.0 — Pure Rust + Tauri 2 desktop studio",
   "scripts": {
-    "sync-assets": "node scripts/sync-assets.mjs",
-    "dev": "node scripts/sync-assets.mjs && tauri dev",
-    "build": "node scripts/sync-assets.mjs && tauri build"
+    "dev": "tauri dev",
+    "build": "tauri build"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.5.0"

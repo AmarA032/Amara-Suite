@@ -35,23 +35,43 @@ use crate::ffmpeg::CREATE_NO_WINDOW;
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
-// Official upstream pinned URLs (verified against Amara Suite v3.0.0)
+// Official upstream pinned URLs (verified against Amara Suite v4.0.0)
 pub const FFMPEG_URL: &str =
     "https://github.com/GyanD/codexffmpeg/releases/download/8.0.1/ffmpeg-8.0.1-essentials_build.zip";
 pub const FFMPEG_APPROX_RANGE_BYTES: u64 = 68_157_440; // ~65 MB (ffmpeg.exe + ffprobe.exe; full zip ~97 MB)
 
+#[cfg(target_os = "windows")]
 pub const YTDLP_URL: &str =
     "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
+#[cfg(not(target_os = "windows"))]
+pub const YTDLP_URL: &str =
+    "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux";
 pub const YTDLP_APPROX_BYTES: u64 = 18_000_000; // ~17.2 MB
 
+#[cfg(target_os = "windows")]
 pub const DENO_URL: &str =
     "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-pc-windows-msvc.zip";
+#[cfg(target_os = "windows")]
 pub const DENO_ZIP_BYTES: u64 = 42_917_472; // ~40.9 MB exact
+#[cfg(target_os = "windows")]
 pub const DENO_ZIP_SHA256: &str =
     "cba84b26e0df5ae7f74fc66b86a95b866872a86292ebd84fa1e959927edd93bf";
 
+#[cfg(not(target_os = "windows"))]
+pub const DENO_URL: &str =
+    "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-unknown-linux-gnu.zip";
+#[cfg(not(target_os = "windows"))]
+pub const DENO_ZIP_BYTES: u64 = 41_963_064; // ~40.0 MB exact
+#[cfg(not(target_os = "windows"))]
+pub const DENO_ZIP_SHA256: &str =
+    "e890975bc2549807bbcc0b584ffafda72cc7c93349dd99c80483dd784f6c4609";
+
+#[cfg(target_os = "windows")]
 pub const RIFE_URL: &str =
     "https://github.com/nihui/rife-ncnn-vulkan/releases/download/20221029/rife-ncnn-vulkan-20221029-windows.zip";
+#[cfg(not(target_os = "windows"))]
+pub const RIFE_URL: &str =
+    "https://github.com/nihui/rife-ncnn-vulkan/releases/download/20221029/rife-ncnn-vulkan-20221029-ubuntu.zip";
 pub const RIFE_APPROX_RANGE_BYTES: u64 = 23_068_672; // ~22 MB via Range (skips ~409 MB of legacy models)
 
 pub const WHISPER_CPU_URL: &str =
@@ -67,6 +87,15 @@ pub const ORT_NUGET_URL: &str =
 pub const DML_NUGET_URL: &str =
     "https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/1.15.4/microsoft.ai.directml.1.15.4.nupkg";
 pub const ORT_APPROX_BYTES: u64 = 39_845_888; // ~38 MB combined win-x64 DLLs
+
+#[cfg(not(target_os = "windows"))]
+pub const ORT_LINUX_URL: &str =
+    "https://github.com/microsoft/onnxruntime/releases/download/v1.24.4/onnxruntime-linux-x64-1.24.4.tgz";
+#[cfg(not(target_os = "windows"))]
+pub const ORT_LINUX_TGZ_BYTES: u64 = 8_155_822;
+#[cfg(not(target_os = "windows"))]
+pub const ORT_LINUX_TGZ_SHA256: &str =
+    "3a211fbea252c1e66290658f1b735b772056149f28321e71c308942cdb54b747";
 
 const WHISPER_SKIP_DLLS: &[&str] = &[
     "llama.dll",
@@ -156,6 +185,19 @@ fn curl_bin() -> &'static str {
     }
 }
 
+#[cfg(unix)]
+pub(crate) fn make_executable(p: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(meta) = fs::metadata(p) {
+        let mut perms = meta.permissions();
+        perms.set_mode(perms.mode() | 0o755);
+        let _ = fs::set_permissions(p, perms);
+    }
+}
+
+#[cfg(not(unix))]
+pub(crate) fn make_executable(_p: &Path) {}
+
 fn host_of(raw: &str) -> String {
     url::Url::parse(raw)
         .ok()
@@ -205,7 +247,7 @@ pub fn describe_component(id: &str, optional: bool) -> Option<MissingComponent> 
             kind: "tool".into(),
             name: "yt-dlp".into(),
             detail: "Video & audio downloader binary".into(),
-            files_note: "yt-dlp.exe".into(),
+            files_note: if cfg!(target_os = "windows") { "yt-dlp.exe" } else { "yt-dlp" }.into(),
             size_bytes: YTDLP_APPROX_BYTES,
             approx: true,
             source_host: host_of(YTDLP_URL),
@@ -217,7 +259,12 @@ pub fn describe_component(id: &str, optional: bool) -> Option<MissingComponent> 
             kind: "runtime".into(),
             name: "Deno 2.9.8 (JS runtime)".into(),
             detail: "Unlocks YouTube 4K / high-bitrate formats in yt-dlp".into(),
-            files_note: "deno.exe (SHA-256 verified)".into(),
+            files_note: if cfg!(target_os = "windows") {
+                "deno.exe (SHA-256 verified)"
+            } else {
+                "deno (SHA-256 verified)"
+            }
+            .into(),
             size_bytes: DENO_ZIP_BYTES,
             approx: false,
             source_host: host_of(DENO_URL),
@@ -229,7 +276,12 @@ pub fn describe_component(id: &str, optional: bool) -> Option<MissingComponent> 
             kind: "tool".into(),
             name: "RIFE GPU Engine (Vulkan)".into(),
             detail: "AI frame interpolation for FPS Booster".into(),
-            files_note: "rife-ncnn-vulkan.exe, vcomp140.dll, rife-v4.6, rife-v4 (skips ~409 MB legacy models)".into(),
+            files_note: if cfg!(target_os = "windows") {
+                "rife-ncnn-vulkan.exe, vcomp140.dll, rife-v4.6, rife-v4 (skips ~409 MB legacy models)"
+            } else {
+                "rife-ncnn-vulkan, rife-v4.6, rife-v4 (skips ~409 MB legacy models)"
+            }
+            .into(),
             size_bytes: RIFE_APPROX_RANGE_BYTES,
             approx: true,
             source_host: host_of(RIFE_URL),
@@ -260,18 +312,38 @@ pub fn describe_component(id: &str, optional: bool) -> Option<MissingComponent> 
             install_dir: clean_win_path(&root.join("whisper").join("cuda")),
             optional,
         }),
-        "ort" => Some(MissingComponent {
-            id: "ort".into(),
-            kind: "runtime".into(),
-            name: "ONNX Runtime 1.24 + DirectML".into(),
-            detail: "Shared GPU/CPU AI runtime (one-time install)".into(),
-            files_note: "onnxruntime.dll, onnxruntime_providers_shared.dll, DirectML.dll".into(),
-            size_bytes: ORT_APPROX_BYTES,
-            approx: true,
-            source_host: host_of(ORT_NUGET_URL),
-            install_dir: clean_win_path(&root.join("ort")),
-            optional,
-        }),
+        "ort" => {
+            #[cfg(target_os = "windows")]
+            {
+                Some(MissingComponent {
+                    id: "ort".into(),
+                    kind: "runtime".into(),
+                    name: "ONNX Runtime 1.24 + DirectML".into(),
+                    detail: "Shared GPU/CPU AI runtime (one-time install)".into(),
+                    files_note: "onnxruntime.dll, onnxruntime_providers_shared.dll, DirectML.dll".into(),
+                    size_bytes: ORT_APPROX_BYTES,
+                    approx: true,
+                    source_host: host_of(ORT_NUGET_URL),
+                    install_dir: clean_win_path(&root.join("ort")),
+                    optional,
+                })
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                Some(MissingComponent {
+                    id: "ort".into(),
+                    kind: "runtime".into(),
+                    name: "ONNX Runtime 1.24.4 (Linux x64)".into(),
+                    detail: "Shared AI runtime (one-time install)".into(),
+                    files_note: "libonnxruntime.so (SHA-256 verified)".into(),
+                    size_bytes: ORT_LINUX_TGZ_BYTES,
+                    approx: false,
+                    source_host: host_of(ORT_LINUX_URL),
+                    install_dir: clean_win_path(&root.join("ort")),
+                    optional,
+                })
+            }
+        }
         other => MODEL_SPECS.iter().find(|m| m.id == other).map(|spec| model_to_missing(spec, optional)),
     }
 }
@@ -527,8 +599,8 @@ pub fn filter_zip_entry(kind: &str, raw_name: &str) -> Option<PathBuf> {
             }
         }
         "deno" => {
-            if base_lower == "deno.exe" {
-                Some(PathBuf::from("deno.exe"))
+            if matches!(base_lower.as_str(), "deno.exe" | "deno") {
+                Some(PathBuf::from(base_lower))
             } else {
                 None
             }
@@ -537,7 +609,10 @@ pub fn filter_zip_entry(kind: &str, raw_name: &str) -> Option<PathBuf> {
             // Strip top-level archive folder (e.g. "rife-ncnn-vulkan-20221029-windows/")
             let rel = norm.split_once('/').map(|(_, rest)| rest).unwrap_or(&norm);
             let rel_lower = rel.to_ascii_lowercase();
-            if matches!(rel_lower.as_str(), "rife-ncnn-vulkan.exe" | "vcomp140.dll" | "license") {
+            if matches!(
+                rel_lower.as_str(),
+                "rife-ncnn-vulkan.exe" | "rife-ncnn-vulkan" | "vcomp140.dll" | "license"
+            ) {
                 return Some(PathBuf::from(rel));
             }
             if rel_lower.starts_with("rife-v4.6/") || rel_lower.starts_with("rife-v4/") {
@@ -1267,37 +1342,47 @@ pub async fn install_component(
     let root = data_dir();
     let installed_path: PathBuf = match comp_id.as_str() {
         "ffmpeg" => {
-            let dir = root.join("ffmpeg");
-            install_zip_minimal(
-                &app, &job_id, "ffmpeg", "ffmpeg", FFMPEG_URL, &dir,
-                FFMPEG_APPROX_RANGE_BYTES, 0.0, 99.0, "FFmpeg 8.0.1", &cancel,
-            )
-            .await?;
-            let exe = dir.join("ffmpeg.exe");
-            if !exe.is_file() || !dir.join("ffprobe.exe").is_file() {
-                return Err("FFmpeg extraction did not produce ffmpeg.exe and ffprobe.exe.".into());
+            #[cfg(not(target_os = "windows"))]
+            {
+                return Err("Install FFmpeg via your Linux package manager (e.g. sudo apt install ffmpeg / sudo pacman -S ffmpeg / sudo dnf install ffmpeg), or pick a custom ffmpeg binary in Settings.".into());
             }
-            exe
+            #[cfg(target_os = "windows")]
+            {
+                let dir = root.join("ffmpeg");
+                install_zip_minimal(
+                    &app, &job_id, "ffmpeg", "ffmpeg", FFMPEG_URL, &dir,
+                    FFMPEG_APPROX_RANGE_BYTES, 0.0, 99.0, "FFmpeg 8.0.1", &cancel,
+                )
+                .await?;
+                let exe = dir.join("ffmpeg.exe");
+                if !exe.is_file() || !dir.join("ffprobe.exe").is_file() {
+                    return Err("FFmpeg extraction did not produce ffmpeg.exe and ffprobe.exe.".into());
+                }
+                exe
+            }
         }
 
         "ytdlp" => {
             let dir = root.join("bin");
-            let dest = dir.join("yt-dlp.exe");
-            let part = dir.join("yt-dlp.exe.part");
+            let bin_name = if cfg!(target_os = "windows") { "yt-dlp.exe" } else { "yt-dlp" };
+            let dest = dir.join(bin_name);
+            let part = dir.join(format!("{bin_name}.part"));
             curl_download_file(
                 &app, &job_id, "ytdlp", YTDLP_URL, &part,
-                YTDLP_APPROX_BYTES, 0.0, 96.0, "Downloading yt-dlp.exe…", &cancel,
+                YTDLP_APPROX_BYTES, 0.0, 96.0, &format!("Downloading {bin_name}…"), &cancel,
             )
             .await?;
             if dest.exists() {
                 let _ = fs::remove_file(&dest);
             }
             fs::rename(&part, &dest).map_err(|e| e.to_string())?;
+            make_executable(&dest);
             dest
         }
 
         "deno" => {
             let dir = root.join("deno");
+            let bin_name = if cfg!(target_os = "windows") { "deno.exe" } else { "deno" };
             fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let part = dir.join("deno-2.9.8.zip.part");
             curl_download_file(
@@ -1334,7 +1419,7 @@ pub async fn install_component(
                     got_bytes: DENO_ZIP_BYTES,
                     total_bytes: DENO_ZIP_BYTES,
                     speed: String::new(),
-                    stage: "Extracting deno.exe…".into(),
+                    stage: format!("Extracting {bin_name}…"),
                 },
             );
             let p_c2 = part.clone();
@@ -1347,55 +1432,154 @@ pub async fn install_component(
             .map_err(|e| e.to_string())?;
             let _ = fs::remove_file(&part);
             ex?;
-            dir.join("deno.exe")
+            let out_bin = dir.join(bin_name);
+            make_executable(&out_bin);
+            out_bin
         }
 
         "rife" => {
             let dir = root.join("rife");
+            let bin_name = if cfg!(target_os = "windows") { "rife-ncnn-vulkan.exe" } else { "rife-ncnn-vulkan" };
             install_zip_minimal(
                 &app, &job_id, "rife", "rife", RIFE_URL, &dir,
                 RIFE_APPROX_RANGE_BYTES, 0.0, 99.0, "RIFE Vulkan", &cancel,
             )
             .await?;
-            let exe = dir.join("rife-ncnn-vulkan.exe");
+            let exe = dir.join(bin_name);
             if !exe.is_file() {
-                return Err("RIFE extraction did not produce rife-ncnn-vulkan.exe.".into());
+                return Err(format!("RIFE extraction did not produce {bin_name}."));
             }
+            make_executable(&exe);
             exe
         }
 
         "whisper_cpu" => {
-            let dir = root.join("whisper").join("cpu");
-            install_zip_minimal(
-                &app, &job_id, "whisper_cpu", "whisper_cpu", WHISPER_CPU_URL, &dir,
-                WHISPER_CPU_APPROX_BYTES, 0.0, 99.0, "whisper.cpp CPU", &cancel,
-            )
-            .await?;
-            let exe = dir.join("whisper-cli.exe");
-            if !exe.is_file() {
-                return Err("whisper.cpp extraction did not produce whisper-cli.exe.".into());
+            #[cfg(not(target_os = "windows"))]
+            {
+                return Err("Install whisper-cli (whisper.cpp) via your Linux package manager or place whisper-cli inside ~/.local/share/AmaraSuite/whisper/cpu/ (or in PATH).".into());
             }
-            exe
+            #[cfg(target_os = "windows")]
+            {
+                let dir = root.join("whisper").join("cpu");
+                install_zip_minimal(
+                    &app, &job_id, "whisper_cpu", "whisper_cpu", WHISPER_CPU_URL, &dir,
+                    WHISPER_CPU_APPROX_BYTES, 0.0, 99.0, "whisper.cpp CPU", &cancel,
+                )
+                .await?;
+                let exe = dir.join("whisper-cli.exe");
+                if !exe.is_file() {
+                    return Err("whisper.cpp extraction did not produce whisper-cli.exe.".into());
+                }
+                exe
+            }
         }
 
         "whisper_cuda" => {
-            let dir = root.join("whisper").join("cuda");
-            install_zip_minimal(
-                &app, &job_id, "whisper_cuda", "whisper_cuda", WHISPER_CUDA_URL, &dir,
-                WHISPER_CUDA_APPROX_BYTES, 0.0, 99.0, "whisper.cpp CUDA 11.8", &cancel,
-            )
-            .await?;
-            let exe = dir.join("whisper-cli.exe");
-            if !exe.is_file() {
-                return Err("whisper.cpp CUDA extraction did not produce whisper-cli.exe.".into());
+            #[cfg(not(target_os = "windows"))]
+            {
+                return Err("On Linux, install CUDA-enabled whisper-cli from your distro or build whisper.cpp with -DGGML_CUDA=1 and place whisper-cli in PATH.".into());
             }
-            exe
+            #[cfg(target_os = "windows")]
+            {
+                let dir = root.join("whisper").join("cuda");
+                install_zip_minimal(
+                    &app, &job_id, "whisper_cuda", "whisper_cuda", WHISPER_CUDA_URL, &dir,
+                    WHISPER_CUDA_APPROX_BYTES, 0.0, 99.0, "whisper.cpp CUDA 11.8", &cancel,
+                )
+                .await?;
+                let exe = dir.join("whisper-cli.exe");
+                if !exe.is_file() {
+                    return Err("whisper.cpp CUDA extraction did not produce whisper-cli.exe.".into());
+                }
+                exe
+            }
         }
 
         "ort" => {
             #[cfg(not(target_os = "windows"))]
             {
-                return Err("Automatic ONNX Runtime DirectML download is Windows-only.".into());
+                let dir = root.join("ort");
+                fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                let part = dir.join("onnxruntime-linux-x64-1.24.4.tgz.part");
+                curl_download_file(
+                    &app, &job_id, "ort", ORT_LINUX_URL, &part,
+                    ORT_LINUX_TGZ_BYTES, 0.0, 84.0, "Downloading ONNX Runtime 1.24.4…", &cancel,
+                )
+                .await?;
+                emit_install(
+                    &app,
+                    InstallProgressEvent {
+                        job_id: job_id.clone(),
+                        id: "ort".into(),
+                        pct: 88.0,
+                        got_bytes: ORT_LINUX_TGZ_BYTES,
+                        total_bytes: ORT_LINUX_TGZ_BYTES,
+                        speed: String::new(),
+                        stage: "Verifying SHA-256…".into(),
+                    },
+                );
+                let p_c = part.clone();
+                let ok = tokio::task::spawn_blocking(move || verify_sha256(&p_c, ORT_LINUX_TGZ_SHA256))
+                    .await
+                    .map_err(|e| e.to_string())??;
+                if !ok {
+                    let _ = fs::remove_file(&part);
+                    return Err("SHA-256 mismatch for ONNX Runtime Linux archive — corrupt download removed.".into());
+                }
+                emit_install(
+                    &app,
+                    InstallProgressEvent {
+                        job_id: job_id.clone(),
+                        id: "ort".into(),
+                        pct: 93.0,
+                        got_bytes: ORT_LINUX_TGZ_BYTES,
+                        total_bytes: ORT_LINUX_TGZ_BYTES,
+                        speed: String::new(),
+                        stage: "Extracting libonnxruntime.so…".into(),
+                    },
+                );
+                let stage = make_staging_dir(&dir)?;
+                let st = StdCommand::new("tar")
+                    .args(["-xzf", &clean_win_path(&part), "-C", &clean_win_path(&stage)])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::piped())
+                    .status()
+                    .map_err(|e| format!("Failed to run tar: {e}"))?;
+                let _ = fs::remove_file(&part);
+                if !st.success() {
+                    let _ = fs::remove_dir_all(&stage);
+                    return Err(format!("tar extraction failed (exit {:?}).", st.code()));
+                }
+                let lib_dir = stage.join("onnxruntime-linux-x64-1.24.4").join("lib");
+                let mut main_so: Option<PathBuf> = None;
+                if let Ok(entries) = fs::read_dir(&lib_dir) {
+                    for e in entries.flatten() {
+                        let p = e.path();
+                        let name = e.file_name().to_string_lossy().to_string();
+                        if name.starts_with("libonnxruntime") && name.contains(".so") {
+                            let dst = dir.join(&name);
+                            let _ = fs::remove_file(&dst);
+                            if let Ok(real) = fs::canonicalize(&p) {
+                                let _ = fs::copy(&real, &dst);
+                                if name == "libonnxruntime.so" || main_so.is_none() {
+                                    main_so = Some(dst);
+                                }
+                            }
+                        }
+                    }
+                }
+                let _ = fs::remove_dir_all(&stage);
+                let target_so = dir.join("libonnxruntime.so");
+                if !target_so.is_file() {
+                    if let Some(ref found) = main_so {
+                        let _ = fs::copy(found, &target_so);
+                    }
+                }
+                if !target_so.is_file() {
+                    return Err("ONNX Runtime archive did not contain libonnxruntime.so.".into());
+                }
+                target_so
             }
             #[cfg(target_os = "windows")]
             {
@@ -1464,6 +1648,9 @@ pub async fn install_component(
                 let _ = fs::remove_file(&dest);
             }
             fs::rename(&part, &dest).map_err(|e| e.to_string())?;
+            if spec.id == "deepfilter" {
+                make_executable(&dest);
+            }
             dest
         }
     };

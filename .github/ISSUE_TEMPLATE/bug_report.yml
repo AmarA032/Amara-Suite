@@ -14,7 +14,7 @@ body:
       label: App report / Error details
       description: Paste the output from "Settings → Report a bug" (or write your OS and Amara Suite version).
       placeholder: |
-        Amara Suite 3.0.0 · Windows 11 · Python 3.13 · en
+        Amara Suite 4.0.0 · Windows 11 / Linux · en
         ...
     validations:
       required: true
@@ -41,8 +41,11 @@ body:
         - Background Remover (RVM / BiRefNet / MODNet)
         - Magic Eraser (LaMa Inpainting)
         - Image Tools
+        - 3D LUT Studio
+        - EXIF Scrubber
+        - Smart Deduplicator
         - Utilities / Fun
-        - Auto-Updater / Installer
+        - Dependency Installer / Packaging
     validations:
       required: true
 

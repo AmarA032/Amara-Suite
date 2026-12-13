@@ -24,6 +24,8 @@ docs/
 marketing/_eski_*/
 marketing/shorts/
 marketing/*.mp4
+Earth.jpg
+Moon.jpg
 *.mp4
 *.mkv
 *.mov

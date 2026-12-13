@@ -13,7 +13,11 @@
 //!   both the DirectML 1.24.4 two-session close access violation and `DXGI_ERROR_DEVICE_REMOVED`.
 
 use crate::ai_engine::data_roots;
-use ort::ep::{DirectML, CPU};
+#[cfg(not(target_os = "windows"))]
+use ort::ep::CUDA;
+#[cfg(target_os = "windows")]
+use ort::ep::DirectML;
+use ort::ep::CPU;
 use ort::logging::LogLevel;
 use ort::session::Session;
 use std::env;
@@ -95,6 +99,15 @@ pub fn find_ort_dll() -> Option<PathBuf> {
         }
     }
 
+    // 3b. Standard Linux shared library directories
+    #[cfg(target_os = "linux")]
+    for sys_dir in ["/usr/local/lib", "/usr/lib", "/usr/lib/x86_64-linux-gnu"] {
+        let p = Path::new(sys_dir).join(dll_name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+
     // 4. Local dev `.venv` DirectML DLLs if present (avoids redundant download on dev machines)
     let mut bases = Vec::new();
     if let Ok(cwd) = env::current_dir() {
@@ -125,7 +138,12 @@ pub fn find_ort_dll() -> Option<PathBuf> {
 /// Installation is performed solely via `installer::install_component("ort")` after user approval.
 pub fn require_ort_dll() -> Result<PathBuf, String> {
     find_ort_dll().ok_or_else(|| {
-        "MISSING_COMPONENT:ort:ONNX Runtime 1.24 + DirectML is not installed yet. Confirm the download prompt to install it.".into()
+        let label = if cfg!(target_os = "windows") {
+            "ONNX Runtime 1.24 + DirectML"
+        } else {
+            "ONNX Runtime 1.24"
+        };
+        format!("MISSING_COMPONENT:ort:{label} is not installed yet. Confirm the download prompt to install it.")
     })
 }
 
@@ -147,16 +165,31 @@ pub fn init_runtime(dll_path: &Path) -> Result<(), String> {
 
 fn build_file_session(path: &Path, use_gpu: bool) -> Result<(Session, String), String> {
     if use_gpu {
-        let gpu_try = (|| -> ort::Result<Session> {
-            Session::builder()?
-                .with_log_level(LogLevel::Error)?
-                .with_memory_pattern(false)?
-                .with_parallel_execution(false)?
-                .with_execution_providers([DirectML::default().build().error_on_failure()])?
-                .commit_from_file(path)
-        })();
-        if let Ok(sess) = gpu_try {
-            return Ok((sess, "GPU (DirectML)".into()));
+        #[cfg(target_os = "windows")]
+        {
+            let gpu_try = (|| -> ort::Result<Session> {
+                Session::builder()?
+                    .with_log_level(LogLevel::Error)?
+                    .with_memory_pattern(false)?
+                    .with_parallel_execution(false)?
+                    .with_execution_providers([DirectML::default().build().error_on_failure()])?
+                    .commit_from_file(path)
+            })();
+            if let Ok(sess) = gpu_try {
+                return Ok((sess, "GPU (DirectML)".into()));
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let gpu_try = (|| -> ort::Result<Session> {
+                Session::builder()?
+                    .with_log_level(LogLevel::Error)?
+                    .with_execution_providers([CUDA::default().build().error_on_failure()])?
+                    .commit_from_file(path)
+            })();
+            if let Ok(sess) = gpu_try {
+                return Ok((sess, "GPU (CUDA)".into()));
+            }
         }
     }
 
@@ -173,16 +206,31 @@ fn build_file_session(path: &Path, use_gpu: bool) -> Result<(Session, String), S
 
 fn build_memory_session(bytes: &[u8], use_gpu: bool) -> Result<(Session, String), String> {
     if use_gpu {
-        let gpu_try = (|| -> ort::Result<Session> {
-            Session::builder()?
-                .with_log_level(LogLevel::Error)?
-                .with_memory_pattern(false)?
-                .with_parallel_execution(false)?
-                .with_execution_providers([DirectML::default().build().error_on_failure()])?
-                .commit_from_memory(bytes)
-        })();
-        if let Ok(sess) = gpu_try {
-            return Ok((sess, "GPU (DirectML)".into()));
+        #[cfg(target_os = "windows")]
+        {
+            let gpu_try = (|| -> ort::Result<Session> {
+                Session::builder()?
+                    .with_log_level(LogLevel::Error)?
+                    .with_memory_pattern(false)?
+                    .with_parallel_execution(false)?
+                    .with_execution_providers([DirectML::default().build().error_on_failure()])?
+                    .commit_from_memory(bytes)
+            })();
+            if let Ok(sess) = gpu_try {
+                return Ok((sess, "GPU (DirectML)".into()));
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let gpu_try = (|| -> ort::Result<Session> {
+                Session::builder()?
+                    .with_log_level(LogLevel::Error)?
+                    .with_execution_providers([CUDA::default().build().error_on_failure()])?
+                    .commit_from_memory(bytes)
+            })();
+            if let Ok(sess) = gpu_try {
+                return Ok((sess, "GPU (CUDA)".into()));
+            }
         }
     }
 

@@ -18,7 +18,9 @@ export function fileToUrl(pathStr) {
 export function thumbUrl(pathStr, maxSide = 640) {
   if (!pathStr) return "";
   if (isTauri()) {
-    return `http://amara.localhost/thumb?p=${encodeURIComponent(pathStr)}&max=${Math.max(64, Math.min(2048, maxSide | 0))}`;
+    const q = `p=${encodeURIComponent(pathStr)}&max=${Math.max(64, Math.min(2048, maxSide | 0))}`;
+    const isWin = /Windows/i.test(navigator.userAgent || "");
+    return isWin ? `http://amara.localhost/thumb?${q}` : `amara://localhost/thumb?${q}`;
   }
   return "";
 }
@@ -220,7 +222,7 @@ async function fetchMockLocale(code) {
 async function mockInvoke(cmd, args) {
   if (cmd === "get_bootstrap") {
     return {
-      version: "4.0.0-beta.1",
+      version: "4.0.0",
       boot_ms: 4,
       platform: "windows",
       data_dir: "C:\\Users\\Demo\\AppData\\Roaming\\AmaraSuite",

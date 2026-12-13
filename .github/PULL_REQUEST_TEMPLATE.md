@@ -4,7 +4,7 @@
 
 ## Checklist
 
-- [ ] Ran the built-in self-test (`AMARA_SELFTEST=report.txt python Main.py`) with zero errors
+- [ ] Ran `cargo test --manifest-path v4/src-tauri/Cargo.toml` with zero failures
 - [ ] Updated all 10 locale files (`locales/*.json`) with matching keys if UI text changed
-- [ ] Kept offline-first behavior (no telemetry or unexpected network requests)
-- [ ] Ran `python tools/collect_licenses.py` if dependencies changed
+- [ ] Kept offline-first behavior (no telemetry or silent background downloads)
+- [ ] Checked Windows and Linux `#[cfg(...)]` compatibility where OS APIs are touched

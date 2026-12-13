@@ -1,56 +1,55 @@
 # Contributing to Amara Suite
 
-Thank you for your interest in contributing to **Amara Suite**! Bug reports, translations, UI/UX improvements, and new tools are all welcome.
+Thanks for wanting to help improve **Amara Suite**. Bug reports, translations, UI polish, and new offline tools are always welcome.
 
 ## Development Setup
 
+You will need **Rust (stable)** and **Node.js 20+**. On Linux, also install the Tauri 2 system libraries:
+
 ```bash
-git clone https://github.com/AmarA032/Amara-Suite.git
-cd Amara-Suite
-python -m venv .venv
-# Windows: .venv\Scripts\Activate.ps1
-# Linux:   source .venv/bin/activate
-pip install -r requirements.txt
-python Main.py
+# Ubuntu / Debian
+sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 ```
 
-## Running the Self-Test
-
-Before opening a pull request, run the built-in self-test to verify all 27 pages, all 10 locales, critical imports, and FFmpeg:
+Then clone and run:
 
 ```bash
-# PowerShell
-$env:AMARA_SELFTEST="selftest.txt"; python Main.py; Get-Content selftest.txt
+git clone https://github.com/AmarA032/Amara-Suite.git
+cd Amara-Suite/v4
+npm install
+npm run dev
+```
 
-# Bash
-AMARA_SELFTEST=selftest.txt python Main.py && cat selftest.txt
+## Running Tests
+
+Before opening a pull request, make sure the Rust test suite passes and all 10 locale files share the exact same keys:
+
+```bash
+cargo test --manifest-path v4/src-tauri/Cargo.toml
 ```
 
 ## Adding or Improving a Translation
 
-1. Copy `locales/en.json` to `locales/<lang>.json` (e.g., `locales/it.json`).
-2. Translate the values on the right. Keep `{placeholders}` intact.
-3. Add the language entry to `LANGUAGES` in `amara/i18n.py` (and `RTL` if right-to-left).
-4. Make sure every locale file has the exact same set of keys as `locales/en.json`.
+1. Copy `locales/en.json` to `locales/<lang>.json` (for example `locales/it.json`).
+2. Translate the values on the right and keep `{placeholders}` intact.
+3. Register the new locale in `v4/src-tauri/src/i18n.rs` (and mark RTL if needed).
+4. Keep every locale JSON file in sync with `locales/en.json`.
 
 ## Project Layout
 
 ```text
-Main.py              Entry point
-amara/               Core engine (FFmpeg, encoding, ONNX AI, Whisper, RIFE, updater, theming)
-amara/pages/         One file per tool page
-amara/widgets/       Reusable UI components, Horizon/Ufuk mode, animations, dialogs
-locales/             Translation JSON files (10 languages)
-assets/              Icons (Lucide SVG) and bundled OFL fonts
-installer/           Windows GUI/silent installer
-tools/               Build, Linux packaging, license collection, release signing
+v4/src-tauri/src/    Rust backend (FFmpeg, encoding, ONNX AI, Whisper, RIFE, DSP, LUT, EXIF, Dedupe, theming)
+v4/ui/               Vanilla JS/HTML/CSS frontend, WebGL2 Horizon & optical glass shaders, tool pages
+v4/ui/assets/        Bundled OFL fonts, Lucide SVG icons, space theme textures
+locales/             Translation JSON files (10 languages, embedded at compile time)
+site/                Static GitHub Pages website
+licenses/            Third-party notices
 ```
 
 ## Guidelines
 
-* Keep dependencies minimal and avoid GPL-incompatible or heavy unnecessary packages (e.g., PyTorch is intentionally avoided in favor of ONNX Runtime).
-* Respect the app's quiet, offline-first philosophy: no telemetry, no background network calls unless explicitly requested by the user (or the optional update check).
-* Run `python tools/collect_licenses.py` if you add or update any third-party dependency.
+* Keep the binary small and avoid heavy or GPL-incompatible dependencies (for example, ONNX Runtime is loaded dynamically on demand instead of bundling PyTorch).
+* Keep everything offline-first: no telemetry, no accounts, and no silent background downloads. Any external binary or AI model download must go through the explicit confirmation prompt.
 
 ## License
 

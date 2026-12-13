@@ -80,7 +80,11 @@ pub struct YtdlpStatus {
 }
 
 pub fn inspect_ytdlp() -> YtdlpStatus {
-    let url = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
+    let url = if cfg!(target_os = "windows") {
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+    } else {
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux"
+    };
     let Some(bin) = find_ytdlp() else {
         return YtdlpStatus {
             found: false,
@@ -189,6 +193,14 @@ pub fn find_deno() -> Option<PathBuf> {
         let p = root.join("deno").join(exe_name);
         if p.is_file() {
             return Some(p);
+        }
+    }
+    if let Some(path_var) = env::var_os("PATH") {
+        for d in env::split_paths(&path_var) {
+            let full = d.join(exe_name);
+            if full.is_file() {
+                return Some(full);
+            }
         }
     }
     None

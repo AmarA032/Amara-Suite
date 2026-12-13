@@ -2,7 +2,7 @@
  * Amara Suite — 5-Chapter Cinematic Scroll Controller
  * Connects native page scroll to Three.js Z-axis camera choreography,
  * manages chapter scrubber, OS-smart downloads, GitHub API verification,
- * EN/TR switching, mobile drawer, 3D pause toggle, and 27-tool filtering.
+ * EN/TR switching, mobile drawer, 3D pause toggle, and 30-tool filtering.
  */
 import { StudioCinema3D } from "./scene3d.js";
 import { RELEASE_FALLBACK, TOOLS, COPY } from "./i18n.js";
@@ -236,13 +236,13 @@ async function fetchLatestRelease() {
   state.releaseState = "loading";
   renderReleaseInfo();
   try {
-    const cached = sessionStorage.getItem("amara_rel_v3");
+    const cached = sessionStorage.getItem("amara_rel_v4");
     let rel = cached ? JSON.parse(cached) : null;
     if (!rel) {
       const res = await fetch("https://api.github.com/repos/AmarA032/Amara-Suite/releases/latest");
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       rel = await res.json();
-      sessionStorage.setItem("amara_rel_v3", JSON.stringify(rel));
+      sessionStorage.setItem("amara_rel_v4", JSON.stringify(rel));
     }
     if (rel?.tag_name) {
       state.release.version = rel.tag_name.replace(/^v/i, "");

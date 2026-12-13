@@ -1,6 +1,6 @@
 [package]
 name = "amara-suite"
-version = "4.0.0-beta.1"
+version = "4.0.0"
 description = "Amara Suite — Offline Media & AI Desktop Studio (Rust + Tauri 2)"
 authors = ["AmarA032"]
 license = "GPL-3.0-or-later"
@@ -18,7 +18,6 @@ tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
-ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "api-24", "load-dynamic", "directml"] }
 rustfft = "6"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 serde = { version = "1", features = ["derive"] }
@@ -40,6 +39,12 @@ ebur128 = "0.1"
 blake3 = { version = "1.5", default-features = false, features = ["std", "pure", "rayon"] }
 img-parts = "0.3"
 jwalk = "0.8"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "api-24", "load-dynamic", "directml"] }
+
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "api-24", "load-dynamic", "cuda"] }
 
 [profile.release]
 opt-level = "s"

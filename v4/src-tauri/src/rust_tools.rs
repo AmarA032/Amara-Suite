@@ -510,7 +510,17 @@ pub fn trash_files(paths: &[String]) -> TrashResult {
         #[cfg(target_os = "windows")]
         let ok = send_to_recycle_bin_win(&p).is_ok();
         #[cfg(not(target_os = "windows"))]
-        let ok = false;
+        let ok = std::process::Command::new("gio")
+            .arg("trash")
+            .arg(&p)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+            || std::process::Command::new("trash-put")
+                .arg(&p)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
         if ok {
             moved += 1;
             freed_bytes += sz;

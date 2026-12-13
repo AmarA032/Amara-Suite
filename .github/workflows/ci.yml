@@ -7,74 +7,79 @@ on:
     branches: [main]
 
 jobs:
-  syntax-and-locales:
+  locales-and-frontend:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.13"
-      - name: Check Python syntax & locale key parity
+          node-version: "20"
+      - name: Check 10-locale JSON parity & frontend JS syntax
         run: |
-          python - <<'PY'
-          import json, pathlib, py_compile
+          node - <<'JS'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { execFileSync } = require("node:child_process");
 
-          py_files = (
-              list(pathlib.Path("amara").rglob("*.py"))
-              + list(pathlib.Path("tools").rglob("*.py"))
-              + [pathlib.Path("Main.py"), pathlib.Path("installer/setup_main.py")]
-          )
-          for f in py_files:
-              py_compile.compile(str(f), doraise=True)
-          print(f"Syntax OK: {len(py_files)} files")
+          const locDir = path.join(process.cwd(), "locales");
+          const files = fs.readdirSync(locDir).filter((f) => f.endsWith(".json")).sort();
+          const maps = {};
+          for (const f of files) {
+            maps[f] = new Set(Object.keys(JSON.parse(fs.readFileSync(path.join(locDir, f), "utf8"))));
+          }
+          const base = maps["en.json"];
+          for (const [f, keys] of Object.entries(maps)) {
+            const missing = [...base].filter((k) => !keys.has(k));
+            const extra = [...keys].filter((k) => !base.has(k));
+            if (missing.length || extra.length) {
+              throw new Error(`${f}: missing=${missing.join(",")} extra=${extra.join(",")}`);
+            }
+          }
+          console.log(`Locales OK: ${files.length} languages, ${base.size} keys each`);
 
-          locales = {}
-          for p in sorted(pathlib.Path("locales").glob("*.json")):
-              locales[p.stem] = set(json.loads(p.read_text(encoding="utf-8")).keys())
-          base = locales["en"]
-          for code, keys in locales.items():
-              missing, extra = base - keys, keys - base
-              assert not missing and not extra, f"{code}: missing={missing}, extra={extra}"
-          print(f"Locales OK: {len(locales)} languages, {len(base)} keys each")
-          PY
+          const jsDirs = [path.join("v4", "ui", "js"), path.join("site", "js")];
+          let checked = 0;
+          for (const dir of jsDirs) {
+            for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".js"))) {
+              execFileSync(process.execPath, ["--check", path.join(dir, f)], { stdio: "inherit" });
+              checked++;
+            }
+          }
+          console.log(`JS syntax OK: ${checked} files`);
+          JS
 
-  selftest:
-    needs: syntax-and-locales
+  rust-test:
+    needs: locales-and-frontend
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-22.04, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-          cache: pip
-      - name: Install Linux Qt & FFmpeg system dependencies
+
+      - name: Install Linux Tauri system libraries
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg xvfb libegl1 libgl1 libxkbcommon0 libdbus-1-3 libxcb-cursor0 libfontconfig1
-      - name: Install Python dependencies
-        run: pip install -r requirements.txt
-      - name: Run built-in Amara Suite self-test
-        shell: bash
-        env:
-          QT_QPA_PLATFORM: offscreen
-          AMARA_SELFTEST: selftest_report.txt
-        run: |
-          if [ "${{ runner.os }}" = "Linux" ]; then
-            xvfb-run -a python Main.py
-          else
-            python Main.py
-          fi
-          cat selftest_report.txt
-          python - <<'PY'
-          import pathlib
-          lines = pathlib.Path("selftest_report.txt").read_text(encoding="utf-8").splitlines()
-          bad = [l for l in lines if "ERROR" in l or "FAIL" in l]
-          assert not bad, f"Self-test failures:\n" + "\n".join(bad)
-          assert any(l.startswith("version: ") for l in lines), "Missing version line"
-          print(f"Self-test passed ({len(lines)} checks)")
-          PY
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libasound2-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: v4/src-tauri -> target
+
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path v4/src-tauri/Cargo.toml --lib

@@ -112,8 +112,64 @@ mod win_sys {
 
 #[cfg(not(target_os = "windows"))]
 mod win_sys {
-    pub fn cpu_percent() -> f32 { 0.0 }
-    pub fn memory_mb() -> (u64, u64, f32) { (0, 0, 0.0) }
+    use super::*;
+
+    static PREV_CPU: Mutex<Option<(u64, u64)>> = Mutex::new(None);
+
+    pub fn cpu_percent() -> f32 {
+        let Ok(text) = std::fs::read_to_string("/proc/stat") else {
+            return 0.0;
+        };
+        let Some(line) = text.lines().next() else {
+            return 0.0;
+        };
+        let nums: Vec<u64> = line
+            .split_whitespace()
+            .skip(1)
+            .filter_map(|s| s.parse::<u64>().ok())
+            .collect();
+        if nums.len() < 4 {
+            return 0.0;
+        }
+        let idle = nums[3].saturating_add(nums.get(4).copied().unwrap_or(0));
+        let total: u64 = nums.iter().copied().sum();
+        let mut guard = PREV_CPU.lock().unwrap();
+        let pct = if let Some((prev_idle, prev_total)) = *guard {
+            let dt = total.saturating_sub(prev_total);
+            let di = idle.saturating_sub(prev_idle);
+            if dt > 0 {
+                let busy = dt.saturating_sub(di);
+                ((busy as f64 / dt as f64) * 100.0).clamp(0.0, 100.0) as f32
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+        *guard = Some((idle, total));
+        (pct * 10.0).round() / 10.0
+    }
+
+    pub fn memory_mb() -> (u64, u64, f32) {
+        let Ok(text) = std::fs::read_to_string("/proc/meminfo") else {
+            return (0, 0, 0.0);
+        };
+        let mut total_kb = 0u64;
+        let mut avail_kb = 0u64;
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("MemTotal:") {
+                total_kb = rest.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0);
+            } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
+                avail_kb = rest.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0);
+            }
+        }
+        if total_kb == 0 {
+            return (0, 0, 0.0);
+        }
+        let used_kb = total_kb.saturating_sub(avail_kb);
+        let pct = ((used_kb as f64 / total_kb as f64) * 100.0).clamp(0.0, 100.0) as f32;
+        (used_kb / 1024, total_kb / 1024, (pct * 10.0).round() / 10.0)
+    }
 }
 
 // ------------------------------------------------------------------------- Dynamic NVML (GPU)

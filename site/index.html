@@ -4,12 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Amara Suite | Offline Media &amp; AI Desktop Studio</title>
-  <meta name="description" content="27 offline desktop tools for video, audio, and images on Windows and Linux. Free and open source under GNU GPL v3.0." />
+  <meta name="description" content="30 offline desktop tools for video, audio, and images on Windows and Linux, rewritten in Rust + Tauri 2. Free and open source under GNU GPL v3.0." />
   <meta name="theme-color" content="#06070a" />
 
   <meta property="og:type" content="website" />
   <meta property="og:title" content="Amara Suite | Offline Media &amp; AI Desktop Studio" />
-  <meta property="og:description" content="27 offline tools for video, audio, and images on Windows and Linux. Free under GNU GPL v3.0." />
+  <meta property="og:description" content="30 offline tools for video, audio, and images on Windows and Linux, built in Rust + Tauri 2. Free under GNU GPL v3.0." />
   <meta property="og:image" content="https://amara032.github.io/Amara-Suite/assets/og-cover.jpg" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://amara032.github.io/Amara-Suite/assets/og-cover.jpg" />
@@ -40,7 +40,7 @@
     <div class="wrap topbar-inner">
       <a href="#ch-1" class="brand">
         <span class="brand-name">Amara Suite</span>
-        <span class="brand-ver" id="header-version">v3.0.0</span>
+        <span class="brand-ver" id="header-version">v4.0.0</span>
       </a>
 
       <nav class="topbar-controls" aria-label="Primary navigation">
@@ -65,7 +65,7 @@
       <div class="wrap mobile-drawer-inner">
         <a href="#ch-1" data-i18n="nav_ch1">Intro</a>
         <a href="#ch-2" data-i18n="nav_ch2">Local</a>
-        <a href="#ch-3" data-i18n="nav_ch3">151 MB</a>
+        <a href="#ch-3" data-i18n="nav_ch3">Rust Core</a>
         <a href="#ch-4" data-i18n="nav_ch4">Tools</a>
         <a href="#ch-5" data-i18n="nav_ch5">Download</a>
         <a href="https://github.com/AmarA032/Amara-Suite" target="_blank" rel="noopener" data-i18n="nav_github">GitHub</a>
@@ -90,15 +90,15 @@
           <p class="ch-num" data-i18n="ch1_num">01 / Studio</p>
           <h1 id="h1-main" data-i18n="ch1_h1">One offline studio for video, audio, and images.</h1>
           <p class="story-lead" data-i18n="ch1_p">
-            27 local tools built on FFmpeg and ONNX Runtime for Windows and Linux. Free under GNU GPL v3.0, without accounts or telemetry.
+            30 local tools rewritten in Rust + Tauri 2, built on FFmpeg and ONNX Runtime for Windows and Linux. Free under GNU GPL v3.0, without accounts or telemetry.
           </p>
 
           <p class="os-note" id="mobile-os-note" hidden></p>
 
           <div class="cta-row">
-            <a href="https://github.com/AmarA032/Amara-Suite/releases/download/v3.0.0/Amara.Suite.Setup.exe" class="btn-primary" id="hero-dl">
+            <a href="https://github.com/AmarA032/Amara-Suite/releases/download/v4.0.0/Amara-Suite-4.0.0-windows-x64-setup.exe" class="btn-primary" id="hero-dl">
               <span id="hero-dl-text">Download for Windows</span>
-              <span class="btn-size" id="hero-dl-size">151 MB</span>
+              <span class="btn-size" id="hero-dl-size">~10 MB</span>
             </a>
             <a href="https://github.com/AmarA032/Amara-Suite" target="_blank" rel="noopener" class="btn-secondary" data-i18n="link_source">
               Source Code
@@ -106,7 +106,7 @@
           </div>
 
           <div class="meta-row">
-            <a href="https://github.com/AmarA032/Amara-Suite/releases/download/v3.0.0/Amara-Suite-3.0.0-linux-x64.tar.gz" class="text-link" id="hero-alt-dl">Linux .tar.gz (117 MB)</a>
+            <a href="https://github.com/AmarA032/Amara-Suite/releases/download/v4.0.0/Amara-Suite-4.0.0-linux-x64.tar.gz" class="text-link" id="hero-alt-dl">Linux .tar.gz (~12 MB)</a>
             <button type="button" class="text-btn mono" id="hero-sha-btn">Copy SHA-256</button>
             <a href="https://amara032.itch.io/amara-suite" target="_blank" rel="noopener" class="text-link" data-i18n="dl_itch">itch.io</a>
           </div>
@@ -122,9 +122,9 @@
       <div class="wrap">
         <div class="story-block">
           <p class="ch-num" data-i18n="ch2_num">02 / Local Engine</p>
-          <h2 id="h2-local" data-i18n="ch2_h2">Twenty-seven tools. Zero cloud.</h2>
+          <h2 id="h2-local" data-i18n="ch2_h2">Thirty tools. Zero cloud.</h2>
           <p class="story-lead" data-i18n="ch2_p">
-            Download, compress to exact MB limits, cut on a waveform timeline, reframe 9:16 clips, transcribe in 99 languages, and split stems directly on your own hardware.
+            Download, compress to exact MB limits, cut on a waveform timeline, reframe 9:16 clips, transcribe in 99 languages, grade 3D LUTs, strip EXIF tags, and split stems directly on your own hardware.
           </p>
         </div>
       </div>
@@ -134,16 +134,16 @@
     <section class="chapter" id="ch-3" aria-labelledby="h2-light">
       <div class="wrap">
         <div class="story-block">
-          <p class="ch-num" data-i18n="ch3_num">03 / Lightweight</p>
-          <h2 id="h2-light" data-i18n="ch3_h2">151 MB core. Optional AI.</h2>
+          <p class="ch-num" data-i18n="ch3_num">03 / Rust Core</p>
+          <h2 id="h2-light" data-i18n="ch3_h2">Pure Rust core. Optional AI.</h2>
           <p class="story-lead" data-i18n="ch3_p">
-            No gigabyte installer. Models for Magic Eraser (LaMa), video matting (RVM), 48 kHz voice cleanup (DeepFilterNet 3), and 4x upscaling download only when you ask, verified by SHA-256.
+            Rewritten in Rust + Tauri 2 with no Python runtime or gigabyte installer. FFmpeg and AI models (LaMa, RVM, DeepFilterNet 3, Real-ESRGAN, Whisper) download only when you confirm the prompt, verified by SHA-256.
           </p>
         </div>
       </div>
     </section>
 
-    <!-- Chapter 04: Pulled-Back Calm Index of All 27 Tools -->
+    <!-- Chapter 04: Pulled-Back Calm Index of All 30 Tools -->
     <section class="chapter chapter-tools" id="ch-4" aria-labelledby="h2-tools">
       <div class="wrap">
         <div class="tools-sheet">
@@ -161,11 +161,11 @@
             </div>
 
             <div class="cat-row" role="group" aria-label="Tool categories" id="cat-list">
-              <button type="button" class="cat-btn" data-cat="all" aria-pressed="true" data-i18n="cat_all">All (27)</button>
+              <button type="button" class="cat-btn" data-cat="all" aria-pressed="true" data-i18n="cat_all">All (30)</button>
               <button type="button" class="cat-btn" data-cat="video" aria-pressed="false" data-i18n="cat_video">Video (10)</button>
               <button type="button" class="cat-btn" data-cat="audio" aria-pressed="false" data-i18n="cat_audio">Audio (3)</button>
-              <button type="button" class="cat-btn" data-cat="image" aria-pressed="false" data-i18n="cat_image">Image (4)</button>
-              <button type="button" class="cat-btn" data-cat="tools" aria-pressed="false" data-i18n="cat_tools">Utilities (10)</button>
+              <button type="button" class="cat-btn" data-cat="image" aria-pressed="false" data-i18n="cat_image">Image (6)</button>
+              <button type="button" class="cat-btn" data-cat="tools" aria-pressed="false" data-i18n="cat_tools">Utilities (11)</button>
             </div>
           </div>
 
@@ -179,27 +179,27 @@
       </div>
     </section>
 
-    <!-- Chapter 05: Symmetrical Finale & Signed Release Verification -->
+    <!-- Chapter 05: Symmetrical Finale & Release Verification -->
     <section class="chapter align-center" id="ch-5" aria-labelledby="h2-finale">
       <div class="wrap">
         <div class="story-block">
           <p class="ch-num" data-i18n="ch5_num">05 / Open Source</p>
           <h2 id="h2-finale" data-i18n="ch5_h2">Free forever. GNU GPL v3.0.</h2>
           <p class="story-lead" data-i18n="ch5_p">
-            Every tool unlocked permanently. Signed with Ed25519 (.sig) and verifiable by SHA-256.
+            Every tool unlocked permanently. Rewritten in Rust + Tauri 2, with SHA-256 verification on every release asset.
           </p>
 
           <p class="rel-status" id="release-status" aria-live="polite" data-i18n="rel_loading">Checking GitHub Releases...</p>
 
           <div class="cta-row">
-            <a href="https://github.com/AmarA032/Amara-Suite/releases/download/v3.0.0/Amara.Suite.Setup.exe" class="btn-primary" id="final-dl">
+            <a href="https://github.com/AmarA032/Amara-Suite/releases/download/v4.0.0/Amara-Suite-4.0.0-windows-x64-setup.exe" class="btn-primary" id="final-dl">
               <span id="final-dl-text">Download for Windows</span>
-              <span class="btn-size" id="final-dl-size">151 MB</span>
+              <span class="btn-size" id="final-dl-size">~10 MB</span>
             </a>
             <button type="button" class="btn-secondary" id="final-sha-btn" data-i18n="dl_sha">Copy SHA-256</button>
           </div>
 
-          <div class="sha-strip" id="sha-full-code">c68690ed04716e07c3c114e2662601b5950351d3d72d4270878d3e48e992b020</div>
+          <div class="sha-strip" id="sha-full-code">Loading SHA-256 from GitHub Releases...</div>
 
           <div class="meta-row">
             <a href="https://github.com/AmarA032/Amara-Suite" target="_blank" rel="noopener" class="text-link" data-i18n="link_source">Source Code</a>
