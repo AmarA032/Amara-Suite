@@ -98,11 +98,11 @@ export class CelestialBackdrop {
   }
 
   _seedStars(mode) {
-    const count = mode === "moon" ? 145 : 64;
+    const count = mode === "moon" ? 42 : 20;
     const rng = mulberry32(mode === "moon" ? 0x4d4f4f4e : 0x45415254);
     this.stars = [];
     let guard = 0;
-    while (this.stars.length < count && guard++ < count * 6) {
+    while (this.stars.length < count && guard++ < count * 8) {
       const x = rng();
       const y = mode === "moon" ? Math.pow(rng(), 1.15) * 0.64 : rng();
       if (mode === "moon") {
@@ -114,12 +114,12 @@ export class CelestialBackdrop {
         const dy = y - 0.66;
         if (dx * dx + dy * dy < 0.34) continue;
       }
-      const bright = rng() > 0.84;
+      const bright = rng() > 0.86;
       this.stars.push({
         x,
         y,
-        r: bright ? 1.0 + rng() * 0.65 : 0.48 + rng() * 0.55,
-        alpha: bright ? 0.52 + rng() * 0.34 : 0.18 + rng() * 0.28,
+        r: bright ? 0.85 + rng() * 0.35 : 0.42 + rng() * 0.38,
+        alpha: bright ? 0.24 + rng() * 0.18 : 0.08 + rng() * 0.13,
         tint: rng() > 0.76 ? "#cfe2ff" : rng() > 0.58 ? "#fff6e5" : "#f5f7fb",
       });
     }

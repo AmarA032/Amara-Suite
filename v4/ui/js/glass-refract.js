@@ -58,6 +58,18 @@ float adiff(float a, float b) {
   return mod(a - b + PI, 2.0 * PI) - PI;
 }
 
+float smax(float a, float b, float k) {
+  float h = max(k - abs(a - b), 0.0) / max(k, 0.0001);
+  return max(a, b) + h * h * k * 0.25;
+}
+
+float sdSmoothBox(vec2 rel, vec2 halfSize, float rad, float k) {
+  vec2 q = abs(rel) - (halfSize - vec2(rad));
+  float outD = length(max(q, vec2(0.0)));
+  float inD = min(smax(q.x, q.y, k), 0.0);
+  return outD + inD - rad;
+}
+
 float waveY(float x) {
   float u = x / max(1.0, u_win.x);
   float H = u_win.y;
@@ -92,7 +104,7 @@ vec3 sampleCelestial(vec2 sc) {
     uv.y = (uv.y - 0.5) * scale + 0.5;
   }
   if (u_imgFlip > 0.5) uv.x = 1.0 - uv.x;
-  return texture(u_bgTex, clamp(uv, 0.002, 0.998)).rgb * 0.96;
+  return texture(u_bgTex, clamp(uv, 0.002, 0.998)).rgb * 0.68;
 }
 
 // Sample Ufuk horizon light field analytically at CSS screen point
@@ -180,17 +192,21 @@ void main() {
 
   float dIn = max(0.0, -sd);
 
-  // Outward 2D unit normal along rounded-rect boundary
-  vec2 sg = vec2(rel.x < 0.0 ? -1.0 : 1.0, rel.y < 0.0 ? -1.0 : 1.0);
-  vec2 n2 = vec2(0.0);
-  if (q.x > 0.0 && q.y > 0.0) n2 = normalize(q) * sg;
-  else if (q.x > q.y) n2 = vec2(sg.x, 0.0);
-  else n2 = vec2(0.0, sg.y);
+  // C1-continuous smooth bevel distance & gradient (completely eliminates 45-degree corner miter seams!)
+  float smoothK = 26.0 * u_dpr;
+  float sdS = sdSmoothBox(rel, halfSize, rad, smoothK);
+  float dSmooth = max(0.0, -sdS);
+  float eps = 1.25 * u_dpr;
+  vec2 gradS = vec2(
+    sdSmoothBox(rel + vec2(eps, 0.0), halfSize, rad, smoothK) - sdSmoothBox(rel - vec2(eps, 0.0), halfSize, rad, smoothK),
+    sdSmoothBox(rel + vec2(0.0, eps), halfSize, rad, smoothK) - sdSmoothBox(rel - vec2(0.0, eps), halfSize, rad, smoothK)
+  );
+  vec2 n2 = length(gradS) > 1e-4 ? normalize(gradS) : vec2(0.0, 1.0);
 
-  // Side-edge emphasis: slightly richer bevel thickness on left & right walls
-  float sideWeight = abs(n2.x);
+  // Side-edge emphasis: slightly richer bevel thickness on left & right walls (now 100% smooth around corners!)
+  float sideWeight = n2.x * n2.x;
   float bevelPx = mix(28.0, 38.0, sideWeight) * u_dpr;
-  float tBevel = clamp(1.0 - dIn / bevelPx, 0.0, 1.0); // 1 at outer rim, 0 in flat interior
+  float tBevel = clamp(1.0 - dSmooth / bevelPx, 0.0, 1.0); // 1 at outer rim, 0 in flat interior
   float bevelCurve = pow(tBevel, 1.55);
 
   // Smooth 3D surface normal of curved glass bevel (quarter-cylinder lens edge)
@@ -201,15 +217,14 @@ void main() {
 
   // Smooth mouse light vector & proximity
   vec2 mRel = u_mouse - p;
-  float mDist = length(mRel);
   float prox = exp(-dot(mRel, mRel) / pow(260.0 * u_dpr, 2.0)) * u_mouseNear;
   float edgeProx = exp(-dot(mRel, mRel) / pow(195.0 * u_dpr, 2.0)) * u_mouseNear;
 
-  // Gentle organic optical micro-undulation along the thick crystal rim
+  // Continuous smooth micro-undulation along the thick crystal rim (no corner phase jump)
   vec2 tg = vec2(-n2.y, n2.x);
-  float along = dot(p, tg) / u_dpr;
-  float microWave = (0.32 * sin(along * 0.022 + u_time * 0.55) + 0.18 * sin(along * 0.049 - u_time * 0.72 + 1.4)) * u_live;
-  float wob = 1.0 + microWave * 0.35 + 0.55 * edgeProx + 0.45 * u_drag;
+  float along = (rel.x + rel.y) / u_dpr;
+  float microWave = (0.28 * sin(along * 0.020 + u_time * 0.55) + 0.16 * sin((rel.x - rel.y) / u_dpr * 0.042 - u_time * 0.72 + 1.4)) * u_live;
+  float wob = 1.0 + microWave * 0.32 + 0.55 * edgeProx + 0.45 * u_drag;
 
   // ------------------------------------------------------------------------
   // 1) 6-WAVELENGTH SNELL OPTICAL REFRACTION & CHROMATIC DISPERSION ON BEVEL
@@ -217,8 +232,8 @@ void main() {
   vec3 refrCol = vec3(0.0);
   vec3 wSum = vec3(0.0);
   float refrStrength = (26.0 + 18.0 * sideWeight) * u_dpr * bevelCurve * wob;
-  vec2 turb = (tg * sin(along * 0.032 + u_time * 0.65 + dIn * 0.04) + n2 * cos(along * 0.025 - u_time * 0.45))
-            * ((4.5 * u_live + 6.0 * edgeProx) * u_dpr * pow(tBevel, 0.85));
+  vec2 turb = (tg * sin(along * 0.028 + u_time * 0.65 + dSmooth * 0.04) + n2 * cos(along * 0.022 - u_time * 0.45))
+            * ((4.2 * u_live + 5.6 * edgeProx) * u_dpr * pow(tBevel, 0.85));
 
   for (int i = 0; i < 6; i++) {
     float fi = float(i);
@@ -258,9 +273,10 @@ void main() {
                    + u_drag * 0.58;
 
   // Crisp silvery-white outer crystal rim + delicate internal prism caustic inside thick side bevels
+  float dlSmooth = dSmooth / u_dpr;
   vec3 lamOff = vec3(-0.95, 0.0, 0.95);
-  vec3 a1 = (vec3(dl) - (vec3(1.05) + 0.36 * lamOff)) / 0.85;
-  vec3 a2 = (vec3(dl) - (vec3(8.5) + 2.1 * lamOff)) / 3.0;
+  vec3 a1 = (vec3(dl) - (vec3(1.0) + 0.18 * lamOff)) / 0.85;
+  vec3 a2 = (vec3(dlSmooth) - (vec3(8.5) + 1.9 * lamOff)) / 3.4;
   vec3 cRing1 = exp(-(a1 * a1));
   vec3 cRing2 = exp(-(a2 * a2));
   vec3 prismTint = u_isLight > 0.5 ? vec3(0.56, 0.72, 0.94) : vec3(0.95, 0.975, 1.0);

@@ -3108,7 +3108,7 @@ body.theme-light .dep-modal {
   object-position: center center;
   display: block;
   user-select: none;
-  opacity: 0.94;
+  opacity: 0.72;
 }
 
 #celestial-backdrop.mode-moon .celestial-img {
@@ -3117,23 +3117,26 @@ body.theme-light .dep-modal {
 
 #celestial-backdrop.mode-earth .celestial-img {
   object-position: 78% center;
+  opacity: 0.64;
 }
 
-/* Soft edge readability vignette so sidebar & top headers stay effortlessly legible */
+/* Deep atmospheric vignette so Moon & Earth stay subtle backdrops while tools remain the hero */
 .celestial-vignette {
   position: absolute;
   inset: 0;
   z-index: 3;
   pointer-events: none;
   background:
-    linear-gradient(90deg, rgba(0, 0, 0, 0.56) 0%, rgba(0, 0, 0, 0.22) 22%, rgba(0, 0, 0, 0) 48%),
-    linear-gradient(180deg, rgba(0, 0, 0, 0.34) 0%, rgba(0, 0, 0, 0) 18%);
+    radial-gradient(78% 72% at 62% 76%, rgba(0, 0, 0, 0.06) 0%, rgba(0, 0, 0, 0.44) 56%, rgba(0, 0, 0, 0.84) 100%),
+    linear-gradient(90deg, rgba(0, 0, 0, 0.76) 0%, rgba(0, 0, 0, 0.42) 26%, rgba(0, 0, 0, 0.14) 56%, rgba(0, 0, 0, 0.34) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.58) 0%, rgba(0, 0, 0, 0.22) 36%, rgba(0, 0, 0, 0.06) 68%, rgba(0, 0, 0, 0.36) 100%);
 }
 
 [dir="rtl"] .celestial-vignette {
   background:
-    linear-gradient(270deg, rgba(0, 0, 0, 0.56) 0%, rgba(0, 0, 0, 0.22) 22%, rgba(0, 0, 0, 0) 48%),
-    linear-gradient(180deg, rgba(0, 0, 0, 0.34) 0%, rgba(0, 0, 0, 0) 18%);
+    radial-gradient(78% 72% at 38% 76%, rgba(0, 0, 0, 0.06) 0%, rgba(0, 0, 0, 0.44) 56%, rgba(0, 0, 0, 0.84) 100%),
+    linear-gradient(270deg, rgba(0, 0, 0, 0.76) 0%, rgba(0, 0, 0, 0.42) 26%, rgba(0, 0, 0, 0.14) 56%, rgba(0, 0, 0, 0.34) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.58) 0%, rgba(0, 0, 0, 0.22) 36%, rgba(0, 0, 0, 0.06) 68%, rgba(0, 0, 0, 0.36) 100%);
 }
 
 /* Crisp OLED dark frosted glass cards over real Earth & Moon scenes */
