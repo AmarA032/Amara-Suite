@@ -172,13 +172,13 @@ function applyTheme() {
   r.setProperty("--side-line", glass ? hexRgba(th.text, 0.055) : hexRgba(th.text, 0.13));
 
   if ((isUfuk || isCelestial) && glass) {
-    r.setProperty("--card", isCelestial ? "rgba(6,8,12,0.58)" : "rgba(0,0,0,0.62)");
+    r.setProperty("--card", isCelestial ? "rgba(13,15,21,0.68)" : "rgba(10,12,17,0.66)");
     r.setProperty("--card-border", isCelestial ? "rgba(255,255,255,0.085)" : "rgba(255,255,255,0.072)");
   } else if (glass) {
     r.setProperty(
       "--card",
       dark
-        ? "rgba(255,255,255,0.036)"
+        ? "rgba(255,255,255,0.044)"
         : isUwu
           ? "rgba(255,252,254,0.80)"
           : "rgba(255,255,255,0.82)"

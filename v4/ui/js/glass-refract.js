@@ -58,16 +58,42 @@ float adiff(float a, float b) {
   return mod(a - b + PI, 2.0 * PI) - PI;
 }
 
-float smax(float a, float b, float k) {
-  float h = max(k - abs(a - b), 0.0) / max(k, 0.0001);
-  return max(a, b) + h * h * k * 0.25;
+float smin(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / max(k, 0.0001), 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
 }
 
-float sdSmoothBox(vec2 rel, vec2 halfSize, float rad, float k) {
-  vec2 q = abs(rel) - (halfSize - vec2(rad));
-  float outD = length(max(q, vec2(0.0)));
-  float inD = min(smax(q.x, q.y, k), 0.0);
-  return outD + inD - rad;
+// 100% C1-continuous inward edge distance everywhere inside the slab (zero corner seams or glitches)
+float smoothEdgeDist(vec2 rel, vec2 halfSize, float k) {
+  float dX = min(halfSize.x + rel.x, halfSize.x - rel.x);
+  float dY = min(halfSize.y + rel.y, halfSize.y - rel.y);
+  return max(0.0, smin(dX, dY, k));
+}
+
+// Intentional optical crystal corner facet triangle (vertical counter-corner reflection trigger!)
+float cornerFacet(vec2 rel, vec2 halfSize, vec2 mouse, float mouseNear, float hover, float drag, float dpr, float dIn, float sx, float sy) {
+  float u = (halfSize.x - rel.x * sx) / dpr;
+  float v = (halfSize.y - rel.y * sy) / dpr;
+  if (u < 0.0 || v < 0.0 || u > 28.0 || v > 28.0) return 0.0;
+
+  // Clean chamfered right-angle optical prism tucked gracefully inside the rounded corner bevel
+  float diag = u + v;
+  float innerClip = ss(2.2, 4.2, dIn / dpr);
+  float triBody = (1.0 - ss(15.5, 22.0, diag)) * innerClip;
+  float hyp = (diag - 17.8) / 2.1;
+  float triEdge = exp(-(hyp * hyp)) * innerClip;
+
+  // Vertical counter-corner trigger: moving cursor near top-right lights bottom-right (and vice-versa),
+  // moving near top-left lights bottom-left (and vice-versa)!
+  vec2 trigCorner = halfSize + vec2(sx * halfSize.x, -sy * halfSize.y);
+  vec2 td = mouse - trigCorner;
+  float trigDistSq = dot(td, td);
+  float trigR = 265.0 * dpr;
+  float counterWake = exp(-trigDistSq / (trigR * trigR)) * mouseNear;
+
+  // Also gently awake on drag-over (all 4 corners lock onto the drop zone!)
+  float wake = clamp(counterWake * 1.15 + drag * 0.85 + hover * 0.12, 0.0, 1.25);
+  return (triBody * 0.42 + triEdge * 0.88) * wake;
 }
 
 float waveY(float x) {
@@ -192,53 +218,58 @@ void main() {
 
   float dIn = max(0.0, -sd);
 
-  // C1-continuous smooth bevel distance & gradient (completely eliminates 45-degree corner miter seams!)
-  float smoothK = 26.0 * u_dpr;
-  float sdS = sdSmoothBox(rel, halfSize, rad, smoothK);
-  float dSmooth = max(0.0, -sdS);
+  // 100% C1-continuous smooth inward edge distance & outward unit normal (zero corner seam/triangle bug)
+  float smoothK = 28.0 * u_dpr;
+  float dSmooth = smoothEdgeDist(rel, halfSize, smoothK);
   float eps = 1.25 * u_dpr;
-  vec2 gradS = vec2(
-    sdSmoothBox(rel + vec2(eps, 0.0), halfSize, rad, smoothK) - sdSmoothBox(rel - vec2(eps, 0.0), halfSize, rad, smoothK),
-    sdSmoothBox(rel + vec2(0.0, eps), halfSize, rad, smoothK) - sdSmoothBox(rel - vec2(0.0, eps), halfSize, rad, smoothK)
+  vec2 gradIn = vec2(
+    smoothEdgeDist(rel + vec2(eps, 0.0), halfSize, smoothK) - smoothEdgeDist(rel - vec2(eps, 0.0), halfSize, smoothK),
+    smoothEdgeDist(rel + vec2(0.0, eps), halfSize, smoothK) - smoothEdgeDist(rel - vec2(0.0, eps), halfSize, smoothK)
   );
-  vec2 n2 = length(gradS) > 1e-4 ? normalize(gradS) : vec2(0.0, 1.0);
+  // Outward unit normal = -normalize(gradIn)
+  vec2 n2 = length(gradIn) > 1e-4 ? -normalize(gradIn) : vec2(0.0, 1.0);
 
-  // Side-edge emphasis: slightly richer bevel thickness on left & right walls (now 100% smooth around corners!)
+  // Side-edge emphasis: lush thick curved crystal walls on left & right + smooth inward optical lens
   float sideWeight = n2.x * n2.x;
-  float bevelPx = mix(28.0, 38.0, sideWeight) * u_dpr;
-  float tBevel = clamp(1.0 - dSmooth / bevelPx, 0.0, 1.0); // 1 at outer rim, 0 in flat interior
-  float bevelCurve = pow(tBevel, 1.55);
+  float bevelPx = mix(34.0, 46.0, sideWeight) * u_dpr;
+  float tBevel = clamp(1.0 - dSmooth / bevelPx, 0.0, 1.0); // 1 at outer rim, 0 past bevel
+  float bevelCurve = pow(tBevel, 1.65);
 
-  // Smooth 3D surface normal of curved glass bevel (quarter-cylinder lens edge)
-  float slope = bevelCurve * 1.45;
+  // Gentle inward optical lens curvature extending softly into the glass interior (pulls backdrop light inward!)
+  float innerSpan = max(1.0, min(halfSize.x, halfSize.y) * 0.85);
+  float innerLens = pow(clamp(1.0 - dSmooth / innerSpan, 0.0, 1.0), 2.2);
+
+  // Smooth 3D surface normal of curved optical glass slab
+  float slope = bevelCurve * 1.48 + innerLens * 0.22;
   vec3 N = normalize(vec3(n2 * slope, 1.0));
   vec3 V = vec3(0.0, 0.0, 1.0);
-  float fresnel = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.4);
+  float fresnel = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.5);
 
   // Smooth mouse light vector & proximity
   vec2 mRel = u_mouse - p;
-  float prox = exp(-dot(mRel, mRel) / pow(260.0 * u_dpr, 2.0)) * u_mouseNear;
+  float prox = exp(-dot(mRel, mRel) / pow(240.0 * u_dpr, 2.0)) * u_mouseNear;
   float edgeProx = exp(-dot(mRel, mRel) / pow(195.0 * u_dpr, 2.0)) * u_mouseNear;
 
-  // Continuous smooth micro-undulation along the thick crystal rim (no corner phase jump)
+  // Continuous smooth micro-undulation along the thick crystal rim
   vec2 tg = vec2(-n2.y, n2.x);
   float along = (rel.x + rel.y) / u_dpr;
-  float microWave = (0.28 * sin(along * 0.020 + u_time * 0.55) + 0.16 * sin((rel.x - rel.y) / u_dpr * 0.042 - u_time * 0.72 + 1.4)) * u_live;
-  float wob = 1.0 + microWave * 0.32 + 0.55 * edgeProx + 0.45 * u_drag;
+  float microWave = (0.26 * sin(along * 0.020 + u_time * 0.55) + 0.15 * sin((rel.x - rel.y) / u_dpr * 0.042 - u_time * 0.72 + 1.4)) * u_live;
+  float wob = 1.0 + microWave * 0.30 + 0.52 * edgeProx + 0.45 * u_drag;
 
   // ------------------------------------------------------------------------
-  // 1) 6-WAVELENGTH SNELL OPTICAL REFRACTION & CHROMATIC DISPERSION ON BEVEL
+  // 1) 6-WAVELENGTH SNELL OPTICAL REFRACTION (EDGE BEVEL + GENTLE INWARD LENS)
   // ------------------------------------------------------------------------
   vec3 refrCol = vec3(0.0);
   vec3 wSum = vec3(0.0);
-  float refrStrength = (26.0 + 18.0 * sideWeight) * u_dpr * bevelCurve * wob;
+  // Strong curved refraction on beveled edge + gentle inward pull across the clear interior
+  float refrStrength = ((28.0 + 18.0 * sideWeight) * bevelCurve + 12.0 * innerLens) * u_dpr * wob;
   vec2 turb = (tg * sin(along * 0.028 + u_time * 0.65 + dSmooth * 0.04) + n2 * cos(along * 0.022 - u_time * 0.45))
-            * ((4.2 * u_live + 5.6 * edgeProx) * u_dpr * pow(tBevel, 0.85));
+            * ((3.8 * u_live + 5.2 * edgeProx) * u_dpr * pow(tBevel, 0.9));
 
   for (int i = 0; i < 6; i++) {
     float fi = float(i);
     float lam = -1.0 + 2.0 * fi / 5.0; // -1 (warm red) .. +1 (cool violet-blue)
-    float disp = 1.0 + 0.24 * lam;
+    float disp = 1.0 + (0.24 * bevelCurve + 0.08 * innerLens) * lam;
     vec2 samplePos = p + (n2 * refrStrength + turb) * disp;
     vec3 sc = sampleBackdrop(samplePos);
     vec3 wv = vec3(
@@ -250,30 +281,29 @@ void main() {
     wSum += wv;
   }
   refrCol /= max(wSum, vec3(0.001));
+  float refrLuma = dot(refrCol, vec3(0.299, 0.587, 0.114));
 
-  // Interior subtle glass tint + optical thickness body
+  // Crystal-clear center (ZERO muddy grey fog in dark mode!) + subtle luminous refraction
   vec3 baseGlass = u_isLight > 0.5
-    ? mix(vec3(0.985, 0.992, 1.0), vec3(0.84, 0.90, 0.97), bevelCurve * 0.82)
-    : mix(vec3(0.055, 0.072, 0.10), vec3(0.14, 0.185, 0.255), bevelCurve * 0.72);
+    ? mix(vec3(0.99, 0.995, 1.0), vec3(0.86, 0.92, 0.98), bevelCurve * 0.78)
+    : mix(vec3(0.008, 0.011, 0.016), vec3(0.11, 0.155, 0.22), bevelCurve * 0.75);
 
-  // Blend real refracted light strongly into the thick left/right/top/bottom bevels
-  float bevelRefrMix = clamp(bevelCurve * 1.4, 0.0, 1.0);
-  vec3 col = mix(baseGlass, refrCol * (u_isLight > 0.5 ? 0.96 : 1.38) + baseGlass * (u_isLight > 0.5 ? 0.18 : 0.24), bevelRefrMix);
+  // Pull real refracted Earth/Moon/Ufuk light inward smoothly without greying out pure black space
+  float refrBlend = clamp(bevelCurve * 1.35 + innerLens * 0.85, 0.0, 1.0);
+  vec3 col = mix(baseGlass, refrCol * (u_isLight > 0.5 ? 0.96 : 1.48) + baseGlass * (u_isLight > 0.5 ? 0.14 : 0.16), refrBlend);
 
   // ------------------------------------------------------------------------
   // 2) CHROMATIC EDGE CAUSTICS (LEFT/RIGHT/TOP/BOTTOM PRISMATIC CRYSTAL RIM)
   // ------------------------------------------------------------------------
   float dl = dIn / u_dpr;
+  float dlSmooth = dSmooth / u_dpr;
   float faceMouse = clamp(dot(n2, normalize(mRel + vec2(0.001))) * 0.5 + 0.5, 0.0, 1.0);
-  // Natural studio directional catch (upper-left & rich left/right optical side walls) + cursor light
   float studioCatch = clamp(dot(n2, normalize(vec2(-0.62, 0.78))) * 0.5 + 0.5, 0.0, 1.0);
-  float sideCatch = sideWeight * (0.58 + 0.42 * abs(sin(rel.y / max(1.0, halfSize.y) * 1.35 + u_time * 0.25 * u_live)));
-  float edgeEnergy = (0.20 + 0.28 * studioCatch + 0.42 * sideCatch)
+  float sideCatch = sideWeight * (0.55 + 0.45 * abs(sin(rel.y / max(1.0, halfSize.y) * 1.35 + u_time * 0.25 * u_live)));
+  float edgeEnergy = (0.18 + 0.26 * studioCatch + 0.40 * sideCatch)
                    + edgeProx * (0.68 + 1.02 * faceMouse)
                    + u_drag * 0.58;
 
-  // Crisp silvery-white outer crystal rim + delicate internal prism caustic inside thick side bevels
-  float dlSmooth = dSmooth / u_dpr;
   vec3 lamOff = vec3(-0.95, 0.0, 0.95);
   vec3 a1 = (vec3(dl) - (vec3(1.0) + 0.18 * lamOff)) / 0.85;
   vec3 a2 = (vec3(dlSmooth) - (vec3(8.5) + 1.9 * lamOff)) / 3.4;
@@ -282,67 +312,85 @@ void main() {
   vec3 prismTint = u_isLight > 0.5 ? vec3(0.56, 0.72, 0.94) : vec3(0.95, 0.975, 1.0);
 
   if (u_isLight > 0.5) {
-    // On Porcelain Light: cool refractive bevel depth + crisp bright specular edge
     col -= vec3(0.11, 0.08, 0.04) * (bevelCurve * (0.55 + 0.45 * sideWeight));
     col += cRing1 * (edgeEnergy * 0.48) * vec3(1.0, 1.0, 1.0);
     col += cRing2 * (edgeEnergy * (0.24 + 0.34 * sideWeight) * 0.34) * prismTint;
   } else {
-    col += cRing1 * (edgeEnergy * 0.64) * prismTint;
-    col += cRing2 * (edgeEnergy * (0.24 + 0.36 * sideWeight) * 0.46) * vec3(0.92, 0.96, 1.0);
+    col += cRing1 * (edgeEnergy * 0.62) * prismTint;
+    col += cRing2 * (edgeEnergy * (0.22 + 0.36 * sideWeight) * 0.42) * vec3(0.92, 0.96, 1.0);
   }
 
   // ------------------------------------------------------------------------
-  // 3) FRONT FRESNEL SPECULAR + DEEP REAR-SURFACE PARALLAX REFLECTION ("ARKADA YANSIMA")
+  // 3) FRONT FRESNEL SPECULAR + CRISP REAR-SURFACE PARALLAX REFLECTION
+  //    (Pure light glints only — ZERO grey mud in dark interior!)
   // ------------------------------------------------------------------------
-  // Virtual light above cursor (front pane reflection)
   vec3 Lfront = normalize(vec3(mRel / max(1.0, u_dpr), 175.0));
   vec3 Hfront = normalize(Lfront + V);
-  float frontSpec = pow(max(dot(N, Hfront), 0.0), 38.0) * (0.48 + 1.05 * bevelCurve) * u_mouseNear;
+  float frontSpec = pow(max(dot(N, Hfront), 0.0), 46.0) * (0.35 + 1.05 * bevelCurve) * u_mouseNear;
 
-  // Rear-plane parallax internal reflection:
-  // Cursor offset relative to box center shifts the deep interior reflection OPPOSITE (-0.42x)
-  // simulating a thick double-sided optical glass plate with internal reflection!
+  // Rear-plane parallax internal reflection (tight crisp glass sheen, only brightens when mouse moves nearby)
   vec2 mNorm = (u_mouse - halfSize) / max(halfSize, vec2(1.0));
-  vec2 backCenter = halfSize - mNorm * halfSize * 0.42;
-  vec2 backDelta = (p - backCenter) / vec2(max(1.0, halfSize.x * 0.78), max(1.0, halfSize.y * 0.92));
-  float backPool = exp(-dot(backDelta, backDelta) * 2.05) * (0.22 + 0.78 * u_mouseNear);
+  vec2 backCenter = halfSize - mNorm * halfSize * 0.44;
+  vec2 backDelta = (p - backCenter) / vec2(max(1.0, halfSize.x * 0.54), max(1.0, halfSize.y * 0.70));
+  float backPool = exp(-dot(backDelta, backDelta) * 3.2) * u_mouseNear;
 
-  // Diagonal glass reflection streak gliding across the rear glass face with mouse parallax
+  // Razor-clean diagonal glass reflection ribbon gliding across rear pane with cursor parallax
   vec2 pN = rel / max(halfSize, vec2(1.0));
   float diagCoord = pN.x * 0.72 + pN.y * 0.55 + (mNorm.x * 0.45 + mNorm.y * 0.30);
-  float d1 = diagCoord * 2.45;
-  float d2 = (diagCoord - 0.50) * 5.0;
-  float backStreak = exp(-(d1 * d1)) * (0.38 + 0.62 * u_mouseNear);
-  float backStreak2 = exp(-(d2 * d2)) * (0.22 + 0.48 * u_mouseNear);
+  float d1 = diagCoord * 3.4;
+  float d2 = (diagCoord - 0.48) * 6.8;
+  float backStreak = exp(-(d1 * d1)) * u_mouseNear;
+  float backStreak2 = exp(-(d2 * d2)) * u_mouseNear;
 
-  // Opposite-edge internal total reflection (when mouse moves left, right inner bevel reflects back!)
+  // Opposite-edge internal total reflection
   vec2 oppMouse = halfSize * 2.0 - u_mouse;
   vec2 oppRel = oppMouse - p;
-  float oppProx = exp(-dot(oppRel, oppRel) / pow(220.0 * u_dpr, 2.0)) * u_mouseNear;
-  float oppBounce = oppProx * bevelCurve * (0.34 + 0.56 * sideWeight);
+  float oppProx = exp(-dot(oppRel, oppRel) / pow(210.0 * u_dpr, 2.0)) * u_mouseNear;
+  float oppBounce = oppProx * bevelCurve * (0.36 + 0.54 * sideWeight);
+
+  // ------------------------------------------------------------------------
+  // 4) INTENTIONAL OPTICAL CORNER PRISM TRIANGLES (VERTICAL COUNTER-CORNER)
+  //    Hovering top-right gleams bottom-right; hovering top-left gleams bottom-left!
+  // ------------------------------------------------------------------------
+  float cTL = cornerFacet(rel, halfSize, u_mouse, u_mouseNear, u_hover, u_drag, u_dpr, dIn, -1.0,  1.0);
+  float cTR = cornerFacet(rel, halfSize, u_mouse, u_mouseNear, u_hover, u_drag, u_dpr, dIn,  1.0,  1.0);
+  float cBL = cornerFacet(rel, halfSize, u_mouse, u_mouseNear, u_hover, u_drag, u_dpr, dIn, -1.0, -1.0);
+  float cBR = cornerFacet(rel, halfSize, u_mouse, u_mouseNear, u_hover, u_drag, u_dpr, dIn,  1.0, -1.0);
+  float cornerGleam = clamp(cTL + cTR + cBL + cBR, 0.0, 1.35);
 
   vec3 reflTint = mix(vec3(0.84, 0.92, 1.0), vec3(1.0, 0.985, 0.96), 0.35);
   vec3 warmTint = u_mode == 2 ? vec3(1.0, 0.74, 0.46) : mix(u_accent, vec3(0.86, 0.93, 1.0), 0.65);
 
-  float frontGlow = frontSpec * (u_isLight > 0.5 ? 0.55 : 0.84) + fresnel * (0.14 + 0.26 * prox);
-  float backGlow = (backPool * 0.16 + backStreak * 0.095 + backStreak2 * 0.06) * (1.0 + 0.45 * u_hover);
+  float frontGlow = frontSpec * (u_isLight > 0.5 ? 0.52 : 0.84) + fresnel * (0.08 + 0.24 * prox);
+  float backGlow = (backPool * 0.095 + backStreak * 0.062 + backStreak2 * 0.042) * (1.0 + 0.45 * u_hover);
 
   col += reflTint * frontGlow;
-  col += mix(reflTint, warmTint, 0.30) * backGlow * (u_isLight > 0.5 ? 0.55 : 1.05);
-  col += mix(vec3(0.76, 0.88, 1.0), warmTint, 0.40) * (oppBounce * (u_isLight > 0.5 ? 0.32 : 0.56));
+  col += mix(reflTint, warmTint, 0.28) * backGlow * (u_isLight > 0.5 ? 0.52 : 1.0);
+  col += mix(vec3(0.76, 0.88, 1.0), warmTint, 0.40) * (oppBounce * (u_isLight > 0.5 ? 0.30 : 0.56));
+  col += mix(vec3(0.86, 0.94, 1.0), warmTint, 0.22) * (cornerGleam * (u_isLight > 0.5 ? 0.45 : 0.72));
 
   // Subtle drag-over accent luminescence along bevel
-  col += u_accent * (u_drag * (0.28 * bevelCurve + 0.06));
+  col += u_accent * (u_drag * (0.28 * bevelCurve + 0.05));
 
-  // Clean glass opacity: crystalline translucent center + richer refractive beveled walls
+  // Crystal-clear interior opacity (NO grey cloud over deep space!), rises dynamically only where
+  // beveled crystal walls, refracted Earth/Moon/Ufuk light, mouse reflections, or corner prisms shine!
   float centerAlpha = u_isLight > 0.5
-    ? mix(0.46, 0.56, u_hover * 0.6 + u_drag * 0.4)
-    : mix(0.20, 0.30, u_hover * 0.5 + u_drag * 0.5);
+    ? mix(0.36, 0.46, u_hover * 0.5 + u_drag * 0.5)
+    : mix(0.02, 0.06, u_hover * 0.4 + u_drag * 0.6);
   float bevelAlpha = u_isLight > 0.5
-    ? mix(0.82, 0.94, clamp(edgeProx + u_drag, 0.0, 1.0))
-    : mix(0.68, 0.90, clamp(edgeProx * 0.8 + u_drag * 0.8, 0.0, 1.0));
-  float alpha = mix(centerAlpha, bevelAlpha, clamp(bevelCurve * 1.18 + fresnel * 0.45 + backGlow * 1.35, 0.0, 1.0));
-  alpha = clamp(alpha + cRing1.g * 0.30, 0.0, 0.96) * mask;
+    ? mix(0.80, 0.94, clamp(edgeProx + u_drag, 0.0, 1.0))
+    : mix(0.68, 0.92, clamp(edgeProx * 0.8 + u_drag * 0.8, 0.0, 1.0));
+  float opticalVis = clamp(
+    bevelCurve * 1.20 +
+    innerLens * refrLuma * 1.85 +
+    fresnel * 0.42 +
+    backGlow * 1.9 +
+    frontGlow * 0.9 +
+    cornerGleam * 0.85,
+    0.0, 1.0
+  );
+  float alpha = mix(centerAlpha, bevelAlpha, opticalVis);
+  alpha = clamp(alpha + cRing1.g * 0.34 + cornerGleam * 0.32, 0.0, 0.96) * mask;
 
   fragColor = vec4(clamp(col, 0.0, 1.4), alpha);
 }
