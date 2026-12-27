@@ -178,17 +178,6 @@ body.is-calm #theme-backdrop::after {
   background: var(--scroll-thumb-hi, rgba(245, 245, 247, 0.52));
 }
 
-/* Full-sidebar physics GlowBar + sparks canvas layer */
-.glow-bar-canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 4;
-}
-
-/* Give GlowBar crisp breathing room from icons on both top nav & footer Settings */
 .sidebar .nav-item:not(.child) {
   padding-inline-start: 16px;
 }
@@ -572,15 +561,11 @@ body.ufuk-glass-on .drop-zone.is-glass-drop:hover,
 
 .seg-ink {
   position: absolute;
-  bottom: -1px;
   left: 0;
   height: 2px;
   background: var(--accent);
   border-radius: 1px;
   pointer-events: none;
-  transition:
-    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-    width 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Buttons: Ripple clip + exact 0.97 `feel._PressScale` bounce */
@@ -870,12 +855,6 @@ input.range-slider:active::-webkit-slider-thumb {
 
 .v3-details-body {
   padding-top: 14px;
-  animation: v3FadeSlide 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@keyframes v3FadeSlide {
-  from { opacity: 0; transform: translateY(-4px); }
-  to { opacity: 1; transform: translateY(0); }
 }
 
 /* Progress Shimmer (`feel.Shimmer`, 1.6s traveling soft light band) */
@@ -980,12 +959,6 @@ input.range-slider:active::-webkit-slider-thumb {
   white-space: pre;
   will-change: transform, opacity;
   pointer-events: none;
-}
-
-.morph-box-ghost {
-  position: fixed;
-  pointer-events: none;
-  will-change: left, top, width, height, opacity;
 }
 
 /* Manim `Write` greeting animation (`write.py`, once per session) */
@@ -1650,10 +1623,7 @@ input.range-slider:active::-webkit-slider-thumb {
 }
 
 /* Crisp light-theme overrides for UwU Pink (#fff0f6) & Porcelain (#f3f1ee) */
-body.theme-light .sidebar {
-  backdrop-filter: blur(20px) saturate(125%);
-  -webkit-backdrop-filter: blur(20px) saturate(125%);
-}
+
 
 body.theme-light .card {
   background-color: var(--card);
@@ -1671,8 +1641,8 @@ body.theme-light .nav-item:hover {
   background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 
-body.theme-light .nav-item.is-active {
-  background: color-mix(in srgb, var(--accent) 13%, transparent);
+body.theme-light .sidebar {
+  --selection-fill: color-mix(in srgb, var(--accent) 17%, transparent);
 }
 
 body.theme-light .cat-btn:hover {
@@ -2359,119 +2329,6 @@ body.theme-light .log-box {
   background: color-mix(in srgb, var(--danger, #f87171) 7%, transparent);
 }
 
-/* Inner top-edge & sidebar-edge drop shadows inside the frameless window */
-.shell::before {
-  content: "";
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 54px;
-  pointer-events: none;
-  z-index: 26;
-  background: linear-gradient(
-    to bottom,
-    rgba(0, 0, 0, 0.72) 0%,
-    rgba(0, 0, 0, 0.40) 28%,
-    rgba(0, 0, 0, 0.14) 62%,
-    transparent 100%
-  );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
-}
-.shell::after {
-  content: "";
-  position: fixed;
-  top: 0;
-  bottom: 0;
-  left: var(--sidebar-w);
-  width: 46px;
-  pointer-events: none;
-  z-index: 25;
-  background: linear-gradient(
-    to right,
-    rgba(0, 0, 0, 0.68) 0%,
-    rgba(0, 0, 0, 0.34) 28%,
-    rgba(0, 0, 0, 0.11) 62%,
-    transparent 100%
-  );
-}
-[dir="rtl"] .shell::after {
-  left: auto;
-  right: var(--sidebar-w);
-  background: linear-gradient(
-    to left,
-    rgba(0, 0, 0, 0.68) 0%,
-    rgba(0, 0, 0, 0.34) 28%,
-    rgba(0, 0, 0, 0.11) 62%,
-    transparent 100%
-  );
-}
-body.ufuk-on .shell::before,
-body.celestial-on .shell::before {
-  height: 56px;
-  background: linear-gradient(
-    to bottom,
-    rgba(0, 0, 0, 0.88) 0%,
-    rgba(0, 0, 0, 0.48) 30%,
-    rgba(0, 0, 0, 0.16) 64%,
-    transparent 100%
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.065),
-    inset 0 12px 20px -14px rgba(255, 255, 255, 0.08);
-}
-body.ufuk-on .shell::after,
-body.celestial-on .shell::after {
-  width: 52px;
-  background: linear-gradient(
-    to right,
-    rgba(0, 0, 0, 0.84) 0%,
-    rgba(0, 0, 0, 0.44) 30%,
-    rgba(0, 0, 0, 0.14) 64%,
-    transparent 100%
-  );
-}
-[dir="rtl"] body.ufuk-on .shell::after,
-[dir="rtl"] body.celestial-on .shell::after {
-  background: linear-gradient(
-    to left,
-    rgba(0, 0, 0, 0.84) 0%,
-    rgba(0, 0, 0, 0.44) 30%,
-    rgba(0, 0, 0, 0.14) 64%,
-    transparent 100%
-  );
-}
-body.theme-light .shell::before {
-  height: 44px;
-  background: linear-gradient(
-    to bottom,
-    rgba(20, 14, 18, 0.18) 0%,
-    rgba(20, 14, 18, 0.075) 34%,
-    rgba(20, 14, 18, 0.02) 68%,
-    transparent 100%
-  );
-  box-shadow: inset 0 1px 0 rgba(0, 0, 0, 0.05);
-}
-body.theme-light .shell::after {
-  width: 38px;
-  background: linear-gradient(
-    to right,
-    rgba(20, 14, 18, 0.16) 0%,
-    rgba(20, 14, 18, 0.065) 34%,
-    rgba(20, 14, 18, 0.015) 68%,
-    transparent 100%
-  );
-}
-[dir="rtl"] body.theme-light .shell::after {
-  background: linear-gradient(
-    to left,
-    rgba(20, 14, 18, 0.16) 0%,
-    rgba(20, 14, 18, 0.065) 34%,
-    rgba(20, 14, 18, 0.015) 68%,
-    transparent 100%
-  );
-}
-
 /* Exact v3 `ufuk.py` `paint_rim()` prismatic edge glow on non-Home cards (drop-zones use WebGL2 glass-refract) */
 body.ufuk-on .page-wrap:not(.home-wrap) .card::after,
 body.ufuk-on .page-wrap:not(.home-wrap) .suggest-card::after,
@@ -3126,8 +2983,25 @@ body.theme-light .dep-modal {
   opacity: 0.72;
 }
 
+/* The 2560 x 1440 image has its lunar axis at x=1446. Anchor the visible
+   arc at the bottom of the tool pane without cropping it to the window. */
+#celestial-backdrop.mode-moon .celestial-layer {
+  inset-inline-start: var(--sidebar-w);
+  width: auto;
+  max-width: 168vh;
+  margin-inline: auto;
+  overflow: hidden;
+  isolation: isolate;
+}
 #celestial-backdrop.mode-moon .celestial-img {
-  object-position: center 78%;
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  translate: -56.484375% 0;
+  width: 138%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  opacity: .58;
 }
 
 #celestial-backdrop.mode-earth .celestial-img {
@@ -3135,42 +3009,10 @@ body.theme-light .dep-modal {
   opacity: 0.64;
 }
 
-/* Deep atmospheric vignette so Moon & Earth stay subtle backdrops while tools remain the hero */
-.celestial-vignette {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  pointer-events: none;
-  background:
-    radial-gradient(78% 72% at 62% 76%, rgba(0, 0, 0, 0.06) 0%, rgba(0, 0, 0, 0.44) 56%, rgba(0, 0, 0, 0.84) 100%),
-    linear-gradient(90deg, rgba(0, 0, 0, 0.76) 0%, rgba(0, 0, 0, 0.42) 26%, rgba(0, 0, 0, 0.14) 56%, rgba(0, 0, 0, 0.34) 100%),
-    linear-gradient(180deg, rgba(0, 0, 0, 0.58) 0%, rgba(0, 0, 0, 0.22) 36%, rgba(0, 0, 0, 0.06) 68%, rgba(0, 0, 0, 0.36) 100%);
-}
-
-[dir="rtl"] .celestial-vignette {
-  background:
-    radial-gradient(78% 72% at 38% 76%, rgba(0, 0, 0, 0.06) 0%, rgba(0, 0, 0, 0.44) 56%, rgba(0, 0, 0, 0.84) 100%),
-    linear-gradient(270deg, rgba(0, 0, 0, 0.76) 0%, rgba(0, 0, 0, 0.42) 26%, rgba(0, 0, 0, 0.14) 56%, rgba(0, 0, 0, 0.34) 100%),
-    linear-gradient(180deg, rgba(0, 0, 0, 0.58) 0%, rgba(0, 0, 0, 0.22) 36%, rgba(0, 0, 0, 0.06) 68%, rgba(0, 0, 0, 0.36) 100%);
-}
-
 /* Crisp OLED dark frosted glass cards over real Earth & Moon scenes */
 body.celestial-on .card {
   backdrop-filter: blur(14px) saturate(118%);
   -webkit-backdrop-filter: blur(14px) saturate(118%);
-}
-
-body.celestial-on .sidebar {
-  backdrop-filter: blur(18px) saturate(115%);
-  -webkit-backdrop-filter: blur(18px) saturate(115%);
-}
-
-/* Keep floating headings & log disclosure razor-legible over sunlit craters/clouds */
-body.celestial-on .page-title,
-body.celestial-on .page-sub,
-body.celestial-on .home-greeting,
-body.celestial-on .log-toggle {
-  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.9);
 }
 
 body.celestial-on .log-toggle {

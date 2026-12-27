@@ -1,4 +1,6 @@
 mod ai_engine;
+#[cfg(target_os = "windows")]
+mod cublas;
 mod audio_dsp;
 mod audio_tap;
 mod captions;
@@ -13,6 +15,7 @@ mod i18n;
 mod imaging;
 mod installer;
 mod media_jobs;
+mod power_saver;
 mod onnx_audio;
 mod onnx_rt;
 mod onnx_upscale;
@@ -78,6 +81,136 @@ pub struct AppState {
     clicker: ClickerController,
     audio_tap: AudioTapController,
     window_frame: Mutex<(String, bool)>,
+    prewarmed_locale: Mutex<Option<std::thread::JoinHandle<LocaleBundle>>>,
+    window_revealed: AtomicBool,
+    effects_paused: AtomicBool,
+    creating: AtomicBool,
+}
+
+fn resolve_initial_theme_frame(settings: &Map<String, Value>) -> (String, bool) {
+    let sp = settings.get("special_theme").and_then(Value::as_str).unwrap_or("");
+    let is_uwu = sp == "uwu" || (sp.is_empty() && settings.get("uwu").and_then(Value::as_bool).unwrap_or(false));
+    let is_ufuk = sp == "ufuk" || (sp.is_empty() && !is_uwu && settings.get("ufuk").and_then(Value::as_bool).unwrap_or(true));
+    if is_ufuk {
+        return ("#000000".into(), true);
+    }
+    if let Some(theme) = special_themes().into_iter().find(|theme| theme.id == sp) {
+        return (theme.bg, theme.dark);
+    }
+    let tid = if is_uwu {
+        "uwu"
+    } else {
+        settings.get("theme").and_then(Value::as_str).unwrap_or("graphite")
+    };
+    if let Some(th) = all_themes().into_iter().find(|x| x.id == tid) {
+        return (th.bg, th.dark);
+    }
+    ("#000000".into(), true)
+}
+
+// WebView2 can keep reporting a visible document while the native window is iconic.
+fn set_effects_paused(app: &AppHandle, paused: bool) {
+    let state = app.state::<AppState>();
+    if state.effects_paused.swap(paused, Ordering::AcqRel) != paused {
+        let _ = app.emit("effects-paused", paused);
+    }
+}
+
+#[tauri::command]
+async fn drag_result(app: AppHandle, path: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let file = std::path::Path::new(&path);
+        if !file.is_absolute() || !file.is_file() { return Err("File unavailable".into()); }
+        let wide: Vec<_> = file.as_os_str().encode_wide().chain(Some(0)).collect();
+        let window = app.get_webview_window("main").ok_or("Window unavailable")?;
+        let (tx,rx) = tokio::sync::oneshot::channel();
+        app.run_on_main_thread(move || {
+            extern "C" { fn amara_drag(hwnd:*mut std::ffi::c_void, path:*const u16) -> i32; }
+            let hr = window.hwnd().map(|hwnd| unsafe { amara_drag(hwnd.0,wide.as_ptr()) }).unwrap_or(-1);
+            let _ = tx.send(hr);
+        }).map_err(|e|e.to_string())?;
+        let hr = rx.await.map_err(|e|e.to_string())?;
+        if hr<0 { return Err(format!("Drag failed ({hr:X})")); }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    { let _=(app,path); Err("Windows only".into()) }
+}
+
+fn create_main(app: &AppHandle) -> tauri::Result<()> {
+    if app.get_webview_window("main").is_some() { return Ok(()); }
+    set_effects_paused(app, false);
+    let config = &app.config().app.windows[0];
+    let window = tauri::WebviewWindowBuilder::from_config(app, config)?.build()?;
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        let (bg,dark) = app.state::<AppState>().window_frame.lock().unwrap().clone();
+        system::apply_window_frame_style(hwnd.0 as isize, &bg, dark, true);
+    }
+    let handle=app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1600));
+        reveal_main_window(&handle,true,185);
+    });
+    Ok(())
+}
+
+fn ensure_main_window(app: &AppHandle) {
+    if app.state::<AppState>().creating.swap(true,Ordering::AcqRel) { return; }
+    let handle=app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(e)=create_main(&handle) { eprintln!("Window creation: {e}"); }
+        handle.state::<AppState>().creating.store(false,Ordering::Release);
+    });
+}
+
+#[tauri::command]
+fn take_open_files(state: State<'_, AppState>) -> Vec<String> {
+    std::mem::take(&mut *state.initial_files.lock().unwrap())
+}
+
+#[tauri::command]
+fn clicker_shortcut(app: AppHandle, state: State<'_, AppState>, enabled: bool) {
+    state.clicker.set_shortcut(app, enabled);
+}
+
+fn reveal_main_window(app: &AppHandle, animate: bool, duration_ms: u64) {
+    let st = app.state::<AppState>();
+
+    if st.window_revealed.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        #[cfg(target_os = "windows")]
+        let hwnd_val = w.hwnd().ok().map(|h| h.0 as isize);
+
+        #[cfg(target_os = "windows")]
+        if let Some(hwnd) = hwnd_val {
+            let (bg_hex, is_dark) = st
+                .window_frame
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_else(|_| ("#000000".into(), true));
+            system::apply_window_frame_style(hwnd, &bg_hex, is_dark, true);
+            if animate {
+                system::prepare_window_fade_in(hwnd);
+            }
+        }
+
+        let _ = w.show();
+        let _ = w.set_focus();
+
+        #[cfg(target_os = "windows")]
+        if animate {
+            if let Some(hwnd) = hwnd_val {
+                system::animate_window_fade_in(hwnd, duration_ms);
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = (animate, duration_ms);
+    }
 }
 
 impl AppState {
@@ -147,6 +280,7 @@ pub struct BootstrapPayload {
     pub history: Vec<HistoryEntry>,
     pub initial_files: Vec<String>,
     pub autostart_active: bool,
+    pub effects_paused: bool,
 }
 
 #[tauri::command]
@@ -155,7 +289,10 @@ fn get_bootstrap(state: State<'_, AppState>) -> BootstrapPayload {
     let autostart_active = system::get_autostart();
     settings_map.insert("autostart".into(), Value::Bool(autostart_active));
     let req_lang = settings_map.get("language").and_then(Value::as_str).unwrap_or("");
-    let locale = load_bundle(req_lang);
+    let prewarmed = state.prewarmed_locale.lock().unwrap().take();
+    let locale = prewarmed
+        .and_then(|h| h.join().ok())
+        .unwrap_or_else(|| load_bundle(req_lang));
     let history = state.history.lock().unwrap().items.clone();
     let initial_files = std::mem::take(&mut *state.initial_files.lock().unwrap());
     BootstrapPayload {
@@ -172,7 +309,13 @@ fn get_bootstrap(state: State<'_, AppState>) -> BootstrapPayload {
         history,
         initial_files,
         autostart_active,
+        effects_paused: state.effects_paused.load(Ordering::Acquire),
     }
+}
+
+#[tauri::command]
+fn cmd_window_ready(animate: Option<bool>, duration_ms: Option<u64>, app: AppHandle) {
+    reveal_main_window(&app, animate.unwrap_or(true), duration_ms.unwrap_or(185));
 }
 
 #[tauri::command]
@@ -186,6 +329,9 @@ fn cmd_set_autostart(enabled: bool, state: State<'_, AppState>) -> Result<bool, 
 
 #[tauri::command]
 fn cmd_power_action(action: String, app: AppHandle) -> Result<(), String> {
+    if power_saver::countdown_cancelled() {
+        return Ok(());
+    }
     if action == "quit" {
         app.exit(0);
         return Ok(());
@@ -431,11 +577,11 @@ async fn cmd_fetch_video_meta(url: String) -> Result<VideoMeta, String> {
 #[tauri::command]
 async fn start_download(req: DownloadRequest, app: AppHandle, state: State<'_, AppState>) -> Result<MediaJobResult, String> {
     let (out_dir, custom_ff) = { let s = state.settings.lock().unwrap(); (s.get_str("output_dir"), s.get_str("ffmpeg_path")) };
-    let jid = req.job_id.clone(); let url_label = req.url.clone();
+    let jid = req.job_id.clone();
     let cancel = state.register_job(&jid);
     let res = run_download(app, req, out_dir, custom_ff, cancel).await;
     state.finish_job(&jid);
-    if let Ok(ref ok) = res { state.record_media_result("download", url_label, ok); }
+    if let Ok(ref ok) = res { state.record_media_result("download", String::new(), ok); }
     res
 }
 
@@ -498,13 +644,14 @@ async fn cmd_check_missing_deps(
 async fn cmd_install_component(
     job_id: String,
     component_id: String,
+    force: Option<bool>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     let custom_ff = state.settings.lock().unwrap().get_str("ffmpeg_path");
     let cancel = state.register_job(&job_id);
     let is_ff = component_id == "ffmpeg";
-    let res = install_component(app, job_id.clone(), component_id, custom_ff, cancel).await;
+    let res = install_component(app, job_id.clone(), component_id, custom_ff, force.unwrap_or(false), cancel).await;
     state.finish_job(&job_id);
     if is_ff && res.is_ok() {
         *state.ffmpeg_cache.lock().unwrap() = None;
@@ -582,7 +729,26 @@ fn cancel_job(job_id: String, state: State<'_, AppState>) -> bool {
 #[tauri::command]
 fn get_history(state: State<'_, AppState>) -> Vec<HistoryEntry> { state.history.lock().unwrap().items.clone() }
 #[tauri::command]
-fn clear_history(state: State<'_, AppState>) { state.history.lock().unwrap().clear(); }
+fn clear_history(state: State<'_, AppState>) -> Result<(), String> {
+    state.history.lock().unwrap().clear()
+}
+
+#[tauri::command]
+async fn list_image_files(dir: String) -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        let mut files = Vec::new();
+        for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            if !entry.file_type().map_err(|e| e.to_string())?.is_file() { continue; }
+            let path = entry.path();
+            if matches!(ffmpeg::ext_lower(&path).as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "ico" | "tif" | "tiff") {
+                files.push(ffmpeg::clean_win_path(&path));
+            }
+        }
+        files.sort();
+        Ok(files)
+    }).await.map_err(|e| e.to_string())?
+}
 #[tauri::command]
 fn cmd_reveal_file(path: String) -> Result<(), String> { reveal_in_folder(&path) }
 
@@ -685,15 +851,16 @@ async fn cmd_preview_thumb(path: String, max_side: Option<u32>) -> Result<tauri:
 }
 
 #[tauri::command]
-async fn cmd_dedupe_scan(req: DedupeScanRequest) -> Result<DedupeScanResult, String> {
-    tokio::task::spawn_blocking(move || scan_duplicates(&req))
-        .await
-        .map_err(|e| e.to_string())?
+async fn cmd_dedupe_scan(req: DedupeScanRequest, job_id: String, state: State<'_, AppState>) -> Result<DedupeScanResult, String> {
+    let cancel = state.register_job(&job_id);
+    let result = tokio::task::spawn_blocking(move || scan_duplicates(&req, &cancel)).await;
+    state.finish_job(&job_id);
+    result.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn cmd_trash_files(paths: Vec<String>) -> Result<TrashResult, String> {
-    tokio::task::spawn_blocking(move || trash_files(&paths))
+async fn cmd_trash_files(copies: Vec<rust_tools::RecycleCopy>) -> Result<TrashResult, String> {
+    tokio::task::spawn_blocking(move || trash_files(&copies))
         .await
         .map_err(|e| e.to_string())
 }
@@ -798,13 +965,24 @@ fn validate_url(raw: String) -> bool {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let raw_args: Vec<String> = std::env::args().collect();
-    let start_hidden = raw_args.iter().any(|a| a == "--tray");
     let init_files = system::extract_cli_files(&raw_args);
+    let start_hidden = init_files.is_empty() && raw_args.iter().any(|a| a == "--tray");
 
-    let store = SettingsStore::load();
+    let mut store = SettingsStore::load();
+    // Register once on first Windows launch. Respect prior preferences and OS overrides.
+    #[cfg(windows)]
+    if !store.path.exists() && !store.path.with_file_name("settings.json").exists() && !start_hidden {
+        if let Ok(active) = system::set_autostart(true, true) {
+            store.data.insert("autostart".into(), Value::Bool(active));
+            let _ = store.save();
+        }
+    }
     let want_auto = store.data.get("autostart").and_then(Value::as_bool).unwrap_or(false);
     let _ = system::sync_autostart_if_enabled(want_auto, true);
     let hk = store.get_str("clicker_hotkey");
+    let init_frame = resolve_initial_theme_frame(&store.data);
+    let req_lang = store.get_str("language");
+    let prewarm_handle = (!start_hidden).then(|| std::thread::spawn(move || load_bundle(&req_lang)));
     let app_state = AppState {
         boot: Instant::now(),
         settings: Mutex::new(store),
@@ -814,7 +992,11 @@ pub fn run() {
         initial_files: Mutex::new(init_files),
         clicker: ClickerController::new(hk),
         audio_tap: AudioTapController::new(),
-        window_frame: Mutex::new(("#000000".into(), true)),
+        window_frame: Mutex::new(init_frame),
+        prewarmed_locale: Mutex::new(prewarm_handle),
+        window_revealed: AtomicBool::new(false),
+        effects_paused: AtomicBool::new(start_hidden),
+        creating: AtomicBool::new(false),
     };
 
     tauri::Builder::default()
@@ -876,38 +1058,17 @@ pub fn run() {
             });
         })
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.show();
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
             let files = system::extract_cli_files(&argv);
-            if !files.is_empty() {
-                let _ = app.emit("open-files", files);
-            } else {
-                let _ = app.emit("already-open", true);
-            }
+            let has_files = !files.is_empty();
+            if has_files { app.state::<AppState>().initial_files.lock().unwrap().extend(files); }
+            power_saver::restore(app);
+            if has_files { let _ = app.emit("files-ready", ()); }
+            else { let _ = app.emit("already-open", true); }
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
-            if let Some(w) = app.get_webview_window("main") {
-                #[cfg(target_os = "windows")]
-                if let Ok(hwnd) = w.hwnd() {
-                    let (bg_hex, is_dark) = app
-                        .state::<AppState>()
-                        .window_frame
-                        .lock()
-                        .map(|g| g.clone())
-                        .unwrap_or_else(|_| ("#000000".into(), true));
-                    system::apply_window_frame_style(hwnd.0 as isize, &bg_hex, is_dark, true);
-                }
-                if start_hidden {
-                    let _ = w.hide();
-                }
-            }
-            let st = app.state::<AppState>();
-            st.clicker.ensure_hotkey_watcher(app.handle().clone());
+            if !start_hidden { create_main(app.handle())?; }
 
             // Native System Tray icon with Show / Quit menu
             let show_i = MenuItem::with_id(app, "show", "Open Amara Suite", true, None::<&str>)?;
@@ -918,11 +1079,7 @@ pub fn run() {
                 .tooltip("Amara Suite v4.0")
                 .on_menu_event(|app, ev| match ev.id.as_ref() {
                     "show" => {
-                        if let Some(w) = app.get_webview_window("main") {
-                            let _ = w.show();
-                            let _ = w.unminimize();
-                            let _ = w.set_focus();
-                        }
+                        power_saver::restore(app);
                     }
                     "quit" => {
                         app.exit(0);
@@ -931,22 +1088,28 @@ pub fn run() {
                 })
                 .on_tray_icon_event(|tray, ev| {
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
-                        if let Some(w) = tray.app_handle().get_webview_window("main") {
-                            let _ = w.show();
-                            let _ = w.unminimize();
-                            let _ = w.set_focus();
-                        }
+                        power_saver::restore(tray.app_handle());
                     }
                 });
             if let Some(icon) = app.default_window_icon() {
                 tb = tb.icon(icon.clone());
             }
-            let _ = tb.build(app);
+            tb.build(app)?;
             Ok(())
         })
         .on_window_event(|win, ev| {
             match ev {
+                WindowEvent::Resized(_) | WindowEvent::Focused(false) => {
+                    if win.label() == "main" && win.is_visible().unwrap_or(false) {
+                        if let Ok(minimized) = win.is_minimized() {
+                            set_effects_paused(win.app_handle(), minimized);
+                        }
+                    }
+                }
                 WindowEvent::Focused(true) => {
+                    if win.label() == "main" && !win.is_minimized().unwrap_or(true) {
+                        set_effects_paused(win.app_handle(), false);
+                    }
                     #[cfg(target_os = "windows")]
                     if let Ok(hwnd) = win.hwnd() {
                         let (bg_hex, is_dark) = win
@@ -968,24 +1131,25 @@ pub fn run() {
                         .unwrap_or(false);
                     if to_tray {
                         api.prevent_close();
-                        let _ = win.hide();
+                        if win.hide().is_ok() { set_effects_paused(win.app_handle(), true); }
                     }
                 }
                 _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
-            get_bootstrap, get_locale, save_settings, set_taskbar_progress,
+            get_bootstrap, get_locale, save_settings, set_taskbar_progress, cmd_window_ready,
+            power_saver::tray_idle, power_saver::cmd_power_saver, power_saver::cmd_mini, power_saver::cmd_cancel_countdown,
             cmd_set_autostart, cmd_power_action, cmd_notify, cmd_sync_window_frame,
             get_ffmpeg_status, cmd_probe_media,
             start_compress, start_convert, cmd_waveform, cmd_waveform_bin, cmd_analyze_audio, start_cut, start_speed,
             start_vertical, start_gif, start_normalize,
             get_ytdlp_status, cmd_fetch_video_meta, start_download,
             start_batch_images, cmd_qr_preview, cmd_qr_save,
-            clicker_status, clicker_update, clicker_start, clicker_stop,
+            drag_result, take_open_files, clicker_shortcut, clicker_status, clicker_update, clicker_start, clicker_stop,
             get_ai_inventory, cmd_check_missing_deps, cmd_install_component, cmd_download_model, cmd_delete_model,
             start_enhance, start_subtitles, start_interpolate, start_onnx_task,
-            cancel_job, get_history, clear_history, cmd_reveal_file, validate_url,
+            cancel_job, get_history, clear_history, list_image_files, cmd_reveal_file, validate_url,
             cmd_hw_stats, cmd_set_audio_tap, cmd_preview_thumb,
             cmd_delete_all_models, cmd_remove_rife, cmd_caption_fonts, cmd_preview_caption,
             cmd_grab_frame, cmd_grab_filmstrip, cmd_preview_onnx,
@@ -997,3 +1161,7 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running Amara Suite v4");
 }
+#[cfg(test)]
+mod live_quality;
+#[cfg(test)]
+mod engine_tests;

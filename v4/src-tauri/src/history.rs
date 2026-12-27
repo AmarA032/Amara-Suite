@@ -26,14 +26,25 @@ pub struct HistoryStore {
 impl HistoryStore {
     pub fn load() -> Self {
         let path = data_dir().join("history_v4.json");
-        let items = fs::read_to_string(&path)
+        let mut items = fs::read_to_string(&path)
             .ok()
             .and_then(|s| serde_json::from_str::<Vec<HistoryEntry>>(&s).ok())
             .unwrap_or_default();
-        Self { path, items }
+        // Older versions saved the full download URL, including private query strings.
+        let mut changed = false;
+        for item in &mut items {
+            if item.tool == "download" && !item.input_name.is_empty() {
+                item.input_name.clear();
+                changed = true;
+            }
+        }
+        let store = Self { path, items };
+        if changed { let _ = store.save(); }
+        store
     }
 
     pub fn push(&mut self, mut entry: HistoryEntry) {
+        if entry.tool == "download" { entry.input_name.clear(); }
         if entry.timestamp == 0 {
             entry.timestamp = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -45,14 +56,18 @@ impl HistoryStore {
         if self.items.len() > MAX_ITEMS {
             self.items.truncate(MAX_ITEMS);
         }
-        if let Ok(body) = serde_json::to_string_pretty(&self.items) {
-            let _ = fs::write(&self.path, body);
-        }
+        let _ = self.save();
     }
 
-    pub fn clear(&mut self) {
+    fn save(&self) -> Result<(), String> {
+        let data = serde_json::to_vec_pretty(&self.items).map_err(|e| e.to_string())?;
+        fs::write(&self.path, data).map_err(|e| e.to_string())
+    }
+
+    pub fn clear(&mut self) -> Result<(), String> {
+        fs::write(&self.path, "[]").map_err(|e| e.to_string())?;
         self.items.clear();
-        let _ = fs::write(&self.path, "[]");
+        Ok(())
     }
 }
 

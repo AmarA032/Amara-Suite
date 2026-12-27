@@ -25,6 +25,8 @@ export const AUDIO_EXTS = ["mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "w
 export const IMG_EXTS = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "ico", "tga", "ppm", "avif", "heic"];
 export const IMG_EDIT_EXTS = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"];
 
+export const BATCH_IMAGE_EXTS = [...IMG_EDIT_EXTS, "gif", "ico"];
+
 export const PAGES = [
   { id: "home", cat: "top", icon: "house", phase: 1, live: true },
   { id: "download", cat: "top", icon: "download", phase: 2, live: true },
@@ -72,12 +74,13 @@ export function makeJobSlot() {
     error: "",
     logs: [],
     justFinished: false,
+    succeededAt: null,
   };
 }
 
 export const state = {
   bootMs: 0,
-  version: "4.0.1",
+  version: "4.0.2",
   dataDir: "",
   desktopDir: "",
   settings: {},
@@ -426,6 +429,7 @@ export function checkDrawSvg(animate = true) {
 
 let toastTimer = 0;
 export function showToast(msg) {
+  if (state.powerMode === "ultra" || state.powerMode === "saver") return;
   const el = document.getElementById("toast");
   if (!el) return;
   el.textContent = msg;
@@ -439,9 +443,12 @@ export function anyJobRunning() {
 }
 
 export function updateTaskIndicator() {
+  if (state.powerMode === "ultra" || state.powerMode === "saver") return;
+  hooks.syncPower?.();
   const running = Object.values(state.jobs).filter((j) => j.running);
   const active = running.length > 0;
   hooks.ufuk?.setJobActive(active);
+  hooks.clouds?.setJobActive(active);
   document.getElementById("btn-tasks")?.classList.toggle("has-active", active);
   if (active) {
     const avg = Math.round(running.reduce((a, j) => a + j.pct, 0) / running.length);
@@ -480,6 +487,11 @@ export function appendJobLog(toolId, rawMsg) {
     slot.logs.push(formatted);
     if (slot.logs.length > 600) slot.logs.shift();
   }
+  if (state.powerMode === "ultra" || state.powerMode === "saver") return;
+  paintLog(toolId, slot);
+}
+
+function paintLog(toolId, slot) {
   const box = document.getElementById(`plog-${toolId}`);
   if (box) {
     box.textContent = slot.logs.join("\n");
@@ -513,11 +525,18 @@ export function logFileLoaded(toolId, infoOrNames) {
   appendJobLog(toolId, `${label}${dims}${dur}${sz}`);
 }
 
+// A failed or cancelled job vetoes automatic power actions for the entire group.
+let pendingJobs = 0;
+let groupStatus = "done";
 export async function executeToolJob(toolId, title, command, buildPayload) {
   const slot = state.jobs[toolId];
   if (slot.running) return;
   const jid = `${toolId}_${Date.now()}`;
   slot.running = true;
+  slot.input = slot.boundInput;
+  slot.stopping = false;
+  slot.removeOnCancel = false;
+  slot.succeededAt = null;
   slot.jobId = jid;
   slot.state = "run";
   slot.pct = 2;
@@ -536,25 +555,35 @@ export async function executeToolJob(toolId, title, command, buildPayload) {
   updateTaskIndicator();
   if (state.activePage === toolId) hooks.renderPage();
 
+  if (pendingJobs++ === 0) groupStatus = "done";
   try {
+    hooks.onJobStart?.();
     const res = await invoke(command, buildPayload(jid));
+    if (res?.ok_count === 0 && res?.fail_count > 0) {
+      const reason = res.items?.find((it) => it.error)?.error;
+      throw new Error([t("img.none_ok"), reason].filter(Boolean).join(" "));
+    }
+    const partial = res?.fail_count > 0;
     slot.running = false;
-    slot.state = "ok";
+    slot.state = partial ? "err" : "ok";
     slot.pct = 100;
     slot.result = res;
-    slot.justFinished = true;
-    slot.statusText = t("job.done_title", { name: t(`nav.${toolId}`) });
+    slot.justFinished = !partial;
+    slot.statusText = partial ? t("img.done", { ok: res.ok_count, fail: res.fail_count }) : t("job.done_title", { name: t(`nav.${toolId}`) });
     slot.etaText = res?.elapsed_sec != null ? t("job.took", { s: res.elapsed_sec.toFixed(1) }) : "";
 
     taskRec.pct = 100;
-    taskRec.status = "done";
+    taskRec.status = partial ? "error" : "done";
     taskRec.outputPath = res?.output_path || res?.last_output || "";
-    taskRec.summary = res?.summary || (res?.ok_count != null ? `${res.ok_count} ok` : slot.etaText);
+    taskRec.summary = partial ? slot.statusText : res?.summary || (res?.ok_count != null ? `${res.ok_count} ok` : slot.etaText);
 
     state.history = (await invoke("get_history")) || state.history;
-    sounds.success();
-    hooks.ufuk?.triggerFlare();
-    hooks.ufuk?.triggerWave(window.innerWidth * 0.62, window.innerHeight * 0.56);
+    if (partial && state.powerMode !== "ultra") sounds.error();
+    else if (!partial && state.powerMode !== "ultra") {
+      sounds.success();
+      hooks.ufuk?.triggerFlare();
+      hooks.ufuk?.triggerWave(window.innerWidth * 0.62, window.innerHeight * 0.56);
+    }
 
     let toastMsg = "";
     if (res?.output_name && res?.after_bytes != null) {
@@ -565,24 +594,23 @@ export async function executeToolJob(toolId, title, command, buildPayload) {
       showToast(toastMsg);
     }
     const doneDetail = [toastMsg || taskRec.summary || title, res?.encoder_used || "", slot.etaText].filter(Boolean).join(" · ");
-    appendJobLog(toolId, `✓ ${doneDetail}`);
-    if (state.settings.system_notify !== false && (!document.hasFocus() || document.hidden)) {
+    appendJobLog(toolId, partial ? doneDetail : `✓ ${doneDetail}`);
+    if (state.powerMode !== "ultra" && state.settings.system_notify !== false && (!document.hasFocus() || document.hidden)) {
       invoke("cmd_notify", {
-        title: t("job.done_title", { name: t(`nav.${toolId}`) }),
+        title: slot.statusText,
         body: toastMsg || taskRec.summary || title,
       }).catch(() => {});
     }
     const openPath = res?.output_path || res?.last_output;
-    if (state.settings.open_folder_after && openPath) {
+    if (state.powerMode !== "ultra" && state.settings.open_folder_after && openPath) {
       invoke("cmd_reveal_file", { path: openPath }).catch(() => {});
     }
-    const stillRunning = Object.values(state.jobs).some((j) => j.running);
-    if (!stillRunning) hooks.onAllJobsIdle?.(true);
   } catch (err) {
     slot.running = false;
     const msg = String(err);
     if (msg.includes("CANCELLED")) {
       slot.state = "idle";
+      if (slot.removeOnCancel) slot.input?.clear();
       slot.statusText = t("job.cancelled");
       appendJobLog(toolId, `✕ ${t("job.cancelled")}`);
       taskRec.status = "cancelled";
@@ -594,8 +622,16 @@ export async function executeToolJob(toolId, title, command, buildPayload) {
       appendJobLog(toolId, `✕ ${msg}`);
       taskRec.status = "error";
       taskRec.summary = msg.slice(0, 80);
-      sounds.error();
+      if (state.powerMode !== "ultra") sounds.error();
     }
+  } finally {
+    slot.input = null;
+    slot.stopping = slot.removeOnCancel = false;
+    if (slot.state === "ok") slot.succeededAt = performance.now();
+    if (taskRec.status === "error" || groupStatus === "done") groupStatus = taskRec.status;
+    const last = --pendingJobs === 0;
+    hooks.onJobSettled?.(groupStatus, last);
+    if (last) hooks.onAllJobsIdle?.(groupStatus === "done");
   }
 
   updateTaskIndicator();
@@ -624,7 +660,9 @@ export function renderJobFooterHtml(toolId) {
     const anim = slot.justFinished && state.settings.animations !== false;
     if (r.output_path) {
       const hero =
-        r.saved_pct != null
+        r.saved_pct != null && r.saved_pct < 0.5
+          ? `${fmtBytes(r.before_bytes)} → ${fmtBytes(r.after_bytes)}, ${t("comp.not_smaller")}`
+          : r.saved_pct != null
           ? t("comp.result", { before: fmtBytes(r.before_bytes), after: fmtBytes(r.after_bytes), pct: Math.round(r.saved_pct) })
           : `${r.output_name} (${fmtBytes(r.after_bytes)})`;
       const subParts = [r.summary || r.encoder_used || "", r.elapsed_sec != null ? t("job.took", { s: r.elapsed_sec.toFixed(1) }) : ""].filter(Boolean);
@@ -650,7 +688,7 @@ export function renderJobFooterHtml(toolId) {
       resHtml = `
         <div class="result-card" id="rescard-${toolId}">
           <div class="result-card-left">
-            ${checkDrawSvg(anim)}
+            ${r.fail_count ? "" : checkDrawSvg(anim)}
             <div>
               <p class="result-hero">${esc(t("img.done", { ok: r.ok_count, fail: r.fail_count }))}</p>
               <p class="result-sub">${esc(fmtBytes(r.before_total))} → ${esc(fmtBytes(r.after_total))} · ${esc(t("job.took", { s: r.elapsed_sec.toFixed(1) }))}</p>
@@ -677,17 +715,72 @@ export function renderJobFooterHtml(toolId) {
   return `${prog}${resHtml}${errHtml}${logHtml}`;
 }
 
+// Share the editor's reset logic with the processing overlay. Capture the
+// original input so a late cancellation cannot clear a newly selected file.
+export function bindJobInput(toolId, id, editor, reset) {
+  const file = editor.file;
+  const clear = () => { if (editor.file === file) reset(); };
+  const slot = state.jobs[toolId];
+  slot.boundInput = file ? { file, clear } : null;
+  document.getElementById(id)?.addEventListener("click", () => {
+    if (slot.running) return;
+    clear();
+    hooks.renderPage();
+  });
+}
+
+export async function stopToolJob(slot, remove = false) {
+  if (!slot?.running || slot.stopping) return;
+  const jobId = slot.jobId;
+  slot.stopping = true;
+  slot.removeOnCancel = remove;
+  try {
+    const accepted = await invoke("cancel_job", { jobId });
+    if (accepted === false && slot.jobId === jobId && slot.running) {
+      slot.stopping = slot.removeOnCancel = false;
+      showToast(t("job.stop_retry"));
+    }
+  } catch (error) {
+    if (slot.jobId === jobId && slot.running) {
+      slot.stopping = slot.removeOnCancel = false;
+      showToast(String(error));
+    }
+  }
+}
+
 export function bindJobFooter(ws, toolId) {
   const slot = state.jobs[toolId];
   if (slot?.justFinished) {
     slot.justFinished = false;
-    const animOn = state.settings.animations !== false;
+    const animOn = state.powerMode !== "saver" && state.settings.animations !== false;
     const track = document.getElementById(`ptrack-${toolId}`);
     const card = document.getElementById(`rescard-${toolId}`);
     if (track && animOn) spawnBurst(track);
     if (card && animOn) playBarToCard(track, card, true);
   }
   ws.querySelectorAll("[data-reveal-out]").forEach((btn) => {
+    const area = btn.closest(".result-card")?.querySelector(".result-card-left");
+    if (area && state.platform === "windows" && !area.dataset.dragOutput) {
+      area.dataset.dragOutput = btn.dataset.revealOut;
+      const hint = document.createElement("p");
+      hint.className = "drag-caption";
+      hint.textContent = t("job.drag");
+      area.querySelector(".result-hero")?.parentElement.append(hint);
+      area.addEventListener("pointerdown", e => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        area.setPointerCapture(e.pointerId);
+        const clear = () => { area.onpointermove = null; };
+        area.onlostpointercapture = clear;
+        area.onpointermove = move => {
+          if (!(move.buttons & 1)) return clear();
+          if (Math.hypot(move.clientX - e.clientX, move.clientY - e.clientY) < 5) return;
+          clear();
+          area.releasePointerCapture(e.pointerId);
+          invoke("drag_result", { path: area.dataset.dragOutput }).catch(err => showToast(String(err)));
+        };
+      });
+    }
     btn.addEventListener("click", () => {
       sounds.click();
       invoke("cmd_reveal_file", { path: btn.dataset.revealOut }).catch((e) => showToast(String(e)));
@@ -745,12 +838,7 @@ export function bindJobFooter(ws, toolId) {
     sounds.click();
     showToast(ok ? tOr("common.copied", "Copied!") : "Copy failed");
   });
-  document.getElementById(`cancel-${toolId}`)?.addEventListener("click", async () => {
-    if (slot.jobId) {
-      await invoke("cancel_job", { jobId: slot.jobId });
-      appendJobLog(toolId, t("job.cancelled"));
-    }
-  });
+  document.getElementById(`cancel-${toolId}`)?.addEventListener("click", () => stopToolJob(slot));
 }
 
 /* =========================================================================
@@ -770,6 +858,7 @@ function commonInstallRoot(items) {
 }
 
 function localizeFilesNote(item) {
+  if (item.id === "whisper_cublas") return item.files_note + " — " + t("sub.cuda_archive");
   const isTr = (state.locale?.lang || "en") === "tr";
   if (!isTr) return item.files_note || "";
   return String(item.files_note || "")
@@ -797,13 +886,15 @@ function localizeCompDetail(item) {
  *
  * Returns `true` when safe to proceed (all required items installed), `false` if cancelled/failed.
  */
-export async function ensureDepsOrPrompt(spec, { toastIfReady = false, forceToast = false } = {}) {
+export async function ensureDepsOrPrompt(spec, { toastIfReady = false, forceToast = false, force = false } = {}) {
   if (activeDepPrompt) return activeDepPrompt;
+  const forceInstall = Boolean(force || spec?.force);
+  const reqPayload = forceInstall ? { ...spec, force: true } : spec;
 
   const run = async () => {
     let missing = [];
     try {
-      missing = await invoke("cmd_check_missing_deps", { req: spec }) || [];
+      missing = await invoke("cmd_check_missing_deps", { req: reqPayload }) || [];
     } catch (err) {
       showToast(String(err));
       return false;
@@ -912,7 +1003,7 @@ export async function ensureDepsOrPrompt(spec, { toastIfReady = false, forceToas
         btnConfirm.textContent = t("dep.downloading");
       } else if (!items.length) {
         btnConfirm.disabled = false;
-        btnConfirm.textContent = t("dep.skip_continue");
+        btnConfirm.textContent = t(missing.some(m => m.id === "whisper_cublas" && !doneIds.has(m.id)) ? "sub.cuda_skip" : "dep.skip_continue");
       } else {
         btnConfirm.disabled = false;
         const sizeLbl = fmtDepSize(total, approx);
@@ -1018,7 +1109,7 @@ export async function ensureDepsOrPrompt(spec, { toastIfReady = false, forceToas
             progBytes.textContent = fmtDepSize(item.size_bytes, item.approx);
             paint();
 
-            await invoke("cmd_install_component", { jobId: activeJobId, componentId: item.id });
+            await invoke("cmd_install_component", { jobId: activeJobId, componentId: item.id, force: forceInstall });
             doneIds.add(item.id);
             installedIds.push(item.id);
             activeId = null;

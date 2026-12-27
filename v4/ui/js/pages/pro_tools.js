@@ -11,6 +11,7 @@ import {
   IMG_EDIT_EXTS,
   VIDEO_EXTS,
   bindJobFooter,
+  bindJobInput,
   dropZoneHtml,
   ensureDepsOrPrompt,
   esc,
@@ -24,6 +25,7 @@ import {
   primaryLabel,
   renderJobFooterHtml,
   showToast,
+  showConfirmDialog,
   state,
   t,
   tOr,
@@ -39,8 +41,9 @@ function ensureProState() {
       folder: "",
       scope: "media",
       minKb: 1,
-      includeSimilar: true,
-      maxHamming: 8,
+      includeSimilar: false,
+      maxHamming: 4,
+      page: 0,
       scanning: false,
       result: null,
       selected: new Set(),
@@ -88,26 +91,58 @@ function ensureProState() {
 /* =========================================================================
    1. DUPLICATE & SIMILAR MEDIA FINDER (`dedupe`)
    ========================================================================= */
+// Retain references only to the current page. Repeat the protected original
+// for large groups so the user always sees what stays on disk.
+export function dedupePage(result, page, limit = 24) {
+  const groups = [];
+  let total = 0;
+  for (const collection of [result?.exact_groups || [], result?.similar_groups || []]) {
+    for (const g of collection) {
+      const count = g.files.length - 1;
+      if (count <= 0) continue;
+      const start = Math.max(0, page * limit - total);
+      const end = Math.min(count, (page + 1) * limit - total);
+      if (start < end) groups.push({ ...g, count: count + 1, files: [g.files[0], ...g.files.slice(start + 1, end + 1)] });
+      total += count;
+    }
+  }
+  return { groups, pages: Math.ceil(total / limit) };
+}
+
+export function exactCopies(groups) {
+  return groups.filter(g => g.kind === "exact").flatMap(g => g.files.slice(1).map(f => ({
+    path: f.path, keep: g.files[0].path, signature: g.signature, size: f.size,
+  })));
+}
+
+export function clearDedupe(d) {
+  d.selected.clear();
+  d.result = d.lastTrash = null;
+  d.page = 0;
+}
+
 export function renderDedupe(ws) {
   const d = ensureProState().dedupe;
   const r = d.result;
-  const simPctMin = Math.round(((64 - d.maxHamming) * 100) / 64);
-  const allGroups = r ? [...(r.exact_groups || []), ...(r.similar_groups || [])] : [];
-  const selCount = d.selected.size;
-  let selBytes = 0;
-  if (selCount && r) {
-    for (const g of allGroups) {
-      for (const f of g.files) {
-        if (d.selected.has(f.path)) selBytes += f.size || 0;
-      }
-    }
-  }
+  const busy = d.scanning || d.recycling;
+  const { groups, pages } = dedupePage(r, d.page);
+  const available = exactCopies(groups);
+  const copies = available.filter(item => d.selected.has(item.path));
+  const selCount = copies.length;
+  const selBytes = copies.reduce((n,f) => n + f.size, 0);
+  const refresh = () => { if (state.activePage === "dedupe") hooks.renderPage(); };
+  const pageNav = pages > 1 ? `
+    <div class="dd-pages">
+      <button class="btn-ghost" data-dd-step="-1" ${d.page === 0 ? "disabled" : ""}>${esc(L("Previous", "Önceki"))}</button>
+      <span>${d.page + 1} / ${pages}</span>
+      <button class="btn-ghost" data-dd-step="1" ${d.page + 1 === pages ? "disabled" : ""}>${esc(L("Next", "Sonraki"))}</button>
+    </div>` : "";
 
   ws.innerHTML = `
     <div class="${pageWrapClass()}">
       ${pageHeaderHtml("dedupe")}
 
-      <div class="card">
+      <div class="card" ${busy ? "inert" : ""}>
         <div class="row-inline" style="justify-content:space-between;gap:12px;margin-bottom:16px">
           <div style="min-width:0;flex:1">
             <span class="field-label" style="margin-bottom:4px">${esc(L("Folder to scan", "Taranacak klasör"))}</span>
@@ -142,66 +177,59 @@ export function renderDedupe(ws) {
         </div>
 
         <div class="v3-toggle-stack">
-          ${toggleRowHtml("dd-sim", L("Also find visually similar photos (resized / recompressed via 64-bit dHash)", "Görsel olarak benzer fotoğrafları da bul (küçültülmüş / yeniden sıkıştırılmış · 64-bit dHash)"), d.includeSimilar)}
+          ${toggleRowHtml("dd-sim", L("Compare similar photos for review only", "Benzer fotoğrafları yalnızca incelemek için karşılaştır"), d.includeSimilar)}
         </div>
-        ${d.includeSimilar ? `
-          <div class="row-inline" style="gap:12px;margin-top:12px;flex-wrap:wrap">
-            <label for="dd-ham" class="muted-text" style="font-size:0.8889rem">${esc(L("Similarity threshold", "Benzerlik eşiği"))}</label>
-            <input type="range" id="dd-ham" class="range-slider" min="2" max="14" step="1" value="${d.maxHamming}" style="max-width:200px" />
-            <span class="mono muted-text" id="dd-ham-v" style="font-size:0.8593rem">≥ ${simPctMin}%</span>
-          </div>` : ""}
+        ${d.includeSimilar ? `<p class="dd-note">${esc(L("Up to 5,000 images. Very large, transparent or low-contrast images are excluded from visual comparison. Exact copies are still checked.", "En fazla 5.000 görsel karşılaştırılır. Çok büyük, saydam veya düşük kontrastlı görseller benzerlik taramasına girmez. Birebir kopyalar yine kontrol edilir."))}</p>` : ""}
       </div>
 
-      <div class="page-primary-row" data-morph="primary">
-        <button type="button" class="btn-primary ${d.folder ? "" : "is-empty-hint"}" id="dd-scan" ${d.scanning ? "disabled" : ""}>
-          ${esc(primaryLabel(d.scanning ? L("Scanning…", "Taranıyor…") : L("Scan with BLAKE3", "BLAKE3 ile Tara")))}
-        </button>
-        ${allGroups.length ? `<button type="button" class="btn-tool" id="dd-auto">${esc(L("Auto-select copies", "Kopyaları seç"))}</button>` : ""}
-        ${selCount ? `<button type="button" class="btn-danger" id="dd-trash">${iconSpan("trash-2", "sm")}<span>${esc(L(`Recycle ${selCount} (${fmtBytes(selBytes)})`, `${selCount} dosyayı Çöp'e at (${fmtBytes(selBytes)})`))}</span></button>` : ""}
+      <div class="page-primary-row dd-actions" data-morph="primary">
+        ${busy ? `
+          <div class="dd-busy" role="status"><span aria-hidden="true"></span>${esc(d.recycling
+            ? L("Moving files to the Recycle Bin…", "Dosyalar Geri Dönüşüm Kutusu’na taşınıyor…")
+            : d.stopping ? L("Stopping…", "Durduruluyor…") : L("Scanning files…", "Dosyalar taranıyor…"))}</div>
+          ${d.scanning ? `<button class="btn-tool" id="dd-cancel" ${d.stopping ? "disabled" : ""}>${esc(L("Stop scan", "Taramayı durdur"))}</button>` : ""}`
+        : `
+          <button type="button" class="btn-primary" id="dd-scan">${esc(primaryLabel(r ? L("Rescan", "Yeniden tara") : L("Scan files", "Dosyaları tara")))}</button>
+          ${r || d.lastTrash ? `<button class="btn-tool" id="dd-clear">${esc(L("Clear results", "Sonuçları temizle"))}</button>` : ""}
+          ${available.length ? `<button class="btn-ghost" id="dd-auto">${esc(selCount ? L("Deselect all", "Seçimi kaldır") : L("Select exact copies on this page", "Sayfadaki birebir kopyaları seç"))}</button>` : ""}
+          ${selCount ? `<button class="btn-danger" id="dd-trash">${iconSpan("trash-2","sm")}${esc(L("Recycle", "Çöpe taşı"))} (${selCount} · ${fmtBytes(selBytes)})</button>` : ""}`}
       </div>
-
-      ${d.lastTrash ? `
-        <div class="card" style="padding:12px 18px;border-color:rgba(120,230,160,0.35)">
-          <span style="font-size:0.9333rem">${esc(L(
-            `Moved ${d.lastTrash.moved} file(s) safely to the Windows Recycle Bin (${fmtBytes(d.lastTrash.freed_bytes)} freed).`,
-            `${d.lastTrash.moved} dosya güvenle Windows Geri Dönüşüm Kutusu'na taşındı (${fmtBytes(d.lastTrash.freed_bytes)} açıldı).`
-          ))}</span>
-        </div>` : ""}
-
-      ${r ? `
-        <div class="card" style="padding:14px 18px">
-          <div class="intel-pills" style="justify-content:flex-start">
-            <span class="intel-pill"><strong>${r.scanned_files.toLocaleString()}</strong> ${esc(L("files", "dosya"))}</span>
-            <span class="intel-pill"><strong>${r.exact_groups.length}</strong> ${esc(L("exact groups", "birebir grup"))}</span>
-            <span class="intel-pill"><strong>${r.similar_groups.length}</strong> ${esc(L("similar groups", "benzer grup"))}</span>
-            <span class="intel-pill"><strong>${fmtBytes(r.total_wasted_bytes)}</strong> ${esc(L("reclaimable", "kazanılabilir"))}</span>
-            <span class="intel-pill"><strong>${r.elapsed_ms} ms</strong> · ${r.threads}T</span>
-          </div>
-          ${!allGroups.length ? `<p class="muted-text" style="margin:12px 0 0;font-size:0.9481rem">${esc(L("No duplicates or similar photos found, folder is spotless.", "Kopya veya benzer fotoğraf bulunamadı, klasör tertemiz."))}</p>` : ""}
+      ${d.lastTrash ? `<p role="status">${esc(L(
+        `Moved to Recycle Bin: ${d.lastTrash.moved}. Skipped: ${d.lastTrash.failed}.`,
+        `Geri Dönüşüm Kutusu’na taşınan: ${d.lastTrash.moved}. Atlanan: ${d.lastTrash.failed}.`
+      ))}</p>` : ""}
+      ${r && !busy ? `
+        <div class="dd-summary">
+          <span>${r.scanned_files.toLocaleString()} ${esc(L("files scanned", "dosya tarandı"))}</span>
+          <strong>${r.exact_groups.length} ${esc(L("exact groups", "birebir grup"))} · ${fmtBytes(r.total_wasted_bytes)}</strong>
+          ${r.similar_groups.length ? `<span>${r.similar_groups.length} ${esc(L("groups for review only", "grup yalnız inceleme için"))}</span>` : ""}
+          ${pageNav}
         </div>
-
-        ${allGroups.slice(0, 60).map((g, gi) => `
+        ${!groups.length ? `<p>${esc(L("No matches found.", "Eşleşme bulunamadı."))}</p>` : ""}
+        ${groups.map((g, gi) => `
           <div class="card dedupe-group" style="padding:14px 18px">
             <div class="row-inline" style="justify-content:space-between;margin-bottom:10px">
-              <div class="row-inline" style="gap:8px">
-                <span class="intel-pill ${g.kind === "exact" ? "is-ok" : ""}">${esc(g.kind === "exact" ? L("EXACT 100%", "BİREBİR %100") : `${L("SIMILAR", "BENZER")} ~${g.similarity_pct}%`)}</span>
-                <span class="muted-text" style="font-size:0.8889rem">${g.files.length} ${esc(L("files", "dosya"))} · ${fmtBytes(g.wasted_bytes)} ${esc(L("extra", "fazla"))}</span>
-              </div>
-              <span class="mono muted-text" style="font-size:0.7778rem">#${esc(g.signature)}</span>
+              <strong>${esc(g.kind === "exact" ? L("Identical files", "Birebir kopyalar") : L("Similar images · Review only", "Benzer görseller · Yalnız inceleme"))}</strong>
+              <span class="muted-text">${g.count} ${esc(L("files", "dosya"))}</span>
             </div>
             <div class="dedupe-list">
               ${g.files.map((f, fi) => {
                 const checked = d.selected.has(f.path);
-                const tUrl = f.is_image ? thumbUrl(f.path, 160) : "";
+                // Thumbnail generation decodes the full source. Avoid allocating hundreds
+                // of MiB per large texture, and share a single URL for identical bytes.
+                const source = g.kind === "exact" ? g.files[0] : f;
+                const pixels = source.width * source.height;
+                const tUrl = f.is_image && pixels > 0 && pixels <= 32000000 ? thumbUrl(source.path, 160) : "";
                 const dim = f.width && f.height ? ` · ${f.width}×${f.height}` : "";
                 return `
                   <div class="dedupe-row ${checked ? "is-sel" : ""}" data-dd-gi="${gi}" data-dd-fi="${fi}">
-                    <input type="checkbox" class="dd-chk" data-dd-path="${esc(f.path)}" ${checked ? "checked" : ""} />
+                    ${fi > 0 && g.kind === "exact" ? `<input type="checkbox" class="dd-chk" aria-label="${esc(f.name)}" data-dd-path="${esc(f.path)}" ${checked ? "checked" : ""} />` : ""}
+
                     ${tUrl ? `<img class="dedupe-thumb" src="${esc(tUrl)}" loading="lazy" alt="" />` : `<div class="dedupe-thumb is-empty">${iconSpan(f.is_image ? "image" : "film", "sm")}</div>`}
                     <div class="dedupe-meta">
                       <div class="row-inline" style="gap:6px">
                         <strong style="font-size:0.9259rem">${esc(f.name)}</strong>
-                        ${fi === 0 ? `<span class="dedupe-keep">${esc(L("Keep", "Sakla"))}</span>` : ""}
+                        ${fi === 0 && g.kind === "exact" ? `<span class="dedupe-keep">${esc(L("Keep", "Sakla"))}</span>` : ""}
                       </div>
                       <span class="mono muted-text" style="font-size:0.8rem">${esc(f.rel_dir || ".")} · ${fmtBytes(f.size)}${esc(dim)}</span>
                     </div>
@@ -216,76 +244,74 @@ export function renderDedupe(ws) {
 
   document.getElementById("dd-pick").addEventListener("click", async () => {
     const dir = await pickFolder({ title: L("Pick a folder to scan", "Taranacak klasörü seç") });
-    if (dir) { d.folder = dir; d.result = null; d.selected.clear(); d.lastTrash = null; sounds.drop(); hooks.renderPage(); }
+    if (dir) { d.folder = dir; clearDedupe(d); sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("dd-scope").addEventListener("change", (e) => { d.scope = e.target.value; });
-  document.getElementById("dd-min").addEventListener("change", (e) => { d.minKb = Number(e.target.value) || 0; });
-  document.getElementById("dd-sim").addEventListener("click", () => { d.includeSimilar = !d.includeSimilar; sounds.toggle(d.includeSimilar); hooks.renderPage(); });
-  document.getElementById("dd-ham")?.addEventListener("input", (e) => {
-    d.maxHamming = Number(e.target.value);
-    const v = document.getElementById("dd-ham-v");
-    if (v) v.textContent = `≥ ${Math.round(((64 - d.maxHamming) * 100) / 64)}%`;
+  const reset = () => { clearDedupe(d); refresh(); };
+  document.getElementById("dd-clear")?.addEventListener("click", reset);
+  document.getElementById("dd-scope").onchange = e => { d.scope = e.target.value; reset(); };
+  document.getElementById("dd-min").onchange = e => { d.minKb = Number(e.target.value); reset(); };
+  document.getElementById("dd-sim").onclick = () => { d.includeSimilar = !d.includeSimilar; reset(); };
+  ws.querySelectorAll("[data-dd-step]").forEach(b => b.onclick = () => {
+    d.selected.clear();
+    d.page += Number(b.dataset.ddStep);
+    refresh();
   });
-
-  const runScan = async () => {
+  document.getElementById("dd-cancel")?.addEventListener("click", async () => {
+    d.stopping = true;
+    refresh();
+    try { await invoke("cancel_job", { jobId: d.jobId }); }
+    catch (error) { showToast(String(error)); }
+  });
+  document.getElementById("dd-scan")?.addEventListener("click", async () => {
     if (!d.folder && isTauri()) {
       shakeError(document.getElementById("dd-pick"));
       showToast(L("Pick a folder first.", "Önce bir klasör seç."));
       return;
     }
-    d.scanning = true; d.lastTrash = null; d.selected.clear();
-    hooks.renderPage();
+    clearDedupe(d);
+    d.scanning = true;
+    d.jobId = "dedupe_" + Date.now();
+    refresh();
     try {
-      const res = await invoke("cmd_dedupe_scan", {
-        req: {
-          folder: d.folder || "C:\\Demo",
-          scope: d.scope,
-          min_bytes: d.minKb * 1024,
-          include_similar: d.includeSimilar,
-          max_hamming: d.maxHamming,
-        },
-      });
-      d.result = res;
-      sounds.done?.();
+      const result = await invoke("cmd_dedupe_scan", { jobId: d.jobId, req: {
+        folder: d.folder || "Demo", scope: d.scope, min_bytes: d.minKb * 1024,
+        include_similar: d.includeSimilar, max_hamming: d.maxHamming,
+      }});
+      if (!d.stopping) d.result = result;
     } catch (err) {
-      showToast(String(err));
+      if (!d.stopping) showToast(String(err));
     } finally {
-      d.scanning = false;
-      if (state.activePage === "dedupe") hooks.renderPage();
+      d.scanning = d.stopping = false;
+      d.jobId = null;
+      refresh();
     }
-  };
-  document.getElementById("dd-scan").addEventListener("click", runScan);
-
+  });
   document.getElementById("dd-auto")?.addEventListener("click", () => {
     d.selected.clear();
-    for (const g of allGroups) {
-      for (let i = 1; i < g.files.length; i++) d.selected.add(g.files[i].path);
-    }
-    sounds.click();
-    hooks.renderPage();
+    if (!selCount) for (const item of available) d.selected.add(item.path);
+    refresh();
   });
-
   document.getElementById("dd-trash")?.addEventListener("click", async () => {
-    const list = Array.from(d.selected);
-    if (!list.length) return;
+    if (!copies.length || busy) return;
+    const ok = await showConfirmDialog({
+      title: L(`Recycle ${selCount} exact copies?`, `${selCount} birebir kopya çöpe taşınsın mı?`),
+      message: L("Check the file paths. A project may still reference a copy. Changed files will be skipped.", "Dosya yollarını kontrol et. Projen bu kopyaları kullanıyor olabilir. Değişmiş dosyalar atlanır.") +
+        "\n\n" + copies.map(f => f.path).join("\n"),
+      confirmText: L("Move to Recycle Bin", "Çöpe taşı"), danger: true,
+    });
+    if (!ok || d.result !== r || d.recycling) return;
+    d.recycling = true;
+    refresh();
     try {
-      const tr = await invoke("cmd_trash_files", { paths: list });
-      d.lastTrash = tr;
-      const gone = new Set(list);
-      if (d.result) {
-        const prune = (arr) => arr
-          .map((g) => ({ ...g, files: g.files.filter((f) => !gone.has(f.path)) }))
-          .filter((g) => g.files.length >= 2);
-        d.result.exact_groups = prune(d.result.exact_groups);
-        d.result.similar_groups = prune(d.result.similar_groups);
-        d.result.total_wasted_bytes = [...d.result.exact_groups, ...d.result.similar_groups]
-          .reduce((a, g) => a + g.files.slice(1).reduce((s, f) => s + f.size, 0), 0);
-      }
-      d.selected.clear();
-      sounds.done?.();
-      hooks.renderPage();
+      const summary = await invoke("cmd_trash_files", { copies });
+      clearDedupe(d);
+      d.lastTrash = summary;
     } catch (err) {
+      clearDedupe(d);
       showToast(String(err));
+    } finally {
+      d.recycling = false;
+      refresh();
     }
   });
 
@@ -644,7 +670,7 @@ export function renderLut(ws) {
     sounds.drop();
     hooks.renderPage();
   });
-  document.getElementById("lut-clr")?.addEventListener("click", () => { lt.file = null; hooks.renderPage(); });
+  bindJobInput("lut", "lut-clr", lt, () => { lt.file = null; });
   document.getElementById("lut-fmt")?.addEventListener("change", (e) => { lt.format = e.target.value; });
 
   ws.querySelectorAll("[data-lp]").forEach((btn) => {

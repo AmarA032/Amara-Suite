@@ -6,7 +6,7 @@
 import { copyTextSafe, invoke, isTauri, pickFiles, pickFolder, saveFileDialog } from "../ipc.js";
 import { shakeError, sounds } from "../feel.js";
 import {
-  IMG_EXTS,
+  BATCH_IMAGE_EXTS as IMG_EXTS,
   advDetailsHtml,
   bindJobFooter,
   bindPresetMenu,
@@ -43,6 +43,7 @@ export function addImagesToBatch(paths) {
 export function renderImages(ws) {
   const im = state.images;
   const slot = state.jobs.images;
+  const supportsExif = ["jpg", "png", "webp", "same"].includes(im.format);
   const isLosslessPng = im.format === "png";
   const compLabel = im.compression >= 9 ? tOr("img.o.level_max", "maximum") : im.compression <= 2 ? tOr("img.lvl_fast", "fast") : tOr("img.lvl_n", "level {n}", { n: im.compression });
 
@@ -54,7 +55,7 @@ export function renderImages(ws) {
         id: "im-drop",
         demo: "images",
         multiple: true,
-        exts: "PNG, JPG, JPEG, WEBP, GIF +8",
+        exts: "PNG, JPG, JPEG, WEBP, GIF +4",
         pickFolderId: "im-pick-dir",
         slim: im.files.length > 0,
       })}
@@ -66,6 +67,7 @@ export function renderImages(ws) {
             <div class="row-inline" style="justify-content:space-between;margin-bottom:8px">
               <span style="font-weight:500;font-size:0.963rem">${esc(tOr("img.queued", "{n} images queued", { n: im.files.length }))}</span>
               <div class="row-inline" style="gap:8px">
+                <button type="button" class="btn-ghost" id="im-pick-dir">${esc(t("drop.pick_folder"))}</button>
                 <button type="button" class="btn-ghost" id="im-add-more" style="font-size:0.8889rem">${esc(tOr("img.add_more", "+ Add more"))}</button>
                 <button type="button" class="btn-ghost" id="im-clr-all" style="font-size:0.8889rem">${esc(t("common.clear"))}</button>
               </div>
@@ -118,7 +120,7 @@ export function renderImages(ws) {
         <h2 class="section-title" style="font-size:0.9926rem;margin:2px 0 14px">${esc(tOr("img.settings", "Format settings"))}</h2>
 
         <div class="form-grid-2" style="margin-bottom:18px;align-items:end">
-          <div>
+          <div ${["jpg", "png", "same"].includes(im.format) ? "" : "hidden"}>
             <span class="field-label">${esc(isLosslessPng ? tOr("img.o.compression", "Compression") : tOr("img.o.quality", "Quality"))}</span>
             <div class="row-inline" style="gap:14px;padding-bottom:6px">
               ${
@@ -139,7 +141,7 @@ export function renderImages(ws) {
           </div>
         </div>
 
-        ${toggleRowHtml("im-exif", tOr("img.keep_exif", "Keep EXIF (camera, date, location)"), im.keepExif)}
+        ${supportsExif ? toggleRowHtml("im-exif", t("img.keep_exif"), im.keepExif) : ""}
 
         ${advDetailsHtml(
           `${tOr("enc.rotate", "Rotate")} / ${tOr("enc.hflip", "Flip")}`,
@@ -180,7 +182,11 @@ export function renderImages(ws) {
     e.stopPropagation();
     const dir = await pickFolder({ title: t("drop.pick_folder") });
     if (!dir) { if (!isTauri()) showToast("Desktop folder picker active in native Tauri app."); return; }
-    showToast(`Selected folder: ${dir}`);
+    try {
+      const paths = await invoke("list_image_files", { dir });
+      if (!paths?.length) { showToast(t("drop.folder_empty")); return; }
+      addImagesToBatch(paths);
+    } catch (err) { showToast(String(err)); }
   });
   document.getElementById("im-add-more")?.addEventListener("click", browse);
   document.getElementById("im-clr-all")?.addEventListener("click", () => { im.files = []; hooks.renderPage(); });
@@ -205,7 +211,7 @@ export function renderImages(ws) {
     document.getElementById("im-qualv").textContent = `${im.quality}%`;
   });
   document.getElementById("im-col").addEventListener("change", (e) => { im.grayscale = e.target.value === "gray"; });
-  document.getElementById("im-exif").addEventListener("click", () => { im.keepExif = !im.keepExif; sounds.toggle(im.keepExif); hooks.renderPage(); });
+  document.getElementById("im-exif")?.addEventListener("click", () => { im.keepExif = !im.keepExif; sounds.toggle(im.keepExif); hooks.renderPage(); });
   document.getElementById("im-rot")?.addEventListener("change", (e) => { im.rotate = Number(e.target.value); });
   document.getElementById("im-fh")?.addEventListener("click", () => { im.flipH = !im.flipH; sounds.toggle(im.flipH); hooks.renderPage(); });
   document.getElementById("im-fv")?.addEventListener("click", () => { im.flipV = !im.flipV; sounds.toggle(im.flipV); hooks.renderPage(); });
@@ -218,6 +224,8 @@ export function renderImages(ws) {
         paths: [...im.files],
         format: im.format,
         quality: im.quality,
+        compression: im.compression,
+        keep_exif: Boolean(im.keepExif && supportsExif),
         resize_mode: im.resizeMode,
         resize_value: im.resizeValue,
         rotate: im.rotate,
@@ -229,7 +237,7 @@ export function renderImages(ws) {
     }));
   });
 
-  bindPresetMenu(ws, "images", () => ({ format: im.format, quality: im.quality, resizeMode: im.resizeMode, resizeValue: im.resizeValue, grayscale: im.grayscale }), (x) => Object.assign(im, x));
+  bindPresetMenu(ws, "images", () => ({ format: im.format, quality: im.quality, compression: im.compression, resizeMode: im.resizeMode, resizeValue: im.resizeValue, grayscale: im.grayscale }), (x) => Object.assign(im, x));
   bindJobFooter(ws, "images");
 }
 

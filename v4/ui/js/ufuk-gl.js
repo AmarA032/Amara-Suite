@@ -1,3 +1,4 @@
+import { requestEffectFrame, cancelEffectFrame } from "./effect-frames.js";
 /**
  * Literal WebGL2 port of `amara/widgets/ufuk.py` GLSL fragment shader (lines 622–828).
  * Preserves the exact sphere / planet / wave SDF, Follower cursor inertia + heat swell,
@@ -352,18 +353,29 @@ export class UfukEngine {
       amp: 0.07 + rnd() * 0.16,
     }));
 
+    this.enabled = false;
     this.gl = null;
     this.program = null;
     this.u = {};
     this.raf = 0;
     this.lastTs = 0;
+    this._glAttempted = false;
+    this._eventsBound = false;
+    this.canvas.hidden = true;
+    this.canvas.style.display = "none";
 
-    this._initGL();
+    // Lazy WebGL2: never create a context or compile the 300-line GLSL shader until Ufuk is actually enabled!
     this._optical = { cx: 640, cy: 900, r: 500, shape: 0, theta: -Math.PI * 0.5, heat: 0.35, boost: 0, audio: 0 };
-    this._bindEvents();
-    this.resize();
-    this.renderFrame(0.016);
-    this.start();
+  }
+
+  _ensureGL() {
+    if (this._glAttempted) return;
+    this._glAttempted = true;
+    this._initGL();
+    if (!this._eventsBound) {
+      this._eventsBound = true;
+      this._bindEvents();
+    }
   }
 
   _compile(type, src) {
@@ -429,7 +441,6 @@ export class UfukEngine {
   }
 
   _bindEvents() {
-    window.addEventListener("resize", () => this.resize(), { passive: true });
     window.addEventListener("pointermove", (e) => {
       this.cursorInside = true;
       this.mouseX = e.clientX;
@@ -445,17 +456,6 @@ export class UfukEngine {
   }
 
   configure({ enabled, shape, glassBox, calm, rtl, sidebarWidth, visualizer, vizSensitivity }) {
-    if (enabled !== undefined) {
-      this.enabled = Boolean(enabled);
-      this.canvas.hidden = !this.enabled;
-      this.canvas.style.display = this.enabled ? "block" : "none";
-      if (this.enabled) {
-        this.renderFrame(0.016);
-        this.start();
-      } else {
-        this.stop();
-      }
-    }
     if (shape && shape !== this.shape) {
       this.shape = shape;
       const w = window.innerWidth || 1240;
@@ -470,6 +470,18 @@ export class UfukEngine {
       if (!this.visualizer) this.clearSystemAudio();
     }
     if (vizSensitivity !== undefined) this.vizSensitivity = Math.max(0, Math.min(100, Number(vizSensitivity) || 0));
+    if (enabled !== undefined) {
+      this.enabled = Boolean(enabled);
+      this.canvas.hidden = !this.enabled;
+      this.canvas.style.display = this.enabled ? "block" : "none";
+      if (this.enabled) {
+        this._ensureGL();
+        this.renderFrame(0.016);
+        this.start();
+      } else {
+        this.stop();
+      }
+    }
   }
 
   /** Feed a 24-band WASAPI loopback frame emitted by Rust `audio_tap.rs`. */
@@ -658,6 +670,7 @@ export class UfukEngine {
     this._onRevealed = onRevealed;
     this._glassReveal = 0.0;
     this._glassRevealGoal = 0.0;
+    this._ensureGL();
     this.renderFrame(0.001);
     this.start();
   }
@@ -717,24 +730,28 @@ export class UfukEngine {
     return { cx, cy: h * 1.06, r: h * 0.56 };
   }
 
-  resize() {
+  _syncDrawingBuffer() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
+    if (w === this.w && h === this.h && dpr === this.dpr) return;
     this.w = w;
     this.h = h;
     this.dpr = dpr;
-    this.canvas.width = Math.round(w * dpr);
-    this.canvas.height = Math.round(h * dpr);
-    if (this.gl) {
-      this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    }
+    const width = Math.round(w * dpr);
+    const height = Math.round(h * dpr);
+    if (this.canvas.width !== width) this.canvas.width = width;
+    if (this.canvas.height !== height) this.canvas.height = height;
+    this.gl.viewport(0, 0, this.gl.drawingBufferWidth, this.gl.drawingBufferHeight);
   }
 
   renderFrame(dt) {
     const gl = this.gl;
     if (!gl || !this.enabled) return;
 
+    // Changing either canvas dimension clears WebGL. Keep the old image scaled
+    // by CSS until the next effect frame can resize and draw in one paint.
+    this._syncDrawingBuffer();
     const w = this.w;
     const h = this.h;
     const dpr = this.dpr;
@@ -985,14 +1002,14 @@ export class UfukEngine {
       const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTs) / 1000));
       this.lastTs = now;
       this.renderFrame(dt);
-      this.raf = requestAnimationFrame(tick);
+      this.raf = requestEffectFrame(tick);
     };
-    this.raf = requestAnimationFrame(tick);
+    this.raf = requestEffectFrame(tick);
   }
 
   stop() {
     if (this.raf) {
-      cancelAnimationFrame(this.raf);
+      cancelEffectFrame(this.raf);
       this.raf = 0;
     }
   }

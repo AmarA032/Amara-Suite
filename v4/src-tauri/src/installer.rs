@@ -145,6 +145,9 @@ pub struct DepCheckRequest {
     #[serde(default)]
     #[allow(dead_code)]
     pub use_gpu: bool,
+    /// When true, include components even if already installed (e.g. explicit `Update yt-dlp`).
+    #[serde(default)]
+    pub force: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -300,6 +303,21 @@ pub fn describe_component(id: &str, optional: bool) -> Option<MissingComponent> 
             install_dir: clean_win_path(&root.join("whisper").join("cpu")),
             optional,
         }),
+        #[cfg(target_os = "windows")]
+        "whisper_cublas" => {
+            let dir = crate::cublas::directory();
+            let files = crate::cublas::missing(&dir);
+            if files.is_empty() { return None; }
+            Some(MissingComponent {
+                id: id.into(), kind: "runtime".into(),
+                name: "NVIDIA cuBLAS 11.8 (Whisper)".into(),
+                detail: "GPU acceleration for Whisper".into(),
+                files_note: files.iter().map(|lib| lib.name).collect::<Vec<_>>().join(", "),
+                size_bytes: files.iter().map(|lib| lib.compressed).sum(),
+                approx: true, source_host: host_of(crate::cublas::URL),
+                install_dir: clean_win_path(&dir), optional,
+            })
+        }
         "whisper_cuda" => Some(MissingComponent {
             id: "whisper_cuda".into(),
             kind: "tool".into(),
@@ -372,6 +390,8 @@ pub fn is_component_installed(id: &str, custom_ff: &str) -> bool {
         "deno" => find_deno().is_some(),
         "rife" => find_rife().is_some(),
         "whisper_cpu" => find_whisper_cli(false).is_some(),
+        #[cfg(target_os = "windows")]
+        "whisper_cublas" => crate::cublas::missing(&crate::cublas::directory()).is_empty(),
         "whisper_cuda" => find_whisper_cli(true).map(|(k, _)| k == "cuda").unwrap_or(false),
         "ort" => find_ort_dll().is_some(),
         other => find_model_by_id(other).is_some(),
@@ -468,6 +488,8 @@ pub fn required_ids_for(req: &DepCheckRequest) -> Vec<(String, bool)> {
             push("ort", false);
             let mid = match req.model.as_str() {
                 "up_anime_video" => "up_anime_video",
+                "up_span2" => "up_span2",
+                "up_x2plus" => "up_x2plus",
                 "up_x4plus" => "up_x4plus",
                 "up_anime_6b" => "up_anime_6b",
                 _ => "up_general",
@@ -557,11 +579,24 @@ pub fn required_ids_for(req: &DepCheckRequest) -> Vec<(String, bool)> {
     out
 }
 
-/// Return only the components that are NOT yet installed locally for the given request.
+#[cfg(target_os = "windows")]
+fn with_cuda_runtime(mut ids: Vec<(String, bool)>, req: &DepCheckRequest, cuda_installed: bool) -> Vec<(String, bool)> {
+    let requested = ids.iter().any(|(id, _)| id == "whisper_cuda");
+    let auto = req.tool == "subtitles" && req.use_gpu && cuda_installed && req.explicit_ids.is_empty();
+    if (requested || auto) && !ids.iter().any(|(id, _)| id == "whisper_cublas") {
+        ids.push(("whisper_cublas".into(), !requested));
+    }
+    ids
+}
+
+/// Return only the components that are NOT yet installed locally for the given request
+/// (or all requested components when `req.force` is true, e.g. explicit `Update yt-dlp`).
 pub fn check_missing_deps(req: &DepCheckRequest, custom_ff: &str) -> Vec<MissingComponent> {
-    required_ids_for(req)
-        .into_iter()
-        .filter(|(id, _)| !is_component_installed(id, custom_ff))
+    let ids = required_ids_for(req);
+    #[cfg(target_os = "windows")]
+    let ids = with_cuda_runtime(ids, req, req.tool == "subtitles" && req.use_gpu && is_component_installed("whisper_cuda", custom_ff));
+    ids.into_iter()
+        .filter(|(id, _)| req.force || !is_component_installed(id, custom_ff))
         .filter_map(|(id, opt)| describe_component(&id, opt))
         .collect()
 }
@@ -591,6 +626,8 @@ pub fn filter_zip_entry(kind: &str, raw_name: &str) -> Option<PathBuf> {
     }
 
     match kind {
+        #[cfg(target_os = "windows")]
+        "whisper_cublas" | "cublas64_11.dll" | "cublasLt64_11.dll" => crate::cublas::zip_entry(kind, &norm),
         "ffmpeg" => {
             if matches!(base_lower.as_str(), "ffmpeg.exe" | "ffprobe.exe") {
                 Some(PathBuf::from(base_lower))
@@ -1030,8 +1067,9 @@ async fn curl_download_file(
     );
 
     let mut cmd = AsyncCommand::new(curl_bin());
+    cmd.args(crate::ai_engine::download_range_args(comp_id));
     cmd.args([
-        "-L", "--fail", "--retry", "3", "-C", "-",
+        "-sS", "-L", "--fail", "--retry", "3",
         "--connect-timeout", "15",
         "-A", "AmaraSuite/4.0",
         "-o", &clean_win_path(dest_part),
@@ -1315,15 +1353,17 @@ async fn install_zip_minimal(
 
 // ========================================================================= Public Install Entrypoint
 
-/// Install a SINGLE user-approved component into `%APPDATA%\AmaraSuite\...` with live `"install-progress"` events.
+/// Install (or force-update when `force == true`) a SINGLE user-approved component into
+/// `%APPDATA%\AmaraSuite\...` with live `"install-progress"` events.
 pub async fn install_component(
     app: AppHandle,
     job_id: String,
     comp_id: String,
     custom_ff: String,
+    force: bool,
     cancel: Arc<AtomicBool>,
 ) -> Result<String, String> {
-    if is_component_installed(&comp_id, &custom_ff) {
+    if !force && is_component_installed(&comp_id, &custom_ff) {
         emit_install(
             &app,
             InstallProgressEvent {
@@ -1366,17 +1406,32 @@ pub async fn install_component(
             let dir = root.join("bin");
             let bin_name = if cfg!(target_os = "windows") { "yt-dlp.exe" } else { "yt-dlp" };
             let dest = dir.join(bin_name);
-            let part = dir.join(format!("{bin_name}.part"));
+            // The latest URL is mutable. Never append old bytes or remove a working
+            // installation until the complete replacement matches the release digest.
+            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let stage = tempfile::tempdir_in(&dir).map_err(|e| e.to_string())?;
+            let part = stage.path().join(bin_name);
+            let sums = stage.path().join("SHA2-256SUMS");
             curl_download_file(
                 &app, &job_id, "ytdlp", YTDLP_URL, &part,
-                YTDLP_APPROX_BYTES, 0.0, 96.0, &format!("Downloading {bin_name}…"), &cancel,
-            )
-            .await?;
-            if dest.exists() {
-                let _ = fs::remove_file(&dest);
+                YTDLP_APPROX_BYTES, 0.0, 94.0, &format!("Downloading {bin_name}…"), &cancel,
+            ).await?;
+            let sums_url = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS";
+            curl_download_file(&app, &job_id, "ytdlp", sums_url, &sums,
+                0, 94.0, 5.0, "Verifying yt-dlp…", &cancel).await?;
+            let manifest = fs::read_to_string(sums).map_err(|e| e.to_string())?;
+            let filename = YTDLP_URL.rsplit('/').next().unwrap_or_default();
+            let digest = manifest.lines().find_map(|line| {
+                let mut fields = line.split_whitespace();
+                let hash = fields.next()?;
+                (fields.next()? == filename).then_some(hash)
+            }).ok_or("Missing yt-dlp checksum")?;
+            if !verify_sha256(&part, digest)? {
+                return Err("yt-dlp checksum mismatch. Please retry the update.".into());
             }
+            if cancel.load(Ordering::Relaxed) { return Err("CANCELLED".into()); }
+            make_executable(&part);
             fs::rename(&part, &dest).map_err(|e| e.to_string())?;
-            make_executable(&dest);
             dest
         }
 
@@ -1472,6 +1527,27 @@ pub async fn install_component(
                 }
                 exe
             }
+        }
+
+        #[cfg(target_os = "windows")]
+        "whisper_cublas" => {
+            let dir = crate::cublas::directory();
+            let files = crate::cublas::missing(&dir);
+            if !files.is_empty() {
+                fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                let stage = tempfile::tempdir_in(&dir).map_err(|e| e.to_string())?;
+                install_zip_minimal(
+                    &app, &job_id, &comp_id, crate::cublas::filter_kind(&files),
+                    crate::cublas::URL, stage.path(), files.iter().map(|lib| lib.compressed).sum(),
+                    0.0, 96.0, "NVIDIA cuBLAS", &cancel,
+                ).await?;
+                let dest = dir.clone();
+                let flag = cancel.clone();
+                tokio::task::spawn_blocking(move || {
+                    crate::cublas::publish(stage.path(), &dest, &files, &flag)
+                }).await.map_err(|e| e.to_string())??;
+            }
+            dir
         }
 
         "whisper_cuda" => {
@@ -1636,8 +1712,7 @@ pub async fn install_component(
                 },
             );
             let part_c = part.clone();
-            let sha = spec.sha256;
-            let ok = tokio::task::spawn_blocking(move || verify_sha256(&part_c, sha))
+            let ok = tokio::task::spawn_blocking(move || crate::ai_engine::verify_model_part(&part_c, spec))
                 .await
                 .map_err(|e| e.to_string())??;
             if !ok {
@@ -1673,6 +1748,23 @@ pub async fn install_component(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn cuda_consent_paths() {
+        for (tool, gpu, installed, expected) in [
+            ("whisper_cuda", false, false, Some(false)),
+            ("whisper_cuda", false, true, Some(false)),
+            ("subtitles", true, true, Some(true)),
+            ("subtitles", false, true, None),
+            ("subtitles", true, false, None),
+            ("convert", true, true, None),
+        ] {
+            let req = DepCheckRequest { tool: tool.into(), use_gpu: gpu, ..Default::default() };
+            let ids = with_cuda_runtime(required_ids_for(&req), &req, installed);
+            assert_eq!(ids.iter().find(|(id, _)| id == "whisper_cublas").map(|i| i.1), expected);
+        }
+    }
 
     #[test]
     fn zip_filters_keep_only_minimal_files() {
@@ -1781,6 +1873,13 @@ mod tests {
                 ("up_general_wdn".into(), false),
             ]
         );
+
+        for model in ["up_span2", "up_x2plus"] {
+            let req = DepCheckRequest {
+                tool: "upscale".into(), is_image: true, model: model.into(), ..Default::default()
+            };
+            assert_eq!(required_ids_for(&req), vec![("ort".into(), false), (model.into(), false)]);
+        }
 
         // Upscaler general with denoise 1.0 skips up_general_wdn
         let up_sharp = DepCheckRequest {

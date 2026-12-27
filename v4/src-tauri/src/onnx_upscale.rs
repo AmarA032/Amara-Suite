@@ -1,4 +1,4 @@
-//! 100% Pure Rust Real-ESRGAN Upscaler (`amara/upscale.py` exact port, ZERO PyTorch, ZERO Python!):
+//! Native Real-ESRGAN and SPAN upscaler for photos and video.
 //! - Opens official SHA-256 verified Real-ESRGAN `.pth` ZIP files with a strict, sandboxed pickle
 //!   opcode reader (allowlists ONLY `collections.OrderedDict`, `torch.*Storage`, `_rebuild_tensor*`
 //!   — zero arbitrary code execution!).
@@ -6,16 +6,15 @@
 //! - Builds `SRVGGNetCompact` (32/16 conv + PReLU + PixelShuffle + nearest skip) and `RRDBNet`
 //!   (23/6 RRDB blocks + two 2× nearest upsamples) directly in memory as ONNX opset 17 protobuf bytes
 //!   with uint8 NHWC input/output (`Cast`/`Transpose`/`AveragePool` downscale right on GPU!).
-//! - Runs whole-frame when memory permits, falling back cleanly to overlapped equal-split tiles
-//!   (`PRE = 10`, `OVERLAP = 16`) for both images and streaming FFmpeg videos!
+//! - Runs whole-frame when memory permits, else in equal overlapped tiles (`PRE`, `OVERLAP`), with the
+//!   session built for exactly that size. Video tiles whose pixels did not change keep their result.
 
 use crate::ai_engine::require_model_file;
 use crate::compress::{unique_output_path, JobProgressEvent};
 use crate::ffmpeg::{clean_win_path, ext_lower, find_ffmpeg, probe_media, quiet_cmd};
 use crate::media_jobs::{emit_log, emit_progress, MediaJobResult};
-use crate::onnx_rt::{require_ort_dll, with_memory_session};
+use crate::onnx_rt::{require_ort_dll, HeldSession};
 use image::{ImageBuffer, ImageFormat, RgbImage};
-use ort::session::Session;
 use ort::value::TensorRef;
 use std::collections::HashMap;
 use std::fs;
@@ -628,7 +627,7 @@ impl OnnxGraph {
         self.op(
             "Conv",
             &[x, &wn, &bn],
-            &[("kernel_shape", AttrVal::Ints(&[kh, kw])), ("pads", AttrVal::Ints(&[1, 1, 1, 1]))],
+            &[("kernel_shape", AttrVal::Ints(&[kh, kw])), ("pads", AttrVal::Ints(&[kh / 2, kw / 2, kh / 2, kw / 2]))],
             "t",
         )
     }
@@ -708,6 +707,21 @@ fn get_t<'a>(p: &'a HashMap<String, TensorData>, k: &str) -> Result<&'a TensorDa
     p.get(k).ok_or_else(|| format!("Missing Real-ESRGAN weight tensor: {k}"))
 }
 
+/// `AveragePool(2)` after a 4x pixel shuffle, done on the weights: the last convolution then makes
+/// the 12 channels of a 2x picture instead of the 48 of a 4x one, and the result is the same.
+fn halve_shuffle(t: &TensorData) -> TensorData {
+    let per = t.data.len() / 48;
+    let mut data = vec![0f32; 12 * per];
+    for (ch, src) in t.data.chunks_exact(per).enumerate() {
+        let (rgb, y, x) = (ch / 16, ch / 4 % 4, ch % 4);
+        let dst = (rgb * 4 + y / 2 * 2 + x / 2) * per;
+        for (d, v) in data[dst..dst + per].iter_mut().zip(src) { *d += v / 4.0; }
+    }
+    let mut shape = t.shape.clone();
+    shape[0] = 12;
+    TensorData { shape, data }
+}
+
 pub fn build_srvgg_onnx(p: &HashMap<String, TensorData>, num_conv: usize, down: i64) -> Result<Vec<u8>, String> {
     let mut g = OnnxGraph::new();
     let x = g.prologue();
@@ -723,9 +737,11 @@ pub fn build_srvgg_onnx(p: &HashMap<String, TensorData>, num_conv: usize, down: 
         h = g.op("PRelu", &[&h, &sn], &[], "t");
     }
     let last_k = 2 + 2 * num_conv;
-    h = g.conv(&h, get_t(p, &format!("body.{last_k}.weight"))?, get_t(p, &format!("body.{last_k}.bias"))?);
-    h = g.op("DepthToSpace", &[&h], &[("blocksize", AttrVal::Int(4)), ("mode", AttrVal::Str("CRD"))], "t");
-    let sc = g.const_f32(&[4], &[1.0, 1.0, 4.0, 4.0], "sc");
+    let (w, b) = (get_t(p, &format!("body.{last_k}.weight"))?, get_t(p, &format!("body.{last_k}.bias"))?);
+    let up = if down == 2 { 2 } else { 4 };
+    h = if up == 2 { g.conv(&h, &halve_shuffle(w), &halve_shuffle(b)) } else { g.conv(&h, w, b) };
+    h = g.op("DepthToSpace", &[&h], &[("blocksize", AttrVal::Int(up)), ("mode", AttrVal::Str("CRD"))], "t");
+    let sc = g.const_f32(&[4], &[1.0, 1.0, up as f32, up as f32], "sc");
     let base = g.op(
         "Resize",
         &[&x, "", &sc],
@@ -737,7 +753,81 @@ pub fn build_srvgg_onnx(p: &HashMap<String, TensorData>, num_conv: usize, down: 
         "t",
     );
     let sum = g.op("Add", &[&h, &base], &[], "t");
-    let out = g.epilogue(sum, down);
+    let out = g.epilogue(sum, 1);
+    Ok(g.finish(&out))
+}
+
+// Compose the two pointwise convolutions, 3x3 kernel and residual branch
+// from EMA weights. The checkpoint's cached eval_conv predates EMA updates.
+fn span_kernel(p: &HashMap<String, TensorData>, name: &str) -> Result<(TensorData, TensorData), String> {
+    use ndarray::{ArrayView2, Axis};
+    let get = |key: &str| get_t(p, &format!("{name}.{key}"));
+    let n = if name == "conv_1" { 3 } else { 48 };
+    let matrix = |key: &str, rows, cols| {
+        ArrayView2::from_shape((rows, cols), get(key)?.data.as_slice()).map_err(|e| e.to_string())
+    };
+    let a = matrix("conv.0.weight", 2*n, n)?;
+    let b = matrix("conv.1.weight", 96, 2*n*9)?;
+    let c = matrix("conv.2.weight", 48, 96)?;
+    let skip = matrix("sk.weight", 48, n)?;
+    let mut bias = matrix("conv.1.bias", 96, 1)?.to_owned();
+    let ab = matrix("conv.0.bias", 2*n, 1)?;
+    let mut kernel = ndarray::Array3::<f32>::zeros((48, n, 9));
+    for k in 0..9 {
+        let slice = b.slice(ndarray::s![.., k..;9]);
+        bias += &slice.dot(&ab);
+        let mut tap = kernel.index_axis_mut(Axis(2), k);
+        tap.assign(&c.dot(&slice.dot(&a)));
+        if k == 4 { tap += &skip; }
+    }
+    let bias = c.dot(&bias) + matrix("conv.2.bias", 48, 1)? + matrix("sk.bias", 48, 1)?;
+    Ok((TensorData { shape: vec![48, n, 3, 3], data: kernel.into_raw_vec_and_offset().0 },
+        TensorData { shape: vec![48], data: bias.iter().copied().collect() }))
+}
+
+// SPAN ch48, fused at graph construction.
+// Architecture: https://github.com/hongyuanyu/SPAN (Apache-2.0).
+fn build_span_onnx(p: &HashMap<String, TensorData>) -> Result<Vec<u8>, String> {
+    let mut g = OnnxGraph::new();
+    let conv = |g: &mut OnnxGraph, x: &str, name: &str| -> Result<String, String> {
+        if let Some(prefix) = name.strip_suffix(".eval_conv") {
+            let (w, b) = span_kernel(p, prefix)?;
+            return Ok(g.conv(x, &w, &b));
+        }
+        Ok(g.conv(x, get_t(p, &format!("{name}.weight"))?, get_t(p, &format!("{name}.bias"))?))
+    };
+    let input = g.prologue();
+    let mean = g.const_f32(&[1, 3, 1, 1], &[0.4488, 0.4371, 0.4040], "mean");
+    let range = g.const_f32(&[], &[255.0], "range");
+    let half = g.const_f32(&[], &[0.5], "half");
+    let centered = g.op("Sub", &[&input, &mean], &[], "t");
+    let x = g.op("Mul", &[&centered, &range], &[], "t");
+    let first = conv(&mut g, &x, "conv_1.eval_conv")?;
+    let mut h = first.clone();
+    let mut b1 = String::new();
+    let mut skip = String::new();
+    for i in 1..=6 {
+        let mut y = h.clone();
+        for j in 1..=3 {
+            y = conv(&mut g, &y, &format!("block_{i}.c{j}_r.eval_conv"))?;
+            let sig = g.op("Sigmoid", &[&y], &[], "t");
+            if j < 3 {
+                y = g.op("Mul", &[&y, &sig], &[], "t");
+                if i == 6 && j == 1 { skip = y.clone(); }
+            } else {
+                let att = g.op("Sub", &[&sig, &half], &[], "t");
+                let sum = g.op("Add", &[&h, &y], &[], "t");
+                h = g.op("Mul", &[&sum, &att], &[], "t");
+            }
+        }
+        if i == 1 { b1 = h.clone(); }
+    }
+    let last = conv(&mut g, &h, "conv_2.eval_conv")?;
+    let cat = g.op("Concat", &[&first, &last, &b1, &skip], &[("axis", AttrVal::Int(1))], "t");
+    let fused = conv(&mut g, &cat, "conv_cat")?;
+    let pix = conv(&mut g, &fused, "upsampler.0")?;
+    let rgb = g.op("DepthToSpace", &[&pix], &[("blocksize", AttrVal::Int(2)), ("mode", AttrVal::Str("CRD"))], "t");
+    let out = g.epilogue(rgb, 1);
     Ok(g.finish(&out))
 }
 
@@ -747,7 +837,23 @@ pub fn build_rrdb_onnx(p: &HashMap<String, TensorData>, num_block: usize, down: 
     let up2 = g.const_f32(&[4], &[1.0, 1.0, 2.0, 2.0], "sc");
 
     let x0 = g.prologue();
-    let feat0 = g.conv(&x0, get_t(p, "conv_first.weight")?, get_t(p, "conv_first.bias")?);
+    let first = get_t(p, "conv_first.weight")?;
+    let bias = get_t(p, "conv_first.bias")?;
+    let feat0 = if first.shape.get(1) == Some(&12) {
+        // x2plus starts with PixelUnshuffle. ONNX packs offsets before RGB,
+        // PyTorch packs RGB before offsets, so permute the kernels once.
+        let packed = g.op("SpaceToDepth", &[&x0], &[("blocksize", AttrVal::Int(2))], "t");
+        let mut weights = first.clone();
+        for (src, dst) in first.data.chunks_exact(108).zip(weights.data.chunks_exact_mut(108)) {
+            for k in 0..12 {
+                let offset = ((k % 3) * 4 + k / 3) * 9;
+                dst[k * 9..k * 9 + 9].copy_from_slice(&src[offset..offset + 9]);
+            }
+        }
+        g.conv(&packed, &weights, bias)
+    } else {
+        g.conv(&x0, first, bias)
+    };
     let mut body = feat0.clone();
 
     for i in 0..num_block {
@@ -809,141 +915,375 @@ fn reflect_i(i: isize, n: usize) -> usize {
     x as usize
 }
 
-fn pad_reflect_rgb(src: &[u8], w: usize, h: usize, pad: usize) -> (usize, usize, Vec<u8>) {
-    let nw = w + 2 * pad;
-    let nh = h + 2 * pad;
-    let mut out = vec![0u8; nw * nh * 3];
-    for y in 0..nh {
-        let sy = reflect_i(y as isize - pad as isize, h);
-        for x in 0..nw {
-            let sx = reflect_i(x as isize - pad as isize, w);
-            let si = (sy * w + sx) * 3;
-            let di = (y * nw + x) * 3;
-            out[di] = src[si];
-            out[di + 1] = src[si + 1];
-            out[di + 2] = src[si + 2];
-        }
+/// Mirrored border around the picture, and the context a tile needs from its neighbours.
+const PRE: usize = 10;
+const OVERLAP: usize = 24;
+
+/// A rectangle of a picture.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Area { x: usize, y: usize, w: usize, h: usize }
+
+/// `area` of a picture that is `stride` pixels wide, with mirrored edges.
+fn pad_reflect_rgb(src: &[u8], stride: usize, area: Area, pw: usize, ph: usize) -> Vec<u8> {
+    let Area { w, h, .. } = area;
+    let mut out = Vec::with_capacity(pw * ph * 3);
+    for y in 0..ph {
+        let sy = area.y + reflect_i(y as isize - PRE as isize, h);
+        let row = &src[(sy * stride + area.x) * 3..(sy * stride + area.x + w) * 3];
+        let mut mirrored = |xs: std::ops::Range<usize>| for x in xs {
+            let sx = reflect_i(x as isize - PRE as isize, w) * 3;
+            out.extend_from_slice(&row[sx..sx + 3]);
+        };
+        mirrored(0..PRE);
+        out.extend_from_slice(row);
+        let mut mirrored = |xs: std::ops::Range<usize>| for x in xs {
+            let sx = reflect_i(x as isize - PRE as isize, w) * 3;
+            out.extend_from_slice(&row[sx..sx + 3]);
+        };
+        mirrored(PRE + w..pw);
     }
-    (nw, nh, out)
+    out
 }
 
-fn upscale_frame_rgb(
-    sess: &mut Session,
-    in_name: &str,
-    src: &[u8],
+/// One axis of the tile grid: `len` is the padded picture, `tile` the size of every tile, and `spans`
+/// holds where each tile starts and which part (`from..to`) of the picture it contributes.
+#[derive(Debug, Clone, PartialEq)]
+struct Axis { len: usize, tile: usize, spans: Vec<(usize, usize, usize)> }
+
+/// GPUs run these networks up to 15 % faster when tile sides are multiples of 16.
+fn tile_side(size: usize, n: usize) -> usize {
+    let len = size.next_multiple_of(2) + 2 * PRE;
+    (len + (n - 1) * 2 * OVERLAP).div_ceil(n).next_multiple_of(16)
+}
+
+impl Axis {
+    fn new(size: usize, n: usize) -> Self { Self::with_tile(size, n, tile_side(size, n)) }
+
+    /// As many tiles of a given size as it takes.
+    fn covering(size: usize, tile: usize) -> Self {
+        let len = size.next_multiple_of(2) + 2 * PRE;
+        let n = if len <= tile { 1 } else { (len - 2 * OVERLAP).div_ceil(tile.saturating_sub(2 * OVERLAP).max(16)) };
+        Self::with_tile(size, n, tile)
+    }
+
+    fn with_tile(size: usize, n: usize, tile: usize) -> Self {
+        let len = (size.next_multiple_of(2) + 2 * PRE).max(tile);
+        if len == tile { return Self { len, tile, spans: vec![(0, 0, len)] }; }
+        // Even starts for PixelUnshuffle. Neighbours meet in the middle of what they share.
+        let start = |i: usize| i * (len - tile) / (n - 1) & !1;
+        let meet = |i: usize| (start(i - 1) + tile + start(i)) / 2;
+        let spans = (0..n).map(|i| (
+            start(i),
+            if i == 0 { 0 } else { meet(i) },
+            if i == n - 1 { len } else { meet(i + 1) },
+        )).collect();
+        Self { len, tile, spans }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct TilePlan { x: Axis, y: Axis }
+
+impl TilePlan {
+    /// The whole picture when it has at most `whole` pixels, else the split with tiles of at most
+    /// `tile_area` pixels that computes the fewest pixels twice.
+    fn new(w: usize, h: usize, whole: usize, tile_area: usize) -> Self {
+        let (mut nx, mut ny) = (1, 1);
+        if tile_side(w, 1) * tile_side(h, 1) > whole {
+            let most = |size: usize| size.div_ceil(64);
+            (nx, ny) = (1..=most(w)).flat_map(|nx| (1..=most(h)).map(move |ny| (nx, ny)))
+                .filter(|&(nx, ny)| tile_side(w, nx) * tile_side(h, ny) <= tile_area)
+                .min_by_key(|&(nx, ny)| (tile_side(w, nx) * tile_side(h, ny) * nx * ny, nx * ny))
+                .unwrap_or((most(w), most(h)));
+        }
+        Self { x: Axis::new(w, nx), y: Axis::new(h, ny) }
+    }
+
+    fn count(&self) -> usize { self.x.spans.len() * self.y.spans.len() }
+
+    /// Pixels the network computes for one picture.
+    fn work(&self) -> usize { self.x.tile * self.y.tile * self.count() }
+}
+
+/// Black bars: nothing in them is brighter than this. Compression leaves some noise.
+const BAR_LEVEL: u8 = 12;
+
+/// The part of a picture inside its black bars, or `None` for a picture that is all black.
+fn inside_bars(rgb: &[u8], w: usize, h: usize) -> Option<Area> {
+    let lit = |x: usize, y: usize| rgb[(y * w + x) * 3..][..3].iter().any(|&v| v > BAR_LEVEL);
+    let row = |y: &usize| rgb[y * w * 3..(y + 1) * w * 3].iter().any(|&v| v > BAR_LEVEL);
+    let top = (0..h).find(row)?;
+    let bottom = (0..h).rev().find(row)?;
+    let left = (0..w).find(|&x| (top..=bottom).any(|y| lit(x, y)))?;
+    let right = (0..w).rev().find(|&x| (top..=bottom).any(|y| lit(x, y)))?;
+    Some(Area { x: left, y: top, w: right + 1 - left, h: bottom + 1 - top })
+}
+
+/// True when everything around `area` is black.
+fn only_bars_around(rgb: &[u8], w: usize, area: Area) -> bool {
+    rgb.chunks_exact(w * 3).enumerate().all(|(y, row)| {
+        let dark = |part: &[u8]| part.iter().all(|&v| v <= BAR_LEVEL);
+        if y < area.y || y >= area.y + area.h { dark(row) } else { dark(&row[..area.x * 3]) && dark(&row[(area.x + area.w) * 3..]) }
+    })
+}
+
+/// Looks at a few moments of a video for bars that are always there. Gives up when cancelled, or when
+/// the file is slow to seek in.
+fn find_bars(ff: &Path, src: &str, to_rgb: &str, duration: f64, w: usize, h: usize, limits: (usize, usize), cancel: &AtomicBool) -> Option<Area> {
+    const MOMENTS: usize = 8;
+    if duration < 2.0 { return None; }
+    let mut children: Vec<_> = (0..MOMENTS).filter_map(|i| {
+        quiet_cmd(ff).args(["-hide_banner", "-loglevel", "error", "-ss", &format!("{:.2}", duration * (i as f64 + 0.5) / MOMENTS as f64),
+            "-i", src, "-an", "-sn", "-frames:v", "1", "-vf", to_rgb, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
+            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()
+    }).collect();
+    let started = Instant::now();
+    let seen: Vec<Option<Area>> = std::thread::scope(|scope| {
+        let grabs: Vec<_> = children.iter_mut().filter_map(|c| c.stdout.take()).map(|mut pipe| scope.spawn(move || {
+            let mut rgb = Vec::with_capacity(w * h * 3);
+            pipe.read_to_end(&mut rgb).ok()?;
+            if rgb.len() == w * h * 3 { inside_bars(&rgb, w, h) } else { None }
+        })).collect();
+        while !grabs.iter().all(|g| g.is_finished()) {
+            if cancel.load(Ordering::Relaxed) || started.elapsed().as_secs() >= 15 {
+                for c in &mut children { let _ = c.kill(); }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        grabs.into_iter().map(|g| g.join().ok().flatten()).collect()
+    });
+    for c in &mut children { let _ = c.wait(); }
+    if seen.len() < MOMENTS || cancel.load(Ordering::Relaxed) || started.elapsed().as_secs() >= 15 { return None; }
+    area_worth_cropping(&seen, w, h, limits)
+}
+
+/// What was lit in any of the samples, with a small margin, when leaving the rest out saves work.
+fn area_worth_cropping(seen: &[Option<Area>], w: usize, h: usize, limits: (usize, usize)) -> Option<Area> {
+    const MARGIN: usize = 8;
+    // The tiles of this area also have to cover frames that are lit everywhere. Tiny ones would take
+    // hundreds of runs for that, each with more context than picture.
+    const LEAST: usize = 256;
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    for a in seen.iter().flatten() {
+        (x0, y0) = (x0.min(a.x), y0.min(a.y));
+        (x1, y1) = (x1.max(a.x + a.w), y1.max(a.y + a.h));
+    }
+    if x1 <= x0 || y1 <= y0 { return None; }
+    let grow = |from: usize, to: usize, size: usize| {
+        let len = (to - from + 2 * MARGIN).max(LEAST).min(size);
+        let start = ((from + to) / 2).saturating_sub(len / 2).min(size - len) & !1;
+        (start, (start + len).max(to + MARGIN).min(size) - start)
+    };
+    let ((x, aw), (y, ah)) = (grow(x0, x1, w), grow(y0, y1, h));
+    let area = Area { x, y, w: aw, h: ah };
+    let plan = |w, h| TilePlan::new(w, h, limits.0, limits.1).work();
+    (plan(area.w, area.h) * 100 < plan(w, h) * 95).then_some(area)
+}
+
+impl std::fmt::Display for TilePlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} × {}×{} px per frame", self.count(), self.x.tile, self.y.tile)
+    }
+}
+
+// Conservative working-set estimates, including feature maps and attention.
+fn tile_limits(mid: &str, use_gpu: bool) -> (usize, usize) {
+    let (whole, tile) = match mid {
+        "up_general" | "up_anime_video" => (2_600_000, 1_100_000),
+        "up_span2" => (850_000, 640_000),
+        "up_x2plus" => (520_000, 360_000),
+        _ => (260_000, 160_000),
+    };
+    if !use_gpu { return (whole, tile); }
+    let hw = crate::hwmon::sample_hw();
+    if hw.gpu_vram_total_mb == 0 { return (whole, tile); }
+    let free = hw.gpu_vram_total_mb.saturating_sub(hw.gpu_vram_used_mb) as usize;
+    let budget = free.clamp(768, 4096);
+    (whole * budget / 4096, tile * budget / 4096)
+}
+
+/// Takes the session lock and says how large the tiles may be. Free memory counts only once other jobs are
+/// done and their model is gone. While the same model is still loaded, its limits still hold.
+fn lock_with_limits(dll: &Path, key: &str, mid: &str, use_gpu: bool) -> Result<(HeldSession, (usize, usize)), String> {
+    static LAST: std::sync::Mutex<Option<(String, (usize, usize))>> = std::sync::Mutex::new(None);
+    let mut held = HeldSession::lock(dll)?;
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, limits)) = last.as_ref().filter(|(k, _)| k == key && held.has(key)) { return Ok((held, *limits)); }
+    held.close();
+    let limits = tile_limits(mid, use_gpu);
+    *last = Some((key.into(), limits));
+    Ok((held, limits))
+}
+
+/// Upscales pictures of one size with one model, holding the global session while it lives.
+struct Upscaler<B: Fn() -> Result<Vec<u8>, String>> {
+    held: HeldSession,
+    build: B,
+    key: String,
+    use_gpu: bool,
+    device: String,
+    input: String,
     w: usize,
     h: usize,
     scale: usize,
-    is_srvgg: bool,
-    whole_cap: &mut usize,
-    cancel: &Arc<AtomicBool>,
-    mut on_tile: impl FnMut(usize, usize),
-) -> Result<Vec<u8>, String> {
-    const PRE: usize = 10;
-    const OVERLAP: usize = 16;
+    plan: TilePlan,
+    /// Picture between black bars. `plan` is for this part, `full` covers frames that are not black
+    /// around it with tiles of the same size.
+    inside: Option<Area>,
+    full: Option<TilePlan>,
+    /// Video only: area, padded input and output of the previous frame.
+    prev: Option<(Area, Vec<u8>, Arc<Vec<u8>>)>,
+    video: bool,
+    /// Tiles sent to the network, and tiles that kept their previous result.
+    ran: usize,
+    reused: usize,
+}
 
-    let (pw, ph, padded) = pad_reflect_rgb(src, w, h, PRE);
-    let mut full_out: Option<Vec<u8>> = None;
+impl<B: Fn() -> Result<Vec<u8>, String>> Upscaler<B> {
+    #[allow(clippy::too_many_arguments)]
+    fn new(held: HeldSession, key: &str, use_gpu: bool, build: B, w: usize, h: usize, scale: usize,
+           limits: (usize, usize), video: bool, inside: Option<Area>) -> Result<Self, String> {
+        let (pw, ph) = inside.map_or((w, h), |a| (a.w, a.h));
+        let mut up = Self {
+            held, build, key: key.into(), use_gpu, device: String::new(), input: String::new(),
+            w, h, scale, plan: TilePlan::new(pw, ph, limits.0, limits.1), inside, full: None, prev: None, video, ran: 0, reused: 0,
+        };
+        up.open()?;
+        Ok(up)
+    }
 
-    if pw * ph <= *whole_cap {
-        let t = TensorRef::from_array_view(([1usize, ph, pw, 3], padded.as_slice())).map_err(|e| e.to_string())?;
-        match sess.run(ort::inputs![in_name => t]) {
-            Ok(outs) => {
-                let (_, sl) = outs[0].try_extract_tensor::<u8>().map_err(|e| e.to_string())?;
-                full_out = Some(sl.to_vec());
-                on_tile(1, 1);
-            }
-            Err(_) => {
-                // GPU VRAM pressure: gracefully fall back to tiles for this and subsequent frames
-                *whole_cap = 0;
+    fn open(&mut self) -> Result<(), String> {
+        let (tw, th) = (self.plan.x.tile, self.plan.y.tile);
+        self.full = self.inside.map(|_| TilePlan { x: Axis::covering(self.w, tw), y: Axis::covering(self.h, th) });
+        self.device = self.held.open(&self.key, self.use_gpu, Some((tw, th)), &self.build)?;
+        self.input = self.held.session()?.inputs()[0].name().to_string();
+        Ok(())
+    }
+
+    /// Under memory pressure: tiles of at most half the current size. False when that is not possible
+    /// any more, or would move a job from the GPU to the CPU.
+    fn shrink(&mut self) -> bool {
+        let area = self.plan.x.tile * self.plan.y.tile;
+        if area < 40_000 { return false; }
+        let device = self.device.clone();
+        let (w, h) = self.inside.map_or((self.w, self.h), |a| (a.w, a.h));
+        self.plan = TilePlan::new(w, h, 0, area / 2);
+        self.prev = None;
+        self.plan.x.tile * self.plan.y.tile < area && self.open().is_ok() && self.device == device
+    }
+
+    fn frame(&mut self, src: &[u8], cancel: &AtomicBool, mut on_tile: impl FnMut(usize, usize)) -> Result<Arc<Vec<u8>>, String> {
+        loop {
+            match self.try_frame(src, cancel, &mut on_tile) {
+                Err(e) if e == "CANCELLED" || !self.shrink() => return Err(e),
+                Err(_) => {}
+                done => return done,
             }
         }
     }
 
-    let y_buf = if let Some(fo) = full_out {
-        fo
-    } else {
-        let tile_area = if is_srvgg { 1_100_000usize } else { 160_000usize };
-        let side = (tile_area as f64).sqrt() as usize;
-        let ny = ph.div_ceil(side.max(64));
-        let nx = pw.div_ceil(side.max(64));
-        let th = ph.div_ceil(ny);
-        let tw = pw.div_ceil(nx);
-        let fh = th + 2 * OVERLAP;
-        let fw = tw + 2 * OVERLAP;
-        let total = ny * nx;
+    fn try_frame(&mut self, src: &[u8], cancel: &AtomicBool, on_tile: &mut impl FnMut(usize, usize)) -> Result<Arc<Vec<u8>>, String> {
+        let scale = self.scale;
+        let whole = Area { x: 0, y: 0, w: self.w, h: self.h };
+        let (area, plan) = match (self.inside, &self.full) {
+            (Some(a), Some(full)) if !only_bars_around(src, self.w, a) => (whole, full),
+            (inside, _) => (inside.unwrap_or(whole), &self.plan),
+        };
+        let Area { w, h, .. } = area;
+        let TilePlan { x: ax, y: ay } = plan;
+        let (pw, fw, fh) = (ax.len, ax.tile, ay.tile);
+        let total = plan.count();
+        let padded = pad_reflect_rgb(src, self.w, area, pw, ay.len);
+        let prev = self.prev.as_ref().filter(|(a, ..)| *a == area);
+        if let Some((_, _, out)) = prev.filter(|(_, input, _)| *input == padded) {
+            self.reused += total;
+            on_tile(total, total);
+            return Ok(out.clone());
+        }
+
+        let stride = self.w * scale;
+        let mut out = vec![0u8; self.h * scale * stride * 3];
+        // Whatever is in the bars is only repeated. The tiles fill the rest.
+        if area != whole {
+            for (y, row) in out.chunks_exact_mut(stride * 3).enumerate() {
+                let from = &src[y / scale * self.w * 3..][..self.w * 3];
+                let mut repeat = |xs: std::ops::Range<usize>| for x in xs {
+                    for px in row[x * scale * 3..(x + 1) * scale * 3].chunks_exact_mut(3) { px.copy_from_slice(&from[x * 3..x * 3 + 3]); }
+                };
+                if (area.y..area.y + area.h).contains(&(y / scale)) {
+                    repeat(0..area.x);
+                    repeat(area.x + area.w..self.w);
+                } else {
+                    repeat(0..self.w);
+                }
+            }
+        }
+        let mut patch = vec![0u8; fw * fh * 3];
         let mut done = 0usize;
-        let mut out = vec![0u8; (ph * scale) * (pw * scale) * 3];
-        let mut patch = vec![0u8; fh * fw * 3];
-
-        for y0 in (0..ph).step_by(th) {
-            for x0 in (0..pw).step_by(tw) {
-                if cancel.load(Ordering::Relaxed) {
-                    return Err("CANCELLED".into());
-                }
-                let y1 = (y0 + th).min(ph);
-                let x1 = (x0 + tw).min(pw);
-                let py0 = y0.saturating_sub(OVERLAP);
-                let px0 = x0.saturating_sub(OVERLAP);
-                let sub_h = (y1 + OVERLAP).min(ph) - py0;
-                let sub_w = (x1 + OVERLAP).min(pw) - px0;
-
-                for dy in 0..fh {
-                    let sy = py0 + reflect_i(dy as isize, sub_h);
-                    for dx in 0..fw {
-                        let sx = px0 + reflect_i(dx as isize, sub_w);
-                        let si = (sy * pw + sx) * 3;
-                        let di = (dy * fw + dx) * 3;
-                        patch[di] = padded[si];
-                        patch[di + 1] = padded[si + 1];
-                        patch[di + 2] = padded[si + 2];
+        for &(py, y0, y1) in &ay.spans {
+            for &(px, x0, x1) in &ax.spans {
+                if cancel.load(Ordering::Relaxed) { return Err("CANCELLED".into()); }
+                // The part of the finished picture that comes from this tile, without the mirrored border.
+                let (left, right) = (x0.max(PRE), x1.min(w + PRE));
+                let (top, bottom) = (y0.max(PRE), y1.min(h + PRE));
+                let len = right.saturating_sub(left) * scale * 3;
+                let at = |y: usize| ((y - PRE * scale + area.y * scale) * stride + (left - PRE + area.x) * scale) * 3;
+                let row = |y: usize| (y * pw + px) * 3..(y * pw + px + fw) * 3;
+                let same = prev.filter(|(_, input, _)| (py..py + fh).all(|y| input[row(y)] == padded[row(y)]));
+                if let Some((_, _, old)) = same {
+                    for y in top * scale..bottom * scale { out[at(y)..at(y) + len].copy_from_slice(&old[at(y)..at(y) + len]); }
+                    self.reused += 1;
+                } else {
+                    for (dy, line) in patch.chunks_exact_mut(fw * 3).enumerate() { line.copy_from_slice(&padded[row(py + dy)]); }
+                    let t = TensorRef::from_array_view(([1usize, fh, fw, 3], patch.as_slice())).map_err(|e| e.to_string())?;
+                    let outs = self.held.session()?.run(ort::inputs![self.input.as_str() => t])
+                        .map_err(|e| format!("Real-ESRGAN tile inference failed: {e}"))?;
+                    let (_, tile) = outs[0].try_extract_tensor::<u8>().map_err(|e| e.to_string())?;
+                    for y in top * scale..bottom * scale {
+                        let from = ((y - py * scale) * fw + left - px) * scale * 3;
+                        out[at(y)..at(y) + len].copy_from_slice(&tile[from..from + len]);
                     }
-                }
-                let t = TensorRef::from_array_view(([1usize, fh, fw, 3], patch.as_slice())).map_err(|e| e.to_string())?;
-                let outs = sess
-                    .run(ort::inputs![in_name => t])
-                    .map_err(|e| format!("Real-ESRGAN tile inference failed: {e}"))?;
-                let (_, r) = outs[0].try_extract_tensor::<u8>().map_err(|e| e.to_string())?;
-
-                let oy = (y0 - py0) * scale;
-                let ox = (x0 - px0) * scale;
-                let copy_h = (y1 - y0) * scale;
-                let copy_w = (x1 - x0) * scale;
-                let out_stride = pw * scale * 3;
-                let r_stride = fw * scale * 3;
-                for row in 0..copy_h {
-                    let dst_off = (y0 * scale + row) * out_stride + (x0 * scale) * 3;
-                    let src_off = (oy + row) * r_stride + ox * 3;
-                    out[dst_off..dst_off + copy_w * 3].copy_from_slice(&r[src_off..src_off + copy_w * 3]);
+                    self.ran += 1;
                 }
                 done += 1;
                 on_tile(done, total);
             }
         }
-        out
-    };
-
-    // Strip the `PRE * scale` reflect padding
-    let ow = w * scale;
-    let oh = h * scale;
-    let pad_s = PRE * scale;
-    let stride = pw * scale * 3;
-    let mut cropped = vec![0u8; ow * oh * 3];
-    for row in 0..oh {
-        let src_off = (pad_s + row) * stride + pad_s * 3;
-        let dst_off = row * ow * 3;
-        cropped[dst_off..dst_off + ow * 3].copy_from_slice(&y_buf[src_off..src_off + ow * 3]);
+        let out = Arc::new(out);
+        if self.video { self.prev = Some((area, padded, out.clone())); }
+        Ok(out)
     }
-    Ok(cropped)
+}
+
+
+fn output_size(w: u32, h: u32, scale: u32, target: Option<u32>, preview_short: Option<u32>) -> (u32, u32) {
+    let ratio = match target {
+        Some(px @ (1080 | 1440 | 2160)) => {
+            let short = preview_short.unwrap_or(w.min(h)).max(1);
+            (px as f64 / short as f64).clamp(1.0, 8.0)
+        }
+        _ => scale.clamp(2, 4) as f64,
+    };
+    let even = |v: u32| ((v as f64 * ratio / 2.0).round() as u32).max(1) * 2;
+    (even(w), even(h))
+}
+
+/// Fast mode: the size of the picture the General model gets. The model doubles it, so for 1440p -> 4K the
+/// whole source would be 5120×2880 worth of work, shrunk again afterwards. Half the target is enough.
+/// Never below 3/4 of the source per side: that is as far as the results were compared.
+fn fast_input(w: u32, h: u32, target: (u32, u32)) -> (u32, u32) {
+    let side = |size: u32, target: u32| target.div_ceil(2).max((size * 3).div_ceil(4)).min(size);
+    (side(w, target.0), side(h, target.1))
 }
 
 #[derive(Clone)]
 pub struct UpscaleParams {
     pub job_id: String,
     pub path: String,
-    /// up_general | up_anime_video | up_x4plus | up_anime_6b
+    /// up_span2 | up_x2plus | up_general | up_anime_video | up_x4plus | up_anime_6b
     pub model: String,
-    /// 2 | 3 | 4 (or string "2x"|"3x"|"4x"|"1080"|"1440"|"2160")
+    pub target_short: Option<u32>,
+    pub preview_short: Option<u32>,
     pub scale: u32,
     /// natural | cinematic | anime | grain | detail
     pub preset: String,
@@ -951,7 +1291,8 @@ pub struct UpscaleParams {
     pub grain: Option<u32>,     // 0..=15 override
     pub img_fmt: String,        // same | png | jpg | webp
     pub vcodec: String,         // h264 | hevc
-    pub speed: String,          // quality | fast
+    pub speed: String,          // quality | fast (video only)
+    pub video_frame: bool,      // `path` is a picture of a video, for the preview
     pub use_gpu: bool,
     pub out_dir: String,
     pub custom_ff: String,
@@ -984,20 +1325,31 @@ pub async fn run_upscale_native(
     let mid = match params.model.as_str() {
         "up_anime_video" => "up_anime_video",
         "up_x4plus" => "up_x4plus",
+        "up_x2plus" => "up_x2plus",
+        "up_span2" => "up_span2",
         "up_anime_6b" => "up_anime_6b",
         _ => "up_general",
     };
-    let is_srvgg = matches!(mid, "up_general" | "up_anime_video");
     let denoise = if mid == "up_general" {
         params.denoise.map(|d| d.clamp(0.0, 1.0)).unwrap_or_else(|| preset_denoise(&params.preset))
     } else {
         1.0
     };
     let use_gpu = params.use_gpu;
-    let fast_mode = params.speed == "fast";
+    let fast_mode = params.speed == "fast" && (is_video || params.video_frame);
     let target_scale = params.scale.clamp(2, 4);
-    let down: i64 = if target_scale <= 2 { 2 } else { 1 };
-    let net_scale: usize = (4 / down) as usize;
+    let video_info = if is_video { Some(probe_media(&params.path, &params.custom_ff)?) } else { None };
+    let (iw, ih) = match &video_info {
+        Some(info) => (info.width, info.height),
+        None => crate::imaging::photo_size(&src)?,
+    };
+    if iw == 0 || ih == 0 { return Err("Missing source dimensions".into()); }
+    let (fin_w, fin_h) = output_size(iw, ih, target_scale, params.target_short, params.preview_short);
+    let suffix = if params.target_short.is_some() { format!("_{fin_w}x{fin_h}") } else { format!("_{target_scale}x") };
+    let native = if matches!(mid, "up_x2plus" | "up_span2") { 2 } else { 4 };
+    let down = if native == 4 && fin_w <= iw * 2 && fin_h <= ih * 2 { 2i64 } else { 1 };
+    let net_scale = native / down as usize;
+    let (in_w, in_h) = if fast_mode && mid == "up_general" { fast_input(iw, ih, (fin_w, fin_h)) } else { (iw, ih) };
 
     let dll = require_ort_dll()?;
     let pth_main = require_model_file(mid)?;
@@ -1021,6 +1373,7 @@ pub async fn run_upscale_native(
             }
         }
         match mid {
+            "up_span2" => build_span_onnx(&weights),
             "up_general" => build_srvgg_onnx(&weights, 32, down),
             "up_anime_video" => build_srvgg_onnx(&weights, 16, down),
             "up_anime_6b" => build_rrdb_onnx(&weights, 6, down),
@@ -1029,7 +1382,8 @@ pub async fn run_upscale_native(
     };
 
     let skey = format!("up:{mid}:{:.2}:{down}:{}", denoise, if use_gpu { "gpu" } else { "cpu" });
-    emit_log(&app, &params.job_id, format!("Building in-memory ONNX graph for {mid} ({target_scale}×, pure Rust)…"));
+    emit_log(&app, &params.job_id, format!("Building in-memory ONNX graph for {mid} ({iw}×{ih} → {fin_w}×{fin_h}, {net_scale}× AI)…"));
+    if (in_w, in_h) != (iw, ih) { emit_log(&app, &params.job_id, format!("Fast · the model gets {in_w}×{in_h}")); }
 
     if !is_video {
         let app_c = app.clone();
@@ -1039,31 +1393,32 @@ pub async fn run_upscale_native(
         let od = params.out_dir.clone();
 
         let (out_p, dev_lbl, dims) = tokio::task::spawn_blocking(move || -> Result<(PathBuf, String, (u32, u32)), String> {
-            let img = image::open(&src_c).map_err(|e| format!("Failed to open image: {e}"))?.to_rgb8();
+            let mut img = crate::imaging::open_photo(&src_c)?.to_rgb8();
+            if img.dimensions() != (in_w, in_h) { img = crate::imaging::fast_resize_rgb(&img, in_w, in_h, true); }
             let (w, h) = (img.width() as usize, img.height() as usize);
-            let mut whole = if is_srvgg { 2_600_000 } else { 260_000 };
-
-            let (raw_up, dev) = with_memory_session(&dll, &skey, use_gpu, build_onnx, |sess, dev| {
-                let in_name = sess.inputs()[0].name().to_string();
-                let r = upscale_frame_rgb(
-                    sess, &in_name, img.as_raw(), w, h, net_scale, is_srvgg, &mut whole, &cancel_c,
-                    |done, total| {
-                        let pct = 15.0 + (done as f64 / total.max(1) as f64) * 80.0;
-                        emit_progress(&app_c, JobProgressEvent {
-                            job_id: jid.clone(), pct, speed: format!("Tile {done}/{total} · {dev}"),
-                            fps: String::new(), eta_sec: None, pass: 1,
-                        });
-                    },
-                )?;
-                Ok((r, dev.to_string()))
+            let (held, limits) = lock_with_limits(&dll, &skey, mid, use_gpu)?;
+            let mut up = Upscaler::new(held, &skey, use_gpu, build_onnx, w, h, net_scale, limits, false, None)?;
+            let dev = up.device.clone();
+            emit_log(&app_c, &jid, format!("{mid} · {dev} · {}", up.plan));
+            if use_gpu && dev == "CPU" {
+                emit_log(&app_c, &jid, "GPU session unavailable. Running AI on CPU.");
+            }
+            let raw_up = up.frame(img.as_raw(), &cancel_c, |done, total| {
+                let pct = 15.0 + (done as f64 / total.max(1) as f64) * 80.0;
+                emit_progress(&app_c, JobProgressEvent {
+                    job_id: jid.clone(), pct, speed: format!("Tile {done}/{total} · {dev}"),
+                    fps: String::new(), eta_sec: None, pass: 1,
+                });
             })?;
+            drop(up); // The rest is CPU work: let the next job have the session.
+            let raw_up = Arc::try_unwrap(raw_up).unwrap_or_else(|shared| shared.to_vec());
 
             let mut out_img: RgbImage = ImageBuffer::from_raw((w * net_scale) as u32, (h * net_scale) as u32, raw_up)
                 .ok_or("Upscaled RGB buffer")?;
-            let tw = (w as u32) * target_scale;
-            let th = (h as u32) * target_scale;
+            let tw = fin_w;
+            let th = fin_h;
             if out_img.width() != tw || out_img.height() != th {
-                out_img = crate::imaging::fast_resize_rgb(&out_img, tw, th, !fast_mode);
+                out_img = crate::imaging::fast_resize_rgb(&out_img, tw, th, true);
             }
             if let Some(g_amt) = params.grain.filter(|&g| g > 0) {
                 let amp = (g_amt.min(15) as f32) * 1.45;
@@ -1091,7 +1446,7 @@ pub async fn run_upscale_native(
                     _ => "png",
                 },
             };
-            let out_p = unique_output_path(&src_c, &od, &format!("_{target_scale}x"), out_ext);
+            let out_p = unique_output_path(&src_c, &od, &suffix, out_ext);
             let fmt = match out_ext {
                 "jpg" => ImageFormat::Jpeg,
                 "webp" => ImageFormat::WebP,
@@ -1121,24 +1476,27 @@ pub async fn run_upscale_native(
 
     // ---- VIDEO STREAMING REAL-ESRGAN UPSCALER ----
     let ff = find_ffmpeg(&params.custom_ff).ok_or("FFmpeg not found.")?;
-    let info = probe_media(&params.path, &params.custom_ff)?;
+    let info = video_info.ok_or("Missing video metadata")?;
     if !info.has_video || info.width == 0 || info.height == 0 {
         return Err("This file has no valid video stream.".into());
     }
-    let w = info.width as usize;
-    let h = info.height as usize;
+    let (w, h) = (in_w as usize, in_h as usize);
     let fps = if (1.0..=240.0).contains(&info.fps) { info.fps } else { 30.0 };
     let total_frames = ((info.duration * fps).round() as usize).max(1);
     let net_w = w * net_scale;
     let net_h = h * net_scale;
-    let fin_w = ((info.width * target_scale) & !1).max(2);
-    let fin_h = ((info.height * target_scale) & !1).max(2);
-    let out_p = unique_output_path(&src, &params.out_dir, &format!("_{target_scale}x"), "mp4");
+    let out_p = unique_output_path(&src, &params.out_dir, &suffix, "mp4");
 
-    let mut vf_parts: Vec<String> = Vec::new();
-    if net_w as u32 != fin_w || net_h as u32 != fin_h {
-        vf_parts.push(format!("scale={fin_w}:{fin_h}:flags=lanczos"));
-    }
+    // One pass resizes and returns to the YUV matrix of the source. The looks below work on YUV.
+    let to_yuv = info.from_frames_opts(false);
+    let mut vf_parts = vec![
+        if net_w as u32 != fin_w || net_h as u32 != fin_h {
+            format!("scale={fin_w}:{fin_h}:{to_yuv}")
+        } else {
+            format!("scale={to_yuv}")
+        },
+        "format=yuv420p".to_string(),
+    ];
     match params.preset.as_str() {
         "cinematic" => {
             vf_parts.push("eq=contrast=1.05:saturation=0.94:gamma=0.98".into());
@@ -1161,18 +1519,29 @@ pub async fn run_upscale_native(
     let src_c = src.clone();
     let out_c = out_p.clone();
     let has_audio = info.has_audio;
+    let shrink = if (in_w, in_h) == (iw, ih) { String::new() } else { format!("{in_w}:{in_h}:") };
+    let to_rgb = format!("scale={shrink}{}", info.to_frames_opts(false));
 
     let res = tokio::task::spawn_blocking(move || -> Result<String, String> {
-        with_memory_session(&dll, &skey, use_gpu, build_onnx, |sess, dev| {
-            let dev_s = dev.to_string();
-            let in_name = sess.inputs()[0].name().to_string();
-            let mut whole = if is_srvgg { 2_600_000 } else { 260_000 };
+        {
+            let (held, limits) = lock_with_limits(&dll, &skey, mid, use_gpu)?;
+            let inside = find_bars(&ff, &clean_win_path(&src_c), &to_rgb, info.duration, w, h, limits, &cancel_c);
+            if cancel_c.load(Ordering::Relaxed) { return Err("CANCELLED".into()); }
+            if let Some(a) = inside {
+                emit_log(&app_c, &jid, format!("Black bars found: upscaling only the {}×{} picture between them.", a.w, a.h));
+            }
+            let mut up = Upscaler::new(held, &skey, use_gpu, build_onnx, w, h, net_scale, limits, true, inside)?;
+            let dev_s = up.device.clone();
+            emit_log(&app_c, &jid, format!("{mid} · {dev_s} · {}", up.plan));
+            if use_gpu && dev_s == "CPU" {
+                emit_log(&app_c, &jid, "GPU session unavailable. Running AI on CPU.");
+            }
 
             let mut dec = quiet_cmd(&ff)
                 .args([
                     "-hide_banner", "-loglevel", "error",
                     "-i", &clean_win_path(&src_c),
-                    "-an", "-sn", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
+                    "-an", "-sn", "-vf", &to_rgb, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
                 ])
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
@@ -1186,24 +1555,35 @@ pub async fn run_upscale_native(
                 "-i".into(), "pipe:0".into(),
             ];
             if has_audio {
-                enc_args.extend(["-i".into(), clean_win_path(&src_c), "-map".into(), "0:v:0".into(), "-map".into(), "1:a:0?".into()]);
+                enc_args.extend(["-i".into(), clean_win_path(&src_c), "-map".into(), "0:v:0".into(), "-map".into(), "1:a?".into()]);
+                enc_args.extend(info.mp4_audio());
             } else {
                 enc_args.extend(["-map".into(), "0:v:0".into()]);
             }
-            if !vf_parts.is_empty() {
-                enc_args.extend(["-vf".into(), vf_parts.join(",")]);
-            }
+            enc_args.extend(["-vf".into(), vf_parts.join(",")]);
             let enc_preset = if fast_mode { "veryfast" } else { "medium" };
-            if vcodec_sel == "hevc" {
+            let nv = if vcodec_sel == "hevc" { "hevc_nvenc" } else { "h264_nvenc" };
+            let nv_args = ["-c:v", nv, "-preset", "p5", "-cq", "16", "-b:v", "0"];
+            // Probe the selected FFmpeg build, driver and actual output dimensions.
+            let nv_ok = fast_mode && use_gpu && fin_w <= 8192 && fin_h <= 8192 &&
+                quiet_cmd(&ff).args(["-v", "error", "-f", "lavfi", "-i", &format!("color=s={fin_w}x{fin_h}"),
+                    "-frames:v", "1"]).args(nv_args).args(["-pix_fmt", "yuv420p", "-f", "null", "-"])
+                    .stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+            if fast_mode && !nv_ok {
+                emit_log(&app_c, &jid, "Fast · CPU encoding (veryfast)");
+            }
+            if nv_ok {
+                emit_log(&app_c, &jid, format!("Fast · {nv} · CQ 16"));
+                enc_args.extend(nv_args.iter().map(|s| s.to_string()));
+                if vcodec_sel == "hevc" { enc_args.extend(["-tag:v".into(), "hvc1".into()]); }
+            } else if vcodec_sel == "hevc" {
                 enc_args.extend(["-c:v".into(), "libx265".into(), "-tag:v".into(), "hvc1".into(), "-preset".into(), enc_preset.into(), "-crf".into(), "20".into(), "-x265-params".into(), "log-level=error".into()]);
             } else {
                 enc_args.extend(["-c:v".into(), "libx264".into(), "-preset".into(), enc_preset.into(), "-crf".into(), "18".into()]);
             }
             enc_args.extend([
                 "-pix_fmt".into(), "yuv420p".into(),
-                "-c:a".into(), "copy".into(),
                 "-movflags".into(), "+faststart".into(),
-                "-shortest".into(),
                 clean_win_path(&out_c),
             ]);
 
@@ -1223,7 +1603,7 @@ pub async fn run_upscale_native(
             // Bounded `sync_channel(2)` caps 4K output frame RAM (~50 MB) while keeping the GPU continuously fed.
             let stop = Arc::new(AtomicBool::new(false));
             let (tx_in, rx_in) = mpsc::sync_channel::<Result<Vec<u8>, String>>(2);
-            let (tx_out, rx_out) = mpsc::sync_channel::<Vec<u8>>(2);
+            let (tx_out, rx_out) = mpsc::sync_channel::<Arc<Vec<u8>>>(2);
 
             let stop_dec = stop.clone();
             let cancel_dec = cancel_c.clone();
@@ -1274,7 +1654,7 @@ pub async fn run_upscale_native(
                 Ok(())
             });
 
-            let t0 = Instant::now();
+            let mut steady_start = Instant::now();
             let mut idx = 0usize;
             let mut mid_res: Result<(), String> = Ok(());
             while let Ok(pkt) = rx_in.recv() {
@@ -1289,11 +1669,9 @@ pub async fn run_upscale_native(
                         break;
                     }
                 };
-                match upscale_frame_rgb(
-                    sess, &in_name, &buf, w, h, net_scale, is_srvgg, &mut whole, &cancel_c, |_, _| {},
-                ) {
-                    Ok(up) => {
-                        if tx_out.send(up).is_err() {
+                match up.frame(&buf, &cancel_c, |_, _| {}) {
+                    Ok(frame) => {
+                        if tx_out.send(frame).is_err() {
                             mid_res = Err("Encoder thread stopped early".into());
                             break;
                         }
@@ -1304,16 +1682,19 @@ pub async fn run_upscale_native(
                     }
                 }
                 idx += 1;
-                let el = t0.elapsed().as_secs_f64().max(0.05);
-                let fps_v = idx as f64 / el;
+                // DirectML compiles kernels on the first frame. Do not extrapolate
+                // that one-off cost over the rest of a 60 fps clip.
+                if idx == 1 { steady_start = Instant::now(); }
+                let el = steady_start.elapsed().as_secs_f64().max(0.001);
+                let fps_v = (idx - 1) as f64 / el;
                 let rem = total_frames.saturating_sub(idx) as f64;
-                let eta = if fps_v > 0.02 && total_frames > 0 { Some(rem / fps_v) } else { None };
+                let eta = (idx > 1).then(|| rem / fps_v);
                 let pct = ((idx as f64 / total_frames.max(1) as f64) * 98.0).clamp(1.0, 99.0);
                 emit_progress(&app_c, JobProgressEvent {
                     job_id: jid.clone(),
                     pct,
                     speed: format!("{idx}/{total_frames} · {dev_s}"),
-                    fps: format!("{fps_v:.2} fps"),
+                    fps: if idx == 1 { String::new() } else { format!("{fps_v:.2} fps") },
                     eta_sec: eta,
                     pass: 1,
                 });
@@ -1340,8 +1721,11 @@ pub async fn run_upscale_native(
             if !st.success() || !out_c.is_file() {
                 return Err(format!("Video encoder failed ({:?}).", st.code()));
             }
+            if up.reused > 0 {
+                emit_log(&app_c, &jid, format!("Reused {} of {} tiles that did not change.", up.reused, up.reused + up.ran));
+            }
             Ok(dev_s)
-        })
+        }
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -1372,6 +1756,266 @@ pub async fn run_upscale_native(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn absolute_targets_match_preview_and_preserve_orientation() {
+        assert_eq!(output_size(2560,1440,4,Some(2160),None), (3840,2160));
+        assert_eq!(output_size(1440,2560,4,Some(2160),None), (2160,3840));
+        assert_eq!(output_size(960,540,4,Some(2160),Some(1440)), (1440,810));
+        assert_eq!(output_size(1920,1080,2,Some(1440),None), (2560,1440));
+        assert_eq!(output_size(1920,1080,2,Some(1080),None), (1920,1080));
+        assert_eq!(output_size(1920,1080,4,None,None), (7680,4320));
+        assert_eq!(output_size(321,181,3,None,None), (964,544));
+    }
+
+    #[test]
+    fn fast_mode_doubles_half_the_target() {
+        let input = |w, h, px| fast_input(w, h, output_size(w, h, 2, Some(px), None));
+        assert_eq!(input(2560, 1440, 2160), (1920, 1080));
+        assert_eq!(input(1440, 2560, 2160), (1080, 1920));
+        assert_eq!(input(2560, 1066, 1440), (1920, 800));
+        // Never below 3/4 of the source, however small the step is.
+        assert_eq!(input(1920, 1080, 1440), (1440, 810));
+        assert_eq!(input(1920, 1080, 1080), (1440, 810));
+        // From 2x on there is nothing to save.
+        assert_eq!(input(1920, 1080, 2160), (1920, 1080));
+        assert_eq!(input(1280, 720, 2160), (1280, 720));
+        assert_eq!(fast_input(321, 181, output_size(321, 181, 3, None, None)), (321, 181));
+        // The preview works on a small copy of the frame and has to shrink it by the same share.
+        assert_eq!(fast_input(960, 540, output_size(960, 540, 2, Some(2160), Some(1440))), (720, 405));
+    }
+
+    #[test]
+    fn tile_plan_covers_the_picture_with_context() {
+        for (w, h) in [(2560, 1440), (1440, 2560), (1920, 1080), (3840, 2160), (321, 181), (64, 64), (1, 1), (8000, 37)] {
+            for (whole, tile) in [(2_600_000, 1_100_000), (0, 1_100_000), (0, 160_000), (0, 40_000), (0, 1)] {
+                let plan = TilePlan::new(w, h, whole, tile);
+                for (axis, size) in [(&plan.x, w), (&plan.y, h)] {
+                    assert_eq!(axis.tile % 16, 0);
+                    assert!(axis.len >= size + 2 * PRE);
+                    let mut at = 0;
+                    for &(start, from, to) in &axis.spans {
+                        assert_eq!((start % 2, from), (0, at), "{w}x{h} {plan}");
+                        assert!(start + axis.tile <= axis.len);
+                        // Every pixel sees its surroundings, unless the picture itself ends there.
+                        assert!(from == 0 || from - start >= OVERLAP - 1, "{w}x{h} {axis:?}");
+                        assert!(to == axis.len || start + axis.tile - to >= OVERLAP - 1, "{w}x{h} {axis:?}");
+                        at = to;
+                    }
+                    assert_eq!(at, axis.len);
+                }
+                if tile >= 160_000 && plan.count() > 1 { assert!(plan.x.tile * plan.y.tile <= tile); }
+            }
+        }
+        let plan = TilePlan::new(2560, 1440, 2_600_000, 1_100_000);
+        let work = plan.x.tile * plan.y.tile * plan.count();
+        assert!(work < 2560 * 1440 * 113 / 100, "{plan}");
+        assert_eq!(TilePlan::new(1920, 1080, 2_600_000, 1_100_000).count(), 1);
+    }
+
+    #[test]
+    fn padding_mirrors_the_edges() {
+        let (w, h) = (5usize, 3usize);
+        let src: Vec<u8> = (0..w * h * 3).map(|v| v as u8).collect();
+        let (pw, ph) = (32usize, 32usize);
+        let out = pad_reflect_rgb(&src, w, Area { x: 0, y: 0, w, h }, pw, ph);
+        assert_eq!(out.len(), pw * ph * 3);
+        for y in 0..ph {
+            for x in 0..pw {
+                let (sx, sy) = (reflect_i(x as isize - PRE as isize, w), reflect_i(y as isize - PRE as isize, h));
+                assert_eq!(out[(y * pw + x) * 3..][..3], src[(sy * w + sx) * 3..][..3]);
+            }
+        }
+    }
+
+    #[test]
+    fn bars_are_found_and_bright_pixels_in_them_noticed() {
+        let (w, h) = (64usize, 48usize);
+        let area = Area { x: 0, y: 6, w, h: 36 };
+        let mut rgb: Vec<u8> = (0..w * h * 3).map(|i| if (6 * w..42 * w).contains(&(i / 3)) { 90 } else { (i % 5) as u8 }).collect();
+        assert_eq!(inside_bars(&rgb, w, h), Some(area));
+        assert!(only_bars_around(&rgb, w, area));
+        assert!(!only_bars_around(&rgb, w, Area { x: 2, ..area }));
+        rgb[(45 * w + 30) * 3 + 1] = 200; // A subtitle in the lower bar.
+        assert!(!only_bars_around(&rgb, w, area));
+        assert_eq!(inside_bars(&rgb, w, h), Some(Area { h: 40, ..area }));
+        assert_eq!(inside_bars(&vec![3; w * h * 3], w, h), None);
+    }
+
+    /// A flat waveform line or a small logo on black: the area must stay large enough for sensible tiles,
+    /// which also have to cover frames that are lit everywhere.
+    #[test]
+    fn a_tiny_lit_area_still_gets_useful_tiles() {
+        let limits = (2_600_000, 1_100_000);
+        for (w, h) in [(1920usize, 1080usize), (1080, 1920), (320, 180), (640, 40), (64, 64)] {
+            for lit in [Area { x: 0, y: h / 2, w, h: 2 }, Area { x: w / 2, y: h / 2, w: 4, h: 4 }, Area { x: w - 2, y: h - 2, w: 2, h: 2 }, Area { x: 0, y: 0, w: 1, h }] {
+                let Some(a) = area_worth_cropping(&[None, Some(lit)], w, h, limits) else { continue };
+                assert!(a.x % 2 == 0 && a.y % 2 == 0 && a.x + a.w <= w && a.y + a.h <= h, "{a:?}");
+                assert!(a.x <= lit.x && a.y <= lit.y && a.x + a.w >= lit.x + lit.w && a.y + a.h >= lit.y + lit.h, "{lit:?} {a:?}");
+                let plan = TilePlan::new(a.w, a.h, limits.0, limits.1);
+                let full = TilePlan { x: Axis::covering(w, plan.x.tile), y: Axis::covering(h, plan.y.tile) };
+                assert!(full.work() <= TilePlan::new(w, h, limits.0, limits.1).work() * 2, "{w}x{h} {lit:?} {full}");
+            }
+        }
+        let film = Area { x: 0, y: 138, w: 1920, h: 804 };
+        assert_eq!(area_worth_cropping(&[Some(film)], 1920, 1080, limits), Some(Area { x: 0, y: 130, w: 1920, h: 820 }));
+        assert_eq!(area_worth_cropping(&[None, None], 1920, 1080, limits), None);
+        for tile in [16, 32, 48, 64] { assert!(!Axis::covering(1080, tile).spans.is_empty()); }
+    }
+
+    #[test]
+    fn covering_uses_the_given_tile() {
+        for (size, tile) in [(1440, 768), (2560, 896), (300, 768), (1080, 1104), (4320, 64)] {
+            let a = Axis::covering(size, tile);
+            assert_eq!(a.tile, tile);
+            let mut at = 0;
+            for &(start, from, to) in &a.spans {
+                assert_eq!(from, at);
+                assert!(from == 0 || from - start >= OVERLAP - 1, "{a:?}");
+                assert!(to == a.len || start + tile - to >= OVERLAP - 1, "{a:?}");
+                at = to;
+            }
+            assert_eq!(at, a.len);
+        }
+    }
+
+    #[test]
+    fn halved_shuffle_averages_each_2x2_block() {
+        // One value per channel: 48 channels, 4x4 sub-pixels per colour.
+        let t = TensorData { shape: vec![48, 1, 1, 1], data: (0..48).map(|v| (v * v) as f32).collect() };
+        let half = halve_shuffle(&t);
+        assert_eq!(half.shape, [12, 1, 1, 1]);
+        for rgb in 0..3 { for y in 0..2 { for x in 0..2 {
+            let sum: f32 = [(0, 0), (0, 1), (1, 0), (1, 1)].iter()
+                .map(|(dy, dx)| t.data[rgb * 16 + (y * 2 + dy) * 4 + x * 2 + dx]).sum();
+            assert_eq!(half.data[rgb * 4 + y * 2 + x], sum / 4.0);
+        } } }
+    }
+
+    /// Weights from the app folder, or from AMARA_TEST_MODELS for the models it does not have.
+    fn test_graph(mid: &str) -> Result<Vec<u8>, String> {
+        let file = require_model_file(mid).or_else(|_| {
+            let name = match mid { "up_span2" => "spanx2_ch48.pth", "up_x2plus" => "RealESRGAN_x2plus.pth", _ => return Err(format!("no {mid}")) };
+            Ok(Path::new(&std::env::var("AMARA_TEST_MODELS").map_err(|e| e.to_string())?).join(name))
+        })?;
+        let p = load_pth(&file)?;
+        match mid {
+            "up_span2" => build_span_onnx(&p),
+            "up_general" => build_srvgg_onnx(&p, 32, 2),
+            "up_anime_video" => build_srvgg_onnx(&p, 16, 2),
+            "up_x4plus" => build_rrdb_onnx(&p, 23, 2),
+            "up_anime_6b" => build_rrdb_onnx(&p, 6, 2),
+            _ => build_rrdb_onnx(&p, 23, 1),
+        }
+    }
+
+    #[test]
+    #[ignore = "requires local weights and ORT"]
+    fn compare_native_models() {
+        let dll = require_ort_dll().unwrap();
+        let (w, h) = (320usize, 180usize);
+        let src: Vec<u8> = (0..h).flat_map(|y| (0..w).flat_map(move |x| {
+            let cell = if x > 240 { 4 } else { 12 };
+            let v = if x < 160 { 100 } else if (x/cell+y/cell)%2 == 0 { 210 } else { 40 };
+            [v,v,v]
+        })).collect();
+        let reference = image::open("../ui/assets/themes/moon.webp").unwrap().crop_imm(960, 900, 640, 360).to_rgb8();
+        let input = crate::imaging::fast_resize_rgb(&reference, 320, 180, true);
+        let cancel = AtomicBool::new(false);
+        for mid in ["up_span2", "up_general", "up_x2plus"] {
+            let open = |limits, video| Upscaler::new(HeldSession::lock(&dll).unwrap(), &format!("test:{mid}"), true, || test_graph(mid), w, h, 2, limits, video, None).unwrap();
+            let mut up = open(tile_limits(mid, true), false);
+            let out = up.frame(&src, &cancel, |_,_|{}).unwrap();
+            let sample = |x| out[(108*w*2+x)*3];
+            println!("{mid} {} gray={} checker={}/{}", up.device, sample(80usize), sample(396), sample(420));
+            assert_eq!(out.len(), w*h*12);
+            assert!(sample(80).abs_diff(100) < 20);
+            assert!(sample(396).abs_diff(sample(420)) > 80);
+            let whole = up.frame(&input, &cancel, |_,_|{}).unwrap();
+            drop(up);
+            let mut up = open((0, 16_384), true);
+            assert!(up.plan.count() > 3);
+            let tiled = up.frame(&input, &cancel, |_,_|{}).unwrap();
+            let mae = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(x,y)| x.abs_diff(*y) as f64).sum::<f64>() / a.len() as f64;
+            let (seam, err) = (mae(&whole, &tiled), mae(&whole, &reference));
+            println!("{mid} moon MAE={err:.3} tiled delta={seam:.3}");
+            assert!(seam < 2.0 && err < 20.0);
+
+            // An unchanged frame costs nothing, a changed corner costs its own tiles, and neither differs
+            // from computing the frame from scratch.
+            let count = up.plan.count();
+            assert_eq!((up.ran, up.reused), (count, 0));
+            assert_eq!(up.frame(&input, &cancel, |_,_|{}).unwrap(), tiled);
+            assert_eq!((up.ran, up.reused), (count, count));
+            let mut edited = input.to_vec();
+            for v in &mut edited[..30] { *v = 255 - *v; }
+            let reused = up.frame(&edited, &cancel, |_,_|{}).unwrap();
+            assert!(up.ran > count && up.reused > count, "{} {}", up.ran, up.reused);
+            up.prev = None;
+            assert_eq!(up.frame(&edited, &cancel, |_,_|{}).unwrap(), reused);
+
+            // Bars stay black, the picture between them stays the same, a bright bar is upscaled again.
+            drop(up);
+            let mut barred = input.to_vec();
+            let area = Area { x: 0, y: 24, w, h: 132 };
+            for (i, px) in barred.chunks_exact_mut(3).enumerate() {
+                if i / w < area.y || i / w >= area.y + area.h { px.fill((i % 4) as u8); }
+            }
+            let run = |frames: &[&[u8]], inside| {
+                let mut up = Upscaler::new(HeldSession::lock(&dll).unwrap(), &format!("test:{mid}"), true, || test_graph(mid), w, h, 2, (0, 16_384), true, inside).unwrap();
+                let work = up.plan.work();
+                let out: Vec<_> = frames.iter().map(|f| up.frame(f, &cancel, |_,_|{}).unwrap()).collect();
+                (out, work)
+            };
+            let mut bright = barred.clone();
+            bright[(170 * w + 100) * 3] = 255;
+            let (fast, few) = run(&[&barred, &bright], Some(area));
+            let (slow, many) = run(&[&barred, &bright], None);
+            assert!(few * 100 < many * 95, "{few} {many}");
+            let core = |v: &[u8]| v[(area.y + 8) * 2 * w * 2 * 3..(area.y + area.h - 8) * 2 * w * 2 * 3].to_vec();
+            println!("{mid} between bars delta={:.3}, bright bar delta={:.3}", mae(&core(&fast[0]), &core(&slow[0])), mae(&fast[1], &slow[1]));
+            assert!(mae(&core(&fast[0]), &core(&slow[0])) < 1.5 && mae(&fast[1], &slow[1]) < 1.5);
+            for (x, px) in fast[0][w * 2 * 3 * 11..][..w * 2 * 3].chunks_exact(3).enumerate() {
+                assert_eq!(px, &barred[(5 * w + x / 2) * 3..][..3]);
+            }
+
+            // Memory pressure: smaller tiles in a new session, same picture.
+            let mut up = open((1_000_000, 160_000), true);
+            let before = up.plan.clone();
+            assert!(up.shrink());
+            assert!(up.plan.x.tile * up.plan.y.tile < before.x.tile * before.y.tile);
+            assert!(mae(&whole, &up.frame(&input, &cancel, |_,_|{}).unwrap()) < 2.0);
+        }
+    }
+
+    /// Whole frames through the real loop: AMARA_BENCH_MODEL=up_general, AMARA_BENCH_SIZE=2560x1440.
+    /// Run in release, with no other GPU load.
+    #[test]
+    #[ignore = "GPU benchmark, requires local weights and ORT"]
+    fn bench_frames() {
+        let env = |name: &str, or: &str| std::env::var(name).unwrap_or(or.into());
+        let dll = require_ort_dll().unwrap();
+        let size = env("AMARA_BENCH_SIZE", "2560x1440");
+        let (w, h) = size.split_once('x').map(|(w, h)| (w.parse::<usize>().unwrap(), h.parse::<usize>().unwrap())).unwrap();
+        for mid in env("AMARA_BENCH_MODEL", "up_general,up_span2").split(',') {
+            let t = Instant::now();
+            let mut up = Upscaler::new(HeldSession::lock(&dll).unwrap(), &format!("bench:{mid}"), true, || test_graph(mid), w, h, 2, tile_limits(mid, true), true, None).unwrap();
+            let load = t.elapsed().as_millis();
+            let cancel = AtomicBool::new(false);
+            let mut ms = Vec::new();
+            for i in 0..6usize {
+                let src: Vec<u8> = (0..w * h * 3).map(|v| ((v + i) * 2_654_435_761 >> 13) as u8).collect();
+                let t = Instant::now();
+                let out = up.frame(&src, &cancel, |_,_|{}).unwrap();
+                ms.push(t.elapsed().as_secs_f64() * 1000.0);
+                assert_eq!(out.len(), w * h * 12);
+            }
+            let first = ms.remove(0);
+            ms.sort_by(f64::total_cmp);
+            println!("{mid} {w}x{h} {} · {} · load={load}ms first={first:.0}ms median={:.0}ms vram={}MB",
+                up.device, up.plan, ms[2], crate::hwmon::sample_hw().gpu_vram_used_mb);
+        }
+    }
 
     #[test]
     fn f16_decoder_handles_common_values() {

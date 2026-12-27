@@ -1,6 +1,7 @@
 use crate::ffmpeg::{clean_win_path, ext_lower, find_ffmpeg, probe_media, IMG_COMPRESSIBLE_EXTS};
 use crate::settings::desktop_dir;
 use image::codecs::jpeg::JpegEncoder;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Cursor;
@@ -151,19 +152,71 @@ fn emit_log(app: &AppHandle, job_id: &str, line: impl Into<String>) {
 }
 
 fn emit_progress(app: &AppHandle, ev: JobProgressEvent) {
-    let _ = app.emit("job-progress", ev);
+    crate::power_saver::progress(app, ev);
 }
 
-/// Pure Rust image compression (zero Pillow, zero FFmpeg).
+/// Name and arguments of an H.264 encoder at a fixed quality. Every vendor calls that setting differently.
+pub fn h264_args(hw: Option<&str>, q: u32) -> (String, Vec<String>) {
+    let (label, args) = match hw {
+        Some("h264_nvenc") => (format!("h264_nvenc (CQ {q})"), format!("h264_nvenc -preset p4 -rc vbr -cq {q} -b:v 0 -pix_fmt yuv420p")),
+        Some("h264_amf") => (format!("h264_amf (QP {q})"), format!("h264_amf -rc cqp -qp_i {q} -qp_p {q} -pix_fmt yuv420p")),
+        Some("h264_qsv") => (format!("h264_qsv (ICQ {q})"), format!("h264_qsv -global_quality {q} -pix_fmt nv12")),
+        _ => (format!("libx264 (CRF {q})"), format!("libx264 -preset medium -crf {q} -pix_fmt yuv420p")),
+    };
+    (label, std::iter::once("-c:v").chain(args.split(' ')).map(String::from).collect())
+}
+
+/// Best quality whose file still fits. Four at a time, each on its own core, narrow it down in three rounds.
+fn best_quality_within(limit: usize, encode: impl Fn(u8) -> Result<Vec<u8>, String> + Sync) -> Result<(Vec<u8>, u8), String> {
+    let mut lo: u8 = 15;
+    let mut hi: u8 = 94;
+    let mut best = (encode(lo)?, lo);
+    while lo <= hi {
+        let mut probes: Vec<u8> = (0..4u16).map(|i| lo + ((hi - lo) as u16 * (2 * i + 1) / 8) as u8).collect();
+        probes.dedup();
+        let tried = probes.par_iter().map(|&q| Ok((q, encode(q)?))).collect::<Result<Vec<_>, String>>()?;
+        for (q, attempt) in tried {
+            if attempt.len() > limit {
+                hi = q - 1;
+                break;
+            }
+            best = (attempt, q);
+            lo = q + 1;
+        }
+    }
+    Ok(best)
+}
+
+/// The `image` crate only writes lossless WebP, which is several times larger than the photo it came from.
+fn lossy_webp(ff: &Path, img: &image::RgbaImage, quality: u8) -> Result<Vec<u8>, String> {
+    use std::io::Write;
+    let mut child = crate::ffmpeg::quiet_cmd(ff)
+        .args(["-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba"])
+        .args(["-s", &format!("{}x{}", img.width(), img.height()), "-i", "pipe:0"])
+        .args(["-vf", "format=bgra", "-c:v", "libwebp", "-quality", &quality.to_string(), "-f", "webp", "pipe:1"])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .spawn().map_err(|e| e.to_string())?;
+    // The whole picture is read before anything is written, so this cannot block.
+    let sent = child.stdin.take().ok_or("No encoder stdin")?.write_all(img.as_raw());
+    let done = child.wait_with_output().map_err(|e| e.to_string())?;
+    sent.map_err(|e| e.to_string())?;
+    if done.status.success() && !done.stdout.is_empty() { Ok(done.stdout) } else { Err("WebP encoding failed".into()) }
+}
+
+/// Image compression in Rust. Only lossy WebP needs FFmpeg.
 pub fn compress_image_file(
     src: &Path,
     out_dir_setting: &str,
     mode: &str,
     target_mb: f64,
+    custom_ffmpeg: &str,
 ) -> Result<(PathBuf, u64, u64, String), String> {
-    let before = fs::metadata(src).map_err(|e| e.to_string())?.len();
-    let img = image::open(src).map_err(|e| format!("Failed to decode image: {e}"))?;
+    let original = fs::read(src).map_err(|e| e.to_string())?;
     let src_ext = ext_lower(src);
+    if original.starts_with(b"RIFF") && original[..original.len().min(64)].windows(4).any(|w| w == b"ANIM") {
+        return Err("Animated WebP is not supported here, only its first frame would be left.".into());
+    }
+    let img = crate::imaging::open_photo(src)?;
     let target_ext = match src_ext.as_str() {
         "jpeg" | "jpg" => "jpg",
         "webp" => "webp",
@@ -171,50 +224,22 @@ pub fn compress_image_file(
         "bmp" | "png" => "png",
         _ => "jpg",
     };
-    let out = unique_output_path(src, out_dir_setting, "_compressed", target_ext);
+    let limit = (target_mb.max(0.05) * 1024.0 * 1024.0) as usize;
+    let lossy = |encode: &(dyn Fn(u8) -> Result<Vec<u8>, String> + Sync)| {
+        if mode == "target" { return best_quality_within(limit, encode); }
+        let q = classic_img_quality(mode);
+        Ok((encode(q)?, q))
+    };
 
-    let label = match target_ext {
+    let (mut bytes, label) = match target_ext {
         "jpg" => {
             let rgb = img.to_rgb8();
-            let (w, h) = rgb.dimensions();
-            let encode_q = |q: u8| -> Result<Vec<u8>, String> {
+            let (bytes, q) = lossy(&|q| {
                 let mut buf = Vec::new();
-                let mut enc = JpegEncoder::new_with_quality(&mut buf, q);
-                enc.encode(&rgb, w, h, image::ExtendedColorType::Rgb8)
-                    .map_err(|e| e.to_string())?;
+                JpegEncoder::new_with_quality(&mut buf, q).encode_image(&rgb).map_err(|e| e.to_string())?;
                 Ok(buf)
-            };
-
-            let (bytes, q_used) = if mode == "target" {
-                let limit = (target_mb.max(0.05) * 1024.0 * 1024.0) as usize;
-                let mut lo: u8 = 15;
-                let mut hi: u8 = 94;
-                let mut best = encode_q(lo)?;
-                let mut best_q = lo;
-                while lo <= hi {
-                    let mid = lo + (hi - lo) / 2;
-                    let attempt = encode_q(mid)?;
-                    if attempt.len() <= limit {
-                        best = attempt;
-                        best_q = mid;
-                        if mid == 94 {
-                            break;
-                        }
-                        lo = mid + 1;
-                    } else {
-                        if mid <= 15 {
-                            break;
-                        }
-                        hi = mid - 1;
-                    }
-                }
-                (best, best_q)
-            } else {
-                let q = classic_img_quality(mode);
-                (encode_q(q)?, q)
-            };
-            fs::write(&out, &bytes).map_err(|e| e.to_string())?;
-            format!("Rust JPEG (q={q_used})")
+            })?;
+            (bytes, format!("Rust JPEG (q={q})"))
         }
         "png" => {
             let rgba = img.to_rgba8();
@@ -225,24 +250,30 @@ pub fn compress_image_file(
                 _ => 2,
             };
             let bytes = crate::imaging::encode_png_oxipng(rgba.as_raw(), w, h, preset)?;
-            fs::write(&out, &bytes).map_err(|e| e.to_string())?;
-            format!("Rust PNG (p{preset}, lossless parallel)")
-        }
-        "webp" => {
-            let mut buf = Cursor::new(Vec::new());
-            img.write_to(&mut buf, image::ImageFormat::WebP)
-                .map_err(|e| e.to_string())?;
-            fs::write(&out, buf.into_inner()).map_err(|e| e.to_string())?;
-            "Rust WebP".to_string()
+            (bytes, format!("Rust PNG (p{preset}, lossless parallel)"))
         }
         _ => {
-            img.save(&out).map_err(|e| e.to_string())?;
-            format!("Rust {}", target_ext.to_uppercase())
+            let ff = find_ffmpeg(custom_ffmpeg).filter(|_| target_ext == "webp");
+            let rgba = img.to_rgba8();
+            match ff.map(|ff| lossy(&|q| lossy_webp(&ff, &rgba, q))) {
+                Some(Ok((bytes, q))) => (bytes, format!("WebP (q={q})")),
+                _ => {
+                    let format = if target_ext == "webp" { image::ImageFormat::WebP } else { image::ImageFormat::Tiff };
+                    let mut buf = Cursor::new(Vec::new());
+                    img.write_to(&mut buf, format).map_err(|e| e.to_string())?;
+                    (buf.into_inner(), format!("Rust {}", target_ext.to_uppercase()))
+                }
+            }
         }
     };
-
-    let after = fs::metadata(&out).map_err(|e| e.to_string())?.len();
-    Ok((out, before, after, label))
+    let before = original.len() as u64;
+    // Already compressed harder than this: the copy stays as it was.
+    if bytes.len() >= original.len() && (target_ext == src_ext || matches!(src_ext.as_str(), "jpeg" | "tif")) {
+        bytes = original;
+    }
+    let out = unique_output_path(src, out_dir_setting, "_compressed", target_ext);
+    fs::write(&out, &bytes).map_err(|e| e.to_string())?;
+    Ok((out, before, bytes.len() as u64, label))
 }
 
 async fn run_ffmpeg_pass(
@@ -438,7 +469,7 @@ pub async fn run_compress_job(
         let out_dir_c = out_dir_setting.clone();
         let mode_c = req.mode.clone();
         let (out, before, after, enc_label) =
-            tokio::task::spawn_blocking(move || compress_image_file(&src_c, &out_dir_c, &mode_c, target_mb))
+            tokio::task::spawn_blocking(move || compress_image_file(&src_c, &out_dir_c, &mode_c, target_mb, &custom_ffmpeg))
                 .await
                 .map_err(|e| e.to_string())??;
 
@@ -625,46 +656,9 @@ pub async fn run_compress_job(
             "0:a?".into(),
         ];
 
-        match chosen_hw.as_deref() {
-            Some("h264_nvenc") => {
-                encoder_used = format!("h264_nvenc (CQ {crf})");
-                args.extend([
-                    "-c:v".into(), "h264_nvenc".into(),
-                    "-preset".into(), "p4".into(),
-                    "-rc".into(), "vbr".into(),
-                    "-cq".into(), crf.to_string(),
-                    "-b:v".into(), "0".into(),
-                    "-pix_fmt".into(), "yuv420p".into(),
-                ]);
-            }
-            Some("h264_amf") => {
-                encoder_used = format!("h264_amf (QP {crf})");
-                args.extend([
-                    "-c:v".into(), "h264_amf".into(),
-                    "-rc".into(), "cqp".into(),
-                    "-qp_i".into(), crf.to_string(),
-                    "-qp_p".into(), crf.to_string(),
-                    "-pix_fmt".into(), "yuv420p".into(),
-                ]);
-            }
-            Some("h264_qsv") => {
-                encoder_used = format!("h264_qsv (ICQ {crf})");
-                args.extend([
-                    "-c:v".into(), "h264_qsv".into(),
-                    "-global_quality".into(), crf.to_string(),
-                    "-pix_fmt".into(), "nv12".into(),
-                ]);
-            }
-            _ => {
-                encoder_used = format!("libx264 (CRF {crf})");
-                args.extend([
-                    "-c:v".into(), "libx264".into(),
-                    "-preset".into(), "medium".into(),
-                    "-crf".into(), crf.to_string(),
-                    "-pix_fmt".into(), "yuv420p".into(),
-                ]);
-            }
-        }
+        let (label, codec) = h264_args(chosen_hw.as_deref(), crf as u32);
+        encoder_used = label;
+        args.extend(codec);
 
         args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "128k".into()]);
         if container == "mp4" {
@@ -732,6 +726,38 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_never_grows() {
+        let dir = tempfile::tempdir().unwrap();
+        let noisy = image::RgbImage::from_fn(200, 200, |x, y| image::Rgb([(x * y % 251) as u8, (x * 7 % 200) as u8, (y * 13 % 220) as u8]));
+        let mut raw = Vec::new();
+        JpegEncoder::new_with_quality(&mut raw, 20).encode_image(&noisy).unwrap();
+        let src = dir.path().join("small.jpg");
+        fs::write(&src, &raw).unwrap();
+        let (out, before, after, _) = compress_image_file(&src, dir.path().to_str().unwrap(), "light", 1.0, "").unwrap();
+        assert_eq!((before, after), (raw.len() as u64, raw.len() as u64));
+        assert_eq!(fs::read(out).unwrap(), raw);
+    }
+
+    #[test]
+    #[ignore = "requires FFmpeg"]
+    fn webp_gets_smaller_and_keeps_transparency() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.webp");
+        let art = image::RgbaImage::from_fn(300, 200, |x, y| image::Rgba([(x * y % 251) as u8, (x * 7 % 200) as u8, 90, if x < 100 { 0 } else { 255 }]));
+        art.save(&src).unwrap();
+        let sizes = ["light", "balanced", "strong"].map(|mode| {
+            let (out, before, after, _) = compress_image_file(&src, dir.path().to_str().unwrap(), mode, 1.0, "").unwrap();
+            let img = image::open(out).unwrap().to_rgba8();
+            assert_eq!((img.dimensions(), img.get_pixel(10, 10)[3], img.get_pixel(200, 10)[3]), ((300, 200), 0, 255));
+            assert!(after < before, "{mode}: {before} -> {after}");
+            after
+        });
+        assert!(sizes[0] > sizes[1] && sizes[1] > sizes[2]);
+        let (_, _, after, _) = compress_image_file(&src, dir.path().to_str().unwrap(), "target", 0.06, "").unwrap();
+        assert!(after <= 62_914, "{after}");
+    }
+
+    #[test]
     fn pure_rust_jpeg_compress_preserves_resolution_and_shrinks() {
         let dir = std::env::temp_dir().join("amara_v4_test_img");
         let _ = fs::remove_dir_all(&dir);
@@ -754,7 +780,7 @@ mod tests {
         fs::write(&src, &raw).unwrap();
 
         let (out, before, after, label) =
-            compress_image_file(&src, &dir.to_string_lossy(), "strong", 1.0).unwrap();
+            compress_image_file(&src, &dir.to_string_lossy(), "strong", 1.0, "").unwrap();
         assert!(out.is_file());
         assert!(after < before, "Expected compressed ({after}) < original ({before})");
         assert_eq!(image::image_dimensions(&out).unwrap(), (320, 200));

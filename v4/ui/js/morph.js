@@ -140,10 +140,6 @@ export function captureMorph(ws) {
     kind: p.kind,
     rect: p.rect,
     glyphInfo: p.glyphInfo,
-    isGlassDrop: p.el.classList.contains("glass-stage") || p.el.classList.contains("is-glass-drop"),
-    bg: getComputedStyle(p.el).backgroundColor,
-    border: getComputedStyle(p.el).borderColor,
-    radius: getComputedStyle(p.el).borderRadius,
     text: p.text,
   }));
   return clones;
@@ -188,7 +184,7 @@ export function playMorph(oldParts, ws, durationMs = 540) {
     }
   }
 
-  // Create lightweight overlay layer for flying title glyphs + exiting ghosts
+  // Only the moving glyphs need an overlay.
   const layer = document.createElement("div");
   layer.className = "morph-layer";
   document.body.appendChild(layer);
@@ -207,8 +203,9 @@ export function playMorph(oldParts, ws, durationMs = 540) {
     // Individual flying title glyphs (exact `morph.py` match_letters!)
     if (a.kind === "title" && a.glyphInfo && b.glyphInfo && a.text !== b.text) {
       const { pairs: gPairs, leftoverOld } = matchLetters(a.glyphInfo.glyphs, b.glyphInfo.glyphs);
-      el.style.visibility = "hidden";
-      animatedEls.push(() => { el.style.visibility = ""; });
+      // Status requests may replace the title node while the letters are in flight.
+      // Keep the handoff on the stable studio container across those re-renders.
+      ws.classList.add("moving-title");
 
       const nodes = [];
       const mkSpan = (ch, info) => {
@@ -240,20 +237,12 @@ export function playMorph(oldParts, ws, durationMs = 540) {
         const sp = mkSpan(og.ch, a.glyphInfo);
         nodes.push({ type: "out", sp, ox: og.x, oy: og.y, lag: (oi / Math.max(1, a.glyphInfo.glyphs.length)) * 0.1 });
       }
-      titleJob = { el, nodes, dur: durationMs * 0.92 };
+      titleJob = { nodes, dur: durationMs * 0.92 };
       return;
     }
 
-    // Steady DropZone: box does not move, only inner demo/text crossfades smoothly!
-    if (a.kind === "drop" && nearRect(a.rect, b.rect)) {
-      const anim = el.animate([{ opacity: 0.35 }, { opacity: 1 }], {
-        duration: 240,
-        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-        fill: "backwards",
-      });
-      animatedEls.push(() => anim.cancel());
-      return;
-    }
+    // A stationary surface stays fully visible throughout the transition.
+    if (a.kind === "drop" && nearRect(a.rect, b.rect)) return;
 
     // FLIP spatial glide & subtle scale from old rect -> new rect
     const dx = a.rect.left - b.rect.left;
@@ -261,59 +250,29 @@ export function playMorph(oldParts, ws, durationMs = 540) {
     const sx = Math.max(0.72, Math.min(1.38, a.rect.width / Math.max(1, b.rect.width)));
     const sy = Math.max(0.58, Math.min(1.55, a.rect.height / Math.max(1, b.rect.height)));
 
-    if (a.kind === "card" || a.kind === "drop") {
-      // Box shell morphs smoothly via ghost frame if size differs noticeably, while new interior fades in cleanly
-      const ghost = document.createElement("div");
-      ghost.className = "morph-box-ghost";
-      ghost.style.left = `${a.rect.left}px`;
-      ghost.style.top = `${a.rect.top}px`;
-      ghost.style.width = `${a.rect.width}px`;
-      ghost.style.height = `${a.rect.height}px`;
-      ghost.style.borderRadius = a.kind === "drop" ? "16px" : "18px";
-      ghost.style.background = a.isGlassDrop ? "transparent" : (a.bg || "rgba(0,0,0,0.62)");
-      ghost.style.border = `1px solid ${a.isGlassDrop ? "rgba(255,255,255,0.09)" : "rgba(255,255,255,0.08)"}`;
-      layer.appendChild(ghost);
-
-      const gAnim = ghost.animate(
-        [
-          { left: `${a.rect.left}px`, top: `${a.rect.top}px`, width: `${a.rect.width}px`, height: `${a.rect.height}px`, opacity: 0.92 },
-          { left: `${b.rect.left}px`, top: `${b.rect.top}px`, width: `${b.rect.width}px`, height: `${b.rect.height}px`, opacity: 0.0 },
-        ],
-        { duration: durMs, delay: delayMs, easing: "cubic-bezier(0.65, 0, 0.35, 1)", fill: "forwards" }
-      );
-      animatedEls.push(() => gAnim.cancel());
-
-      const cAnim = el.animate(
-        [
-          { opacity: 0, transform: `translate(${Math.round(dx * 0.25)}px, ${Math.round(dy * 0.25 + 6)}px)` },
-          { opacity: 0, offset: 0.22 },
-          { opacity: 1, transform: "translate(0px, 0px)" },
-        ],
-        { duration: durMs, delay: delayMs, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "backwards" }
-      );
-      animatedEls.push(() => cAnim.cancel());
-    } else {
-      const anim = el.animate(
-        [
-          { opacity: 0.15, transformOrigin: "top left", transform: `translate(${Math.round(dx * 0.55)}px, ${Math.round(dy * 0.55)}px) scale(${a.kind === "primary" ? 1 : (1 + (sx - 1) * 0.12)}, ${a.kind === "primary" ? 1 : (1 + (sy - 1) * 0.12)})` },
-          { opacity: 1, transformOrigin: "top left", transform: "translate(0px, 0px) scale(1, 1)" },
-        ],
-        { duration: durMs * 0.85, delay: delayMs, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "backwards" }
-      );
-      animatedEls.push(() => anim.cancel());
-    }
+    // Resizing a WebGL drop canvas clears its framebuffer. Translate it at
+    // its final resolution rather than allocating a different size per frame.
+    const moveOnly = a.kind === "drop" || a.kind === "primary";
+    const anim = el.animate(
+      [
+        { transformOrigin: "top left", transform: `translate(${Math.round(dx * 0.55)}px, ${Math.round(dy * 0.55)}px) scale(${moveOnly ? 1 : (1 + (sx - 1) * 0.12)}, ${moveOnly ? 1 : (1 + (sy - 1) * 0.12)})` },
+        { transformOrigin: "top left", transform: "translate(0px, 0px) scale(1, 1)" },
+      ],
+      { duration: durMs * 0.85, delay: delayMs, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "backwards" }
+    );
+    animatedEls.push(() => anim.cancel());
   });
 
   // 2. Unmatched new elements rise gently from below with stagger
   onlyNew.forEach((b, i) => {
     const anim = b.el.animate(
       [
-        { opacity: 0, transform: "translateY(14px) scale(0.985)" },
+        { opacity: 0.82, transform: "translateY(7px)" },
         { opacity: 1, transform: "translateY(0px) scale(1)" },
       ],
       {
         duration: Math.round(durationMs * 0.62),
-        delay: Math.min(200, 50 + i * 42),
+        delay: Math.min(90, i * 22),
         easing: "cubic-bezier(0.22, 1, 0.36, 1)",
         fill: "backwards",
       }
@@ -327,7 +286,7 @@ export function playMorph(oldParts, ws, durationMs = 540) {
   const finish = () => {
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
     clearTimeout(timer);
-    if (titleJob) titleJob.el.style.visibility = "";
+    if (titleJob) ws.classList.remove("moving-title");
     animatedEls.forEach((fn) => { try { fn(); } catch {} });
     layer.remove();
     if (activeMorphCleanup === finish) activeMorphCleanup = null;
@@ -360,11 +319,11 @@ export function playMorph(oldParts, ws, durationMs = 540) {
       if (t < 1) {
         raf = requestAnimationFrame(step);
       } else {
-        titleJob.el.style.visibility = "";
+        ws.classList.remove("moving-title");
         titleJob.nodes.forEach((n) => n.sp.remove());
       }
     };
-    raf = requestAnimationFrame(step);
+    step(start);
   }
 
   timer = setTimeout(finish, durationMs + 140);

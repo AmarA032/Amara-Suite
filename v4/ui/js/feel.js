@@ -1,3 +1,5 @@
+import { bindControlMotion, motionEnabled } from "./convert-motion.js";
+import { requestEffectFrame, cancelEffectFrame } from "./effect-frames.js";
 /**
  * Amara Suite v4.0 — Full Tactile Feel, Motion, Particle Backdrop & UI Sound Engine
  * Exact 1:1 port of:
@@ -285,59 +287,18 @@ class ParticleEngine {
       const dt = Math.min(0.05, Math.max(0.001, (now - this.last) / 1000));
       this.last = now;
       this._step(dt, now);
-      this.raf = requestAnimationFrame(tick);
+      this.raf = requestEffectFrame(tick);
     };
-    this.raf = requestAnimationFrame(tick);
+    this.raf = requestEffectFrame(tick);
   }
 
   stop() {
-    if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
+    if (this.raf) { cancelEffectFrame(this.raf); this.raf = 0; }
   }
 }
 
-/* --------------------------------------------------------------------------
-   Global Button Ripple (`feel.Ripple`, 380ms) + Liquid Glass Knobs (`glassknob.py`)
-   -------------------------------------------------------------------------- */
 export function bindGlobalFeel() {
-  document.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 || document.body.classList.contains("no-anim")) return;
-    const btn = e.target.closest?.(".btn-primary, .btn-outline, .btn-tool, .btn-danger, .calc-key, .preset-btn");
-    if (btn && !btn.disabled) {
-      const r = btn.getBoundingClientRect();
-      const x = e.clientX - r.left;
-      const y = e.clientY - r.top;
-      const far = Math.max(
-        Math.hypot(x, y), Math.hypot(r.width - x, y),
-        Math.hypot(x, r.height - y), Math.hypot(r.width - x, r.height - y)
-      );
-      const rip = document.createElement("span");
-      rip.className = "btn-ripple";
-      rip.style.left = `${x}px`;
-      rip.style.top = `${y}px`;
-      rip.style.width = `${far * 2}px`;
-      rip.style.height = `${far * 2}px`;
-      btn.appendChild(rip);
-      setTimeout(() => rip.remove(), 410);
-    }
-
-    // Liquid glass slider knob swell
-    const rng = e.target.closest?.("input.range-slider");
-    if (rng) {
-      rng.classList.add("is-glass");
-      const up = () => { rng.classList.remove("is-glass"); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); };
-      window.addEventListener("pointerup", up, { passive: true });
-      window.addEventListener("pointercancel", up, { passive: true });
-    }
-
-    // Liquid glass switch bead swell while held or toggling
-    const sw = e.target.closest?.(".switch");
-    if (sw && !sw.disabled) {
-      sw.classList.add("is-glass");
-      const clear = () => setTimeout(() => sw.classList.remove("is-glass"), 220);
-      window.addEventListener("pointerup", clear, { once: true, passive: true });
-      window.addEventListener("pointercancel", clear, { once: true, passive: true });
-    }
-  }, { passive: true });
+  bindControlMotion();
 
   // Dynamic filled sub-page track on range sliders (matches QSlider::sub-page:horizontal)
   const syncRange = (el) => {
@@ -378,24 +339,28 @@ export function syncSegmentedBars(root) {
       ink.className = "seg-ink";
       bar.appendChild(ink);
     }
-    const br = bar.getBoundingClientRect();
-    const ar = active.getBoundingClientRect();
-    if (!ar.width) return;
-    const left = ar.left - br.left + bar.scrollLeft;
-    const width = ar.width;
+    // Use layout coordinates so press transforms and the page morph cannot
+    // skew the selected position. Restored tabs start at their final bounds.
+    const left = active.offsetLeft;
+    const width = active.offsetWidth;
+    if (!width) return;
     const key = bar.id || bar.dataset.segKey || `seg_${idx}`;
+    const selection = JSON.stringify(active.dataset);
     const prev = prevSegRects.get(key);
-    prevSegRects.set(key, { left, width });
+    prevSegRects.set(key, { left, width, selection });
 
-    if (prev && !document.body.classList.contains("no-anim") && (Math.abs(prev.left - left) > 1 || Math.abs(prev.width - width) > 1)) {
-      ink.style.transition = "none";
-      ink.style.transform = `translateX(${prev.left.toFixed(1)}px)`;
-      ink.style.width = `${prev.width.toFixed(1)}px`;
-      void ink.offsetWidth;
-      ink.style.transition = "";
+    const transform = `translateX(${left}px)`;
+    ink.style.transform = transform;
+    ink.style.width = `${width}px`;
+    ink.style.top = `${active.offsetTop + active.offsetHeight - 2}px`;
+    if (prev && prev.selection !== selection && motionEnabled() &&
+        (prev.left !== left || prev.width !== width)) {
+      for (const animation of ink.getAnimations()) animation.cancel();
+      ink.animate([
+        { transform:`translateX(${prev.left}px)`, width:`${prev.width}px` },
+        { transform, width:`${width}px` },
+      ], { duration:240, easing:"cubic-bezier(.22,1,.36,1)" });
     }
-    ink.style.transform = `translateX(${left.toFixed(1)}px)`;
-    ink.style.width = `${width.toFixed(1)}px`;
   });
 }
 
@@ -700,7 +665,7 @@ export function createDragFX(ufuk) {
     bead.style.opacity = a.toFixed(3);
     bead.style.transform = `translate3d(${cx.toFixed(1)}px, ${cy.toFixed(1)}px, 0) translate(-50%,-50%) rotate(${ang.toFixed(3)}rad) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`;
     ufuk?.setDrop?.(cx, cy, R * r, a);
-    raf = requestAnimationFrame(tick);
+    raf = requestEffectFrame(tick);
   };
 
   return {
@@ -709,7 +674,7 @@ export function createDragFX(ufuk) {
       if (document.body.classList.contains("no-anim") || x == null || y == null) return;
       if (mode === "idle" || mode === "drop") { cx = x; cy = y; vx = 0; vy = 0; }
       gx = x; gy = y; mode = "follow";
-      if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); }
+      if (!raf) { last = performance.now(); raf = requestEffectFrame(tick); }
     },
     leave() {
       glow.classList.remove("is-on");
@@ -778,9 +743,9 @@ export function spawnBurst(anchorEl) {
       ctx.beginPath(); ctx.arc(x, y, p.sz * (1 - 0.4 * k), 0, Math.PI * 2); ctx.fill();
     }
     ctx.globalAlpha = 1;
-    requestAnimationFrame(step);
+    requestEffectFrame(step);
   };
-  requestAnimationFrame(step);
+  requestEffectFrame(step);
 }
 
 /* --------------------------------------------------------------------------
@@ -844,7 +809,7 @@ export function bindCardRimLight(root) {
   });
 
   const tick = (now) => {
-    raf = requestAnimationFrame(tick);
+    raf = requestEffectFrame(tick);
     if (document.hidden || !document.body.classList.contains("ufuk-on")) return;
     const dt = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
     lastTs = now;
@@ -919,8 +884,8 @@ export function bindCardRimLight(root) {
       el.style.setProperty("--rim-arc", `${arc}deg`);
     }
   };
-  raf = requestAnimationFrame(tick);
-  return () => { if (raf) cancelAnimationFrame(raf); };
+  raf = requestEffectFrame(tick);
+  return () => { if (raf) cancelEffectFrame(raf); };
 }
 
 /* --------------------------------------------------------------------------
@@ -949,7 +914,7 @@ export function upgradeSmoothDetails(root = document) {
     };
 
     sum.addEventListener("click", (e) => {
-      if (document.body.classList.contains("no-anim") || typeof det.animate !== "function") return;
+      if (!motionEnabled() || typeof det.animate !== "function") return;
       e.preventDefault();
       if (anim) { anim.cancel(); anim = null; }
       if (bodyAnim) { bodyAnim.cancel(); bodyAnim = null; }
@@ -963,6 +928,7 @@ export function upgradeSmoothDetails(root = document) {
         det.classList.add("is-anim-open");
         const startH = det.offsetHeight;
         det.open = true;
+        syncSegmentedBars(det);
         // Measure natural full height including margins/padding
         const endH = det.scrollHeight;
         det.style.height = `${startH}px`;
@@ -1194,7 +1160,7 @@ export function upgradeSelects(root) {
       sounds.click();
 
       const menu = document.createElement("div");
-      menu.className = "v3-select-menu";
+      menu.className = "v3-select-menu cv-menu";
       menu.setAttribute("role", "listbox");
       if (select.id) menu.dataset.forSelect = select.id;
 
@@ -1342,17 +1308,7 @@ export function upgradeSelects(root) {
       const mh = Math.min(menu.scrollHeight + 12, maxH);
 
       const flipUp = spaceBelow < mh && spaceAbove > spaceBelow;
-      let upGap = 6;
-      if (flipUp) {
-        const prevLbl = wrap.previousElementSibling;
-        if (prevLbl && prevLbl.classList.contains("field-label")) {
-          const lr = prevLbl.getBoundingClientRect();
-          if (lr.height > 0 && tr.top - lr.top < 44 && lr.top - mh - 6 >= 8) {
-            upGap = (tr.top - lr.top) + 6;
-          }
-        }
-      }
-      const top = flipUp ? Math.max(8, tr.top - mh - upGap) : Math.min(vh - mh - 8, tr.bottom + 6);
+      const top = flipUp ? Math.max(8, tr.top - mh - 6) : Math.min(vh - mh - 8, tr.bottom + 6);
       const rtl = document.documentElement.dir === "rtl";
       let left = rtl ? tr.right - Math.min(w, vw - 20) : tr.left;
       left = Math.max(8, Math.min(vw - Math.min(w, vw - 20) - 8, left));
@@ -1360,12 +1316,17 @@ export function upgradeSelects(root) {
       menu.style.left = `${left.toFixed(1)}px`;
       menu.style.top = `${top.toFixed(1)}px`;
       if (flipUp) menu.classList.add("is-up");
+      const shift = flipUp ? tr.bottom - top - menu.offsetHeight : tr.top - top;
+      menu.style.setProperty("--cv-shift", shift + "px");
+      menu.style.setProperty("--cv-start", tr.height + "px");
+      void menu.offsetHeight;
 
       trigger.classList.add("is-open");
       trigger.setAttribute("aria-expanded", "true");
       activeSelectMenu = { menu, trigger, select, opts, hi, syncLabel, previewEl, onHighlight: showPreview };
 
       requestAnimationFrame(() => {
+        if (activeSelectMenu?.menu !== menu) return;
         menu.classList.add("is-open");
         opts[hi]?.scrollIntoView({ block: "nearest" });
       });
@@ -1481,482 +1442,6 @@ export function upgradeNumberInputs(root) {
       btn.addEventListener("pointercancel", () => stopHold(false));
     });
   });
-}
-
-/* --------------------------------------------------------------------------
-   Physics-Based Sidebar GlowBar (`amara/widgets/sidebar.py` GlowBar + organic
-   outward curved whip/recoil spring, volume-conserving squash & stretch,
-   velocity sparks trail & arrival burst fan, 0% idle CPU when settled!)
-   -------------------------------------------------------------------------- */
-function parseCssColor(str, fallback = [245, 245, 247]) {
-  const s = (str || "").trim();
-  if (s.startsWith("#")) {
-    const h = s.slice(1);
-    if (h.length === 3) {
-      return [parseInt(h[0] + h[0], 16), parseInt(h[1] + h[1], 16), parseInt(h[2] + h[2], 16)];
-    }
-    if (h.length >= 6) {
-      return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
-    }
-  }
-  const m = s.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
-  if (m) return [Number(m[1]), Number(m[2]), Number(m[3])];
-  return fallback;
-}
-
-function rgbMix(a, b, f) {
-  const k = Math.max(0, Math.min(1, f));
-  return [
-    Math.round(a[0] + (b[0] - a[0]) * k),
-    Math.round(a[1] + (b[1] - a[1]) * k),
-    Math.round(a[2] + (b[2] - a[2]) * k),
-  ];
-}
-
-export function createGlowBarPhysics(canvas, sidebar, nav) {
-  if (!canvas || !sidebar || !nav) {
-    return { sync() {}, follow() {}, setIdle() {}, resize() {}, watch() {} };
-  }
-  const ctx = canvas.getContext("2d");
-  const BAR_W = 3.0;
-  const LEAD = [640.0, 0.48];   // fast snappy leading edge — overshoots & rebounds
-  const TRAIL = [175.0, 0.49];  // elastic trailing edge — dramatic liquid stretch & juicy landing squash
-  const SIDE = [360.0, 0.62];   // horizontal glide between top-level and indented child items
-  const BOW = [265.0, 0.42];    // outward horizontal arc recoil — swings outside the straight line!
-  const MAX_SPARKS = 88;
-  const WHITE = [255, 246, 242];
-
-  const mkSpring = (x = 0) => ({ x, v: 0 });
-  const stepSpring = (s, target, k, zeta, dt) => {
-    s.v += (k * (target - s.x) - 2.0 * zeta * Math.sqrt(k) * s.v) * dt;
-    s.x += s.v * dt;
-  };
-
-  const topS = mkSpring();
-  const botS = mkSpring();
-  const xS = mkSpring();
-  const bowS = mkSpring();
-
-  let w = 220, h = 700, dpr = 1;
-  let alpha = 0;
-  let activeWidget = null;
-  let prevWidget = null;
-  let targetRect = null;
-  let baseLen = 18;
-  let leadDir = 1;
-  let traveling = false;
-  let burstPending = false;
-  let idleFx = false;
-  let watchLeft = 0;
-  let moteIn = 0.45;
-  let time = 0;
-  let sparks = [];
-  let raf = 0;
-  let lastTs = 0;
-
-  const isAnimated = () => !document.body.classList.contains("no-anim");
-  const isRtl = () => document.documentElement.dir === "rtl";
-
-  const resize = () => {
-    const r = sidebar.getBoundingClientRect();
-    w = Math.max(1, r.width);
-    h = Math.max(1, r.height);
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-    if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    draw();
-  };
-
-  const pickWidget = () => {
-    const active = sidebar.querySelector(".nav-item.is-active");
-    if (!active) return null;
-    const tray = active.closest(".cat-tray");
-    if (tray && !tray.classList.contains("is-open")) {
-      const catBtn = tray.closest(".cat-group")?.querySelector(".cat-btn");
-      return catBtn || null;
-    }
-    return active;
-  };
-
-  const rectFor = (el) => {
-    if (!el || !el.isConnected) return null;
-    const sr = sidebar.getBoundingClientRect();
-    const r = el.getBoundingClientRect();
-    if (r.height < 6 || r.width < 10) return null;
-    const isChild = el.classList.contains("child");
-    const inset = isChild ? 18 : 4;
-    const left = isRtl()
-      ? (r.right - sr.left) - inset - BAR_W
-      : (r.left - sr.left) + inset;
-    const len = 18;
-    const top = (r.top - sr.top) + (r.height - len) * 0.5;
-    return { left, top, bot: top + len, len, inFooter: Boolean(el.closest(".side-footer")) };
-  };
-
-  const snap = (r) => {
-    topS.x = r.top; botS.x = r.bot; xS.x = r.left; bowS.x = 0;
-    topS.v = botS.v = xS.v = bowS.v = 0;
-    traveling = false;
-    burstPending = false;
-    if (!isAnimated()) alpha = 1;
-  };
-
-  const shift = (dx, dy) => {
-    if (!dx && !dy) return;
-    topS.x += dy;
-    botS.x += dy;
-    xS.x += dx;
-    for (const s of sparks) { s.x += dx; s.y += dy; }
-  };
-
-  const explode = (x, y) => {
-    if (!isAnimated()) return;
-    const dir = isRtl() ? -1 : 1;
-    const base = leadDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
-    for (let i = 0; i < 10; i++) {
-      const a = base + (Math.random() - 0.5) * 2.5;
-      const sp = 42 + Math.random() * 135;
-      sparks.push({
-        x, y,
-        vx: -Math.abs(Math.cos(a)) * sp * dir,
-        vy: Math.sin(a) * sp,
-        life: 0,
-        maxLife: 0.24 + Math.random() * 0.30,
-        size: 0.8 + Math.random() * 1.15,
-        flt: false,
-      });
-    }
-    if (sparks.length > MAX_SPARKS) sparks.splice(0, sparks.length - MAX_SPARKS);
-  };
-
-  const spawnTrail = (dt, speed) => {
-    let n = 130.0 * Math.min(1, speed / 880) * dt;
-    n = Math.floor(n) + (Math.random() < n - Math.floor(n) ? 1 : 0);
-    const dir = isRtl() ? -1 : 1;
-    const leadS = leadDir > 0 ? botS : topS;
-    const top = Math.min(topS.x, botS.x);
-    const bot = Math.max(topS.x, botS.x);
-    const span = Math.max(1, bot - top);
-    for (let i = 0; i < n && sparks.length < MAX_SPARKS; i++) {
-      const u = Math.random();
-      const y = top + u * span;
-      // Place spark directly on the curved quadratic spine!
-      const curveOff = 2 * u * (1 - u) * bowS.x;
-      const cx = xS.x + BAR_W * 0.5 + curveOff;
-      sparks.push({
-        x: cx + (Math.random() - 0.5) * 2,
-        y,
-        vx: dir * (-62 + Math.random() * 82),
-        vy: leadS.v * (Math.random() * 0.12) + (Math.random() - 0.5) * 44,
-        life: 0,
-        maxLife: 0.26 + Math.random() * 0.44,
-        size: 0.7 + Math.random() * 1.1,
-        flt: false,
-      });
-    }
-  };
-
-  const draw = () => {
-    if (!ctx) return;
-    ctx.clearRect(0, 0, w, h);
-    if (alpha <= 0.005 && !sparks.length) return;
-
-    const cs = getComputedStyle(document.documentElement);
-    const acc = parseCssColor(cs.getPropertyValue("--accent"));
-    const dark = !document.body.classList.contains("theme-light");
-
-    const sr = sidebar.getBoundingClientRect();
-    const nr = nav.getBoundingClientRect();
-    const clipTop = Math.max(0, nr.top - sr.top - 4);
-    const crossingFooter =
-      targetRect?.inFooter ||
-      prevWidget?.closest?.(".side-footer") ||
-      (traveling && Math.max(topS.x, botS.x) > nr.bottom - sr.top);
-    const clipBot = crossingFooter ? h : (nr.bottom - sr.top + 4);
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, clipTop, w, Math.max(0, clipBot - clipTop));
-    ctx.clip();
-
-    const top = Math.min(topS.x, botS.x);
-    const bot = Math.max(topS.x, botS.x);
-    const length = Math.max(2, bot - top);
-    const speed = Math.max(Math.abs(topS.v), Math.abs(botS.v));
-    const boost = Math.min(1, speed / 1200);
-    const breathe = idleFx ? 0.5 + 0.5 * Math.sin(time * 1.7) : 0.5;
-
-    // Volume-conserving squash & stretch (`sidebar.py`: thins when stretched, puffs wide on compression!)
-    const barW = BAR_W * Math.max(0.54, Math.min(1.85, Math.sqrt(baseLen / length)));
-    const baseCx = xS.x + BAR_W * 0.5;
-    const midY = (top + bot) * 0.5;
-    const bow = bowS.x;
-    const midCx = baseCx + bow * 0.5;
-
-    // Soft elongated radial bloom halo
-    if (alpha > 0.01) {
-      const glowA = Math.min(1, alpha * (0.32 + 0.30 * boost + 0.08 * breathe) * (dark ? 1.0 : 0.58));
-      const rx = 12 + 10 * boost + Math.abs(bow) * 0.45;
-      const ry = length * 0.5 + 13;
-      ctx.save();
-      ctx.translate(midCx, midY);
-      ctx.scale(rx, ry);
-      const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-      grad.addColorStop(0, `rgba(${acc[0]},${acc[1]},${acc[2]},${glowA.toFixed(3)})`);
-      grad.addColorStop(0.45, `rgba(${acc[0]},${acc[1]},${acc[2]},${(glowA * 0.34).toFixed(3)})`);
-      grad.addColorStop(1, `rgba(${acc[0]},${acc[1]},${acc[2]},0)`);
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(0, 0, 1, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
-      // Main luminous capsule — curves outward organically via quadratic spine while bowing!
-      const capR = barW * 0.5;
-      const y0 = top + Math.min(capR, length * 0.35);
-      const y1 = bot - Math.min(capR, length * 0.35);
-
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      ctx.strokeStyle = `rgba(${acc[0]},${acc[1]},${acc[2]},${alpha.toFixed(3)})`;
-      ctx.lineWidth = barW;
-      ctx.beginPath();
-      ctx.moveTo(baseCx, y0);
-      if (Math.abs(bow) > 0.12) {
-        ctx.quadraticCurveTo(baseCx + bow, midY, baseCx, y1);
-      } else {
-        ctx.lineTo(baseCx, y1);
-      }
-      ctx.stroke();
-
-      // Hot luminous pearl inner core
-      if (length > 5) {
-        const hot = rgbMix(acc, WHITE, dark ? 0.65 : 0.38);
-        const hotA = alpha * (0.58 + 0.42 * boost);
-        const iy0 = top + Math.min(capR + 1.5, length * 0.42);
-        const iy1 = bot - Math.min(capR + 1.5, length * 0.42);
-        ctx.strokeStyle = `rgba(${hot[0]},${hot[1]},${hot[2]},${hotA.toFixed(3)})`;
-        ctx.lineWidth = Math.max(0.85, barW * 0.38);
-        ctx.beginPath();
-        ctx.moveTo(baseCx, iy0);
-        if (Math.abs(bow) > 0.12) {
-          ctx.quadraticCurveTo(baseCx + bow, midY, baseCx, iy1);
-        } else {
-          ctx.lineTo(baseCx, iy1);
-        }
-        ctx.stroke();
-      }
-    }
-
-    // Sparks trail + arrival burst + gentle idle floating motes
-    for (const s of sparks) {
-      const p = s.life / s.maxLife;
-      const k = s.flt ? Math.sin(Math.PI * p) * 0.72 : 1 - p;
-      const col = rgbMix(acc, WHITE, k * (dark ? 0.85 : 0.42));
-      const sa = Math.max(0, Math.min(1, k * (dark ? 0.92 : 0.78)));
-      const rad = s.size * (0.55 + 0.45 * k);
-      ctx.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},${sa.toFixed(3)})`;
-      ctx.beginPath();
-      ctx.arc(s.x, s.y, rad, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    ctx.restore();
-    canvas.dataset.state = traveling ? "traveling" : "resting";
-    canvas.dataset.y = midY.toFixed(1);
-    canvas.dataset.len = length.toFixed(1);
-    canvas.dataset.bow = bow.toFixed(2);
-    canvas.dataset.w = barW.toFixed(2);
-  };
-
-  const advance = (dt) => {
-    time += dt;
-    watchLeft = Math.max(0, watchLeft - dt);
-    const r = rectFor(activeWidget);
-    if (r && targetRect && !traveling) {
-      shift(r.left - targetRect.left, r.top - targetRect.top);
-    }
-    targetRect = r;
-    const goalA = r ? 1 : 0;
-    alpha += (goalA - alpha) * Math.min(1, dt * 11);
-    if (Math.abs(goalA - alpha) < 0.01) alpha = goalA;
-
-    if (r) {
-      if (traveling && isAnimated()) {
-        const leadS = leadDir > 0 ? botS : topS;
-        const trailS = leadDir > 0 ? topS : botS;
-        const leadT = leadDir > 0 ? r.bot : r.top;
-        const trailT = leadDir > 0 ? r.top : r.bot;
-        const steps = Math.max(1, Math.ceil(dt / 0.004));
-        const sub = dt / steps;
-        const minLen = baseLen * 0.42;
-        const over = baseLen * 0.65;
-        let speed = 0;
-
-        for (let i = 0; i < steps; i++) {
-          stepSpring(leadS, leadT, LEAD[0], LEAD[1], sub);
-          stepSpring(trailS, trailT, TRAIL[0], TRAIL[1], sub);
-          stepSpring(xS, r.left, SIDE[0], SIDE[1], sub);
-          stepSpring(bowS, 0, BOW[0], BOW[1], sub);
-
-          if ((leadS.x - leadT) * leadDir > over) {
-            leadS.x = leadT + over * leadDir;
-            leadS.v *= -0.32;
-            // Subtle crisp side bounce when leading edge slaps overshoot stop!
-            const outDir = isRtl() ? 1 : -1;
-            bowS.v += outDir * -85;
-          }
-          if (botS.x - topS.x < minLen) {
-            if (leadDir > 0) topS.x = botS.x - minLen;
-            else botS.x = topS.x + minLen;
-            trailS.v = leadS.v + (trailS.v - leadS.v) * -0.38;
-          }
-          speed = Math.max(Math.abs(topS.v), Math.abs(botS.v));
-        }
-
-        if (burstPending && Math.abs(leadS.x - leadT) < 3.0) {
-          burstPending = false;
-          explode(xS.x + BAR_W * 0.5, leadS.x);
-        }
-        if (speed > 55) spawnTrail(dt, speed);
-
-        const settled =
-          Math.abs(topS.x - r.top) < 0.35 &&
-          Math.abs(botS.x - r.bot) < 0.35 &&
-          Math.abs(xS.x - r.left) < 0.35 &&
-          Math.abs(bowS.x) < 0.25 &&
-          Math.max(Math.abs(topS.v), Math.abs(botS.v), Math.abs(xS.v), Math.abs(bowS.v)) < 8;
-        if (settled) {
-          topS.x = r.top; botS.x = r.bot; xS.x = r.left; bowS.x = 0;
-          topS.v = botS.v = xS.v = bowS.v = 0;
-          traveling = false;
-          prevWidget = activeWidget;
-        }
-      } else {
-        snap(r);
-        prevWidget = activeWidget;
-      }
-    }
-
-    if (idleFx && targetRect && !traveling && alpha > 0.5 && isAnimated()) {
-      moteIn -= dt;
-      if (moteIn <= 0) {
-        moteIn = 0.38 + Math.random() * 0.55;
-        const dir = isRtl() ? -1 : 1;
-        sparks.push({
-          x: xS.x + BAR_W * 0.5,
-          y: topS.x + 2 + Math.random() * Math.max(1, botS.x - topS.x - 4),
-          vx: -dir * Math.random() * 7,
-          vy: -(7 + Math.random() * 11),
-          life: 0,
-          maxLife: 1.1 + Math.random() * 0.85,
-          size: 0.6 + Math.random() * 0.65,
-          flt: true,
-        });
-      }
-    }
-
-    if (sparks.length) {
-      const drag = Math.exp(-3.2 * dt);
-      const alive = [];
-      for (const s of sparks) {
-        s.life += dt;
-        if (s.life >= s.maxLife) continue;
-        s.vx *= drag;
-        s.vy = s.vy * drag - (s.flt ? 24 : 14) * dt;
-        s.x += s.vx * dt;
-        s.y += s.vy * dt;
-        alive.push(s);
-      }
-      sparks = alive;
-    }
-  };
-
-  const needsLoop = () =>
-    traveling ||
-    watchLeft > 0 ||
-    (alpha > 0.01 && alpha < 0.99) ||
-    sparks.length > 0 ||
-    (idleFx && targetRect !== null && isAnimated());
-
-  const wake = () => {
-    if (raf || document.hidden) return;
-    if (!needsLoop()) { draw(); return; }
-    lastTs = performance.now();
-    const tick = (now) => {
-      raf = 0;
-      if (document.hidden) return;
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
-      lastTs = now;
-      advance(dt);
-      draw();
-      if (needsLoop()) raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-  };
-
-  if (typeof ResizeObserver !== "undefined") {
-    new ResizeObserver(() => resize()).observe(sidebar);
-  }
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) wake();
-  });
-  resize();
-
-  return {
-    sync(animate = true) {
-      const next = pickWidget();
-      const r = rectFor(next);
-      const moving = animate && isAnimated();
-      if (r && (!moving || alpha < 0.05 || !targetRect)) {
-        snap(r);
-        alpha = 1;
-        prevWidget = next;
-      } else if (r && next !== activeWidget) {
-        const prevMid = (topS.x + botS.x) * 0.5;
-        const nextMid = (r.top + r.bot) * 0.5;
-        const dist = Math.abs(nextMid - prevMid);
-        leadDir = nextMid >= prevMid ? 1 : -1;
-        traveling = true;
-        burstPending = dist > 14;
-        prevWidget = activeWidget;
-        // Launch an outward arc velocity proportional to jump distance (curves gracefully outside the line!)
-        const outDir = isRtl() ? 1 : -1;
-        const arcStrength = Math.min(1.0, Math.sqrt(dist / 220));
-        bowS.v = outDir * (140 + 210 * arcStrength);
-        // Subtle sideways kick on x as well when hopping straight vertically so it feels buoyant
-        if (Math.abs(r.left - xS.x) < 2 && dist > 18) {
-          xS.v += outDir * (28 + 38 * arcStrength);
-        }
-      }
-      activeWidget = next;
-      targetRect = r;
-      if (r) baseLen = r.len;
-      if (!moving) sparks = [];
-      watchLeft = 0.45;
-      canvas.dataset.target = next?.dataset?.page || next?.dataset?.cat || "";
-      wake();
-    },
-    follow() {
-      const r = rectFor(activeWidget);
-      if (r && targetRect) {
-        shift(r.left - targetRect.left, r.top - targetRect.top);
-        targetRect = r;
-      }
-      draw();
-    },
-    watch(sec = 0.36) {
-      watchLeft = Math.max(watchLeft, sec);
-      wake();
-    },
-    setIdle(on) {
-      idleFx = Boolean(on);
-      if (!idleFx) sparks = sparks.filter((s) => !s.flt);
-      wake();
-    },
-    resize,
-  };
 }
 
 export const sounds = new SoundEngine();

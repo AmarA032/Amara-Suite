@@ -1,5 +1,5 @@
 use crate::compress::{unique_output_path, JobLogEvent, JobProgressEvent};
-use crate::ffmpeg::{clean_win_path, ext_lower, find_ffmpeg, probe_media, quiet_cmd};
+use crate::ffmpeg::{clean_win_path, ext_lower, find_ffmpeg, probe_media, quiet_cmd, use_available_av1, MediaInfo};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
@@ -38,7 +38,7 @@ pub fn emit_log(app: &AppHandle, job_id: &str, line: impl Into<String>) {
 }
 
 pub fn emit_progress(app: &AppHandle, ev: JobProgressEvent) {
-    let _ = app.emit("job-progress", ev);
+    crate::power_saver::progress(app, ev);
 }
 
 pub fn format_cmd_for_log(bin: &str, args: &[String]) -> String {
@@ -410,11 +410,19 @@ pub async fn run_convert(
         }
         "mkv_copy" => {
             summary = "MKV lossless remux".into();
-            args.extend(["-map".into(), "0".into(), "-c".into(), "copy".into()]);
+            args.extend(["0:v?", "0:a?", "0:s?", "0:t?"].iter().flat_map(|m| ["-map".to_string(), m.to_string()]));
+            args.extend(["-c".into(), "copy".into()]);
+            args.extend(info.mkv_subtitles());
         }
         "mp4_copy" => {
-            summary = "MP4 lossless remux".into();
+            let sound = info.mp4_audio();
+            let kept = sound.iter().any(|a| a == "copy");
+            summary = if kept { "MP4 lossless remux" } else { "MP4 remux, sound converted to AAC" }.into();
+            if info.has_video && !info.video_fits_mp4() {
+                return Err(format!("An MP4 cannot hold {} video as it is. Pick H.264 instead.", info.vcodec));
+            }
             args.extend(["-map".into(), "0:v:0?".into(), "-map".into(), "0:a?".into(), "-c".into(), "copy".into(), "-movflags".into(), "+faststart".into()]);
+            args.extend(sound);
         }
         "dnxhr" => {
             summary = "Avid DNxHR HQ MOV".into();
@@ -485,6 +493,7 @@ pub async fn run_convert(
     }
 
     args.push(out_str.clone());
+    let summary = if use_available_av1(&ff, &mut args) { summary.replace("SVT", "libaom") } else { summary };
     emit_log(&app, &req.job_id, format!("Converting -> {summary}"));
 
     if let Err(e) = run_ffmpeg_progress(&app, &req.job_id, &ff, args, info.duration, 1, 1, cancel).await {
@@ -554,6 +563,31 @@ pub struct CutRequest {
     pub lossless: bool,
     pub mute: bool,
     pub fade: bool,
+}
+
+/// Containers with an index, where `-ss` before `-i` lands on the exact frame. In others (TS, MPG...)
+/// FFmpeg seeks by guessing and starts at the wrong picture.
+fn seeks_exactly(ext: &str) -> bool {
+    matches!(ext, "mp4" | "m4v" | "mov" | "mkv" | "webm")
+}
+
+/// Input arguments that open a video only around the wanted parts, instead of decoding all of it, and
+/// for every part which input it is in and how far that input is shifted.
+fn cut_inputs(src: &str, ext: &str, segs: &[CutSegment]) -> (Vec<String>, Vec<(usize, f64)>) {
+    const MAX_INPUTS: usize = 8; // Each one is a decoder of its own.
+    if !seeks_exactly(ext) {
+        return (vec!["-i".into(), src.into()], vec![(0, 0.0); segs.len()]);
+    }
+    let windows: Vec<(f64, f64)> = if segs.len() <= MAX_INPUTS {
+        segs.iter().map(|s| (s.start.max(0.0), s.end)).collect()
+    } else {
+        vec![segs.iter().fold((f64::MAX, 0.0), |(a, b), s| (s.start.max(0.0).min(a), s.end.max(b)))]
+    };
+    let args = windows.iter().flat_map(|(a, b)| [
+        "-ss".into(), format!("{a:.3}"), "-t".into(), format!("{:.3}", b - a), "-i".into(), src.to_string(),
+    ]).collect();
+    let single = windows.len() == 1;
+    (args, (0..segs.len()).map(|i| if single { (0, windows[0].0) } else { (i, windows[i].0) }).collect())
 }
 
 pub async fn run_cut(
@@ -626,10 +660,13 @@ pub async fn run_cut(
     let mut fc = Vec::new();
     let mut concat_in = String::new();
     let keep_audio = info.has_audio && !req.mute;
+    let (inputs, places) = cut_inputs(&src_str, if is_audio_only { "" } else { &src_ext }, &segs);
 
     for (i, s) in segs.iter().enumerate() {
+        let (input, shift) = places[i];
+        let (start, end) = ((s.start - shift).max(0.0), s.end - shift);
         if !is_audio_only {
-            fc.push(format!("[0:v]trim=start={:.3}:end={:.3},setpts=PTS-STARTPTS[v{i}]", s.start, s.end));
+            fc.push(format!("[{input}:v]trim=start={start:.3}:end={end:.3},setpts=PTS-STARTPTS[v{i}]"));
             concat_in.push_str(&format!("[v{i}]"));
         }
         if keep_audio {
@@ -639,7 +676,7 @@ pub async fn run_cut(
             } else {
                 String::new()
             };
-            fc.push(format!("[0:a]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS{declick}[a{i}]", s.start, s.end));
+            fc.push(format!("[{input}:a]atrim=start={start:.3}:end={end:.3},asetpts=PTS-STARTPTS{declick}[a{i}]"));
             concat_in.push_str(&format!("[a{i}]"));
         }
     }
@@ -672,9 +709,9 @@ pub async fn run_cut(
     let mut args = vec![
         "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
         "-progress".into(), "pipe:1".into(), "-nostats".into(),
-        "-i".into(), src_str,
-        "-filter_complex".into(), fc.join(";"),
     ];
+    args.extend(inputs);
+    args.extend(["-filter_complex".into(), fc.join(";")]);
     args.extend(maps);
     if v_out == 1 {
         args.extend(["-c:v".into(), "libx264".into(), "-preset".into(), "medium".into(), "-crf".into(), "20".into(), "-pix_fmt".into(), "yuv420p".into()]);
@@ -718,6 +755,99 @@ pub struct SpeedRequest {
     pub mute: bool,
 }
 
+/// Raw picture data one `reverse` may hold.
+const PIECE_BYTES: f64 = 2e9;
+
+fn speed_audio_filter(spd: f64, keep_pitch: bool) -> String {
+    if keep_pitch {
+        build_atempo_chain(spd)
+    } else {
+        // The first resample makes the assumed rate true, whatever the source has.
+        format!("aresample=48000,asetrate=48000*{spd:.5},aresample=48000")
+    }
+}
+
+/// The frame rate as FFmpeg should get it and as a number: 29.97 is really 30000/1001.
+fn exact_rate(fps: f64) -> (String, f64) {
+    let ntsc = (fps * 1.001).round();
+    if (fps - fps.round()).abs() > 0.004 && (fps * 1.001 - ntsc).abs() < 0.002 {
+        return (format!("{}/1001", ntsc * 1000.0), ntsc * 1000.0 / 1001.0);
+    }
+    (format!("{fps:.6}"), fps)
+}
+
+/// `-ss` value and filter for output frames `from..to` of a video played at `spd`, at a constant `rate`.
+/// Always exactly that many frames: a gap at the start or end repeats the nearest one. So pieces neither
+/// overlap nor drift, whatever the source does.
+fn piece_filter(from: u64, to: u64, spd: f64, rate: &(String, f64), backwards: bool) -> (f64, String) {
+    let at = from as f64 * spd / rate.1;
+    // Half a frame early, or seeking could drop the first one.
+    let seek = if from == 0 { 0.0 } else { (at - 0.5 / rate.1).max(0.0) };
+    let turn = if backwards { ",setpts=PTS-STARTPTS,reverse" } else { "" };
+    (seek, format!("setpts=(PTS-{:.6}/TB)/{spd:.5},fps={}:start_time=0,tpad=stop=-1:stop_mode=clone,trim=end_frame={}{turn}", at - seek, rate.0, to - from))
+}
+
+/// One round of the result as short files, last part of the source first where it plays backwards, then
+/// a stream copy of that list `loops` times. `parts` is how many files the backwards half is made of.
+#[allow(clippy::too_many_arguments)]
+async fn speed_in_pieces(
+    app: &AppHandle, req: &SpeedRequest, ff: &Path, custom_ff: &str, src: &str, out: &str,
+    spd: f64, loops: u32, parts: u64, keep_audio: bool, info: &MediaInfo, cancel: Arc<AtomicBool>,
+) -> Result<(), String> {
+    let scratch = tempfile::Builder::new().prefix("amara_v4_speed_").tempdir().map_err(|e| e.to_string())?;
+    let at = |name: &str| clean_win_path(&scratch.path().join(name));
+    let rate = exact_rate(info.fps.clamp(1.0, 240.0));
+    let frames = ((info.video_end() * rate.1 / spd).round() as u64).max(1);
+    let parts = parts.min(frames);
+    let mut pieces: Vec<(u64, u64, bool)> = (0..parts).rev().map(|k| (k * frames / parts, (k + 1) * frames / parts, true)).collect();
+    if req.direction != "reverse" { pieces.insert(0, (0, frames, false)); }
+
+    let total = (pieces.len() + usize::from(keep_audio) + 1) as u8;
+    let base: Vec<String> = ["-y", "-hide_banner", "-loglevel", "warning", "-progress", "pipe:1", "-nostats"].map(String::from).into();
+    let mut pass = 0u8;
+    let mut names = Vec::new();
+    for (i, &(from, to, backwards)) in pieces.iter().enumerate() {
+        let name = format!("{i}.mp4");
+        let (seek, vf) = piece_filter(from, to, spd, &rate, backwards);
+        let mut args = base.clone();
+        if seek > 0.0 { args.extend(["-ss".into(), format!("{seek:.6}")]); }
+        args.extend(["-i", src, "-map", "0:v:0", "-vf", &vf, "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "21", "-pix_fmt", "yuv420p"].map(String::from));
+        args.push(at(&name));
+        pass += 1;
+        run_ffmpeg_progress(app, &req.job_id, ff, args, (to - from) as f64 / rate.1, pass, total, cancel.clone()).await?;
+        // Nothing there: the header promised more picture than the file has.
+        if !probe_media(&at(&name), custom_ff)?.has_video { return Err(format!("part {} is empty", i + 1)); }
+        names.push(name);
+    }
+
+    let round = pieces.iter().map(|(from, to, _)| to - from).sum::<u64>() as f64 / rate.1;
+    let mut join = base.clone();
+    let list = |files: &[String]| files.iter().map(|f| format!("file '{f}'\n")).collect::<String>().repeat(loops as usize);
+    fs::write(scratch.path().join("video.txt"), list(&names)).map_err(|e| e.to_string())?;
+    join.extend(["-f".into(), "concat".into(), "-safe".into(), "0".into(), "-i".into(), at("video.txt")]);
+    if keep_audio {
+        // On the same clock as the picture: silence where the sound starts later, cut or filled to the
+        // same length, and only then turned around.
+        let lined_up = format!("[0:a:0]aresample=async=1:first_pts=0,apad,atrim=end={:.6},{}", frames as f64 * spd / rate.1, speed_audio_filter(spd, req.keep_pitch));
+        let once = format!("apad,atrim=end={:.6}", frames as f64 / rate.1);
+        let af = match req.direction.as_str() {
+            "reverse" => format!("{lined_up},{once},areverse"),
+            "boomerang" => format!("{lined_up},{once},asplit[f][r];[r]areverse[b];[f][b]concat=n=2:v=0:a=1"),
+            _ => format!("{lined_up},{once}"),
+        };
+        let mut args = base;
+        args.extend(["-i".into(), src.into(), "-filter_complex".into(), format!("{af}[a]"),
+            "-map".into(), "[a]".into(), "-ar".into(), "48000".into(), "-c:a".into(), "pcm_s16le".into(), at("a.wav")]);
+        pass += 1;
+        run_ffmpeg_progress(app, &req.job_id, ff, args, round, pass, total, cancel.clone()).await?;
+        fs::write(scratch.path().join("audio.txt"), list(&["a.wav".into()])).map_err(|e| e.to_string())?;
+        join.extend(["-f".into(), "concat".into(), "-safe".into(), "0".into(), "-i".into(), at("audio.txt"),
+            "-map".into(), "1:a".into(), "-c:a".into(), "aac".into(), "-b:a".into(), "160k".into()]);
+    }
+    join.extend(["-map".into(), "0:v".into(), "-c:v".into(), "copy".into(), "-movflags".into(), "+faststart".into(), out.into()]);
+    run_ffmpeg_progress(app, &req.job_id, ff, join, round * loops as f64, pass + 1, total, cancel).await.map(|_| ())
+}
+
 pub async fn run_speed(
     app: AppHandle,
     req: SpeedRequest,
@@ -740,6 +870,25 @@ pub async fn run_speed(
     let out_str = clean_win_path(&out);
     let src_str = clean_win_path(&src);
 
+    // `reverse` and repeating inside one filter graph keep every raw frame in memory: 11 GB for a minute
+    // of 1080p60. Long or repeated videos are encoded once in pieces and joined without encoding again.
+    let raw_bytes = info.width as f64 * info.height as f64 * 1.5 * info.fps.clamp(1.0, 240.0) * info.video_end() / spd.min(1.0);
+    let backwards = req.direction == "reverse" || req.direction == "boomerang";
+    let too_big = backwards && raw_bytes > PIECE_BYTES;
+    if is_video && info.duration > 0.1 && (loops > 1 || too_big) && (!too_big || seeks_exactly(&ext_lower(&src))) {
+        let parts = if backwards { (raw_bytes / PIECE_BYTES).ceil().clamp(1.0, 200.0) as u64 } else { 0 };
+        let summary = format!("{spd:.2}x · {} · ×{loops}", req.direction);
+        emit_log(&app, &req.job_id, format!("Speed/Loop -> {summary}"));
+        match speed_in_pieces(&app, &req, &ff, &custom_ff, &src_str, &out_str, spd, loops, parts, keep_audio, &info, cancel.clone()).await {
+            Ok(()) => return finish_result(req.job_id, "speed", &out, before, started, summary),
+            Err(e) => {
+                let _ = fs::remove_file(&out);
+                if e == "CANCELLED" { return Err(e); }
+                emit_log(&app, &req.job_id, format!("Joining pieces failed ({e}), trying in one go…"));
+            }
+        }
+    }
+
     let mut fc = Vec::new();
     let mut v_label = String::new();
     let mut a_label = String::new();
@@ -755,11 +904,7 @@ pub async fn run_speed(
     }
 
     if keep_audio {
-        let af = if req.keep_pitch {
-            build_atempo_chain(spd)
-        } else {
-            format!("asetrate=48000*{spd:.5},aresample=48000")
-        };
+        let af = speed_audio_filter(spd, req.keep_pitch);
         match req.direction.as_str() {
             "reverse" => fc.push(format!("[0:a]{af},areverse[ab]")),
             "boomerang" => fc.push(format!("[0:a]{af},asplit[af0][ar0];[ar0]areverse[ar1];[af0][ar1]concat=n=2:v=0:a=1[ab]")),
@@ -867,8 +1012,10 @@ pub async fn run_vertical(
     let summary: String;
     if req.mode == "fit" {
         summary = format!("9:16 blur fit ({out_w}×{out_h})");
+        // Blurring a quarter-size copy looks the same (59 dB) and takes half the time.
+        let (bg_w, bg_h) = (out_w / 4 & !1, out_h / 4 & !1);
         let fc = format!(
-            "[0:v]scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},gblur=sigma=28[bg];\
+            "[0:v]scale={bg_w}:{bg_h}:force_original_aspect_ratio=increase:flags=area,crop={bg_w}:{bg_h},gblur=sigma=7,scale={out_w}:{out_h}:flags=bicubic[bg];\
              [0:v]scale={out_w}:{out_h}:force_original_aspect_ratio=decrease[fg];\
              [bg][fg]overlay=(W-w)/2:(H-h)/2[v]"
         );
@@ -1185,6 +1332,25 @@ pub async fn run_gif(
                 return Err(e);
             }
         } else {
+            let height = width as f64 * info.height as f64 / info.width.max(1) as f64;
+            // Palette and picture in one go gives the same file without reading the video twice, but it
+            // keeps every small frame in memory until the palette is ready.
+            if eff_dur * fps as f64 * width as f64 * height * 4.0 < 1e9 {
+                emit_log(&app, &req.job_id, format!("Rendering GIF ({colors} colors, {stats_mode}, {width}px · {fps} fps, dither={dither}, loop={loop_mode})…"));
+                let args = vec![
+                    "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
+                    "-progress".into(), "pipe:1".into(), "-nostats".into(),
+                    "-ss".into(), format!("{start:.3}"), "-t".into(), format!("{clip_dur:.3}"),
+                    "-i".into(), src_str.clone(),
+                    "-lavfi".into(), format!("{core_chain},split[pa][pb];[pa]palettegen=max_colors={colors}:stats_mode={stats_mode}[pal];[pb][pal]paletteuse=dither={dither}"),
+                    "-loop".into(), loop_flag.into(),
+                    out_str.clone(),
+                ];
+                if let Err(e) = run_ffmpeg_progress(&app, &req.job_id, &ff, args, eff_dur, 1, 1, cancel.clone()).await {
+                    let _ = fs::remove_file(&out);
+                    return Err(e);
+                }
+            } else {
             let palette = std::env::temp_dir().join(format!("amara_v4_pal_{}_{attempt}.png", req.job_id));
             let pal_str = clean_win_path(&palette);
             emit_log(&app, &req.job_id, format!("1/2 · Generating {colors}-color palette ({stats_mode}, {width}px · {fps} fps)…"));
@@ -1222,6 +1388,7 @@ pub async fn run_gif(
             if let Err(e) = r2 {
                 let _ = fs::remove_file(&out);
                 return Err(e);
+            }
             }
         }
 
@@ -1309,11 +1476,31 @@ pub fn grab_filmstrip_data_urls(path_str: &str, count: u32, thumb_w: u32, custom
             .unwrap_or(0)
     ));
     let _ = fs::create_dir_all(&tmp);
+    let picture = |i: u32| tmp.join(format!("f_{i:03}.jpg"));
+    // Far apart, the keyframe before each point is close enough, and nothing in between is decoded.
+    let step = dur / n as f64;
+    if step >= 5.0 {
+        const PROCESSES: u32 = 4;
+        std::thread::scope(|scope| for first in 0..PROCESSES {
+            let mut cmd = quiet_cmd(&ff);
+            cmd.args(["-hide_banner", "-loglevel", "error", "-y"]);
+            for i in (first..n).step_by(PROCESSES as usize) {
+                cmd.args(["-skip_frame", "nokey", "-noaccurate_seek", "-threads", "1", "-ss", &format!("{:.3}", (i as f64 + 0.5) * step), "-i", path_str]);
+            }
+            for (input, i) in (first..n).step_by(PROCESSES as usize).enumerate() {
+                cmd.args(["-map", &format!("{input}:v:0"), "-frames:v", "1", "-vf", &format!("scale={tw}:-2:flags=fast_bilinear"),
+                    // Its time is before the point asked for. Without passthrough FFmpeg would drop it for that.
+                    "-fps_mode", "passthrough", "-q:v", "7", "-update", "1", &clean_win_path(&picture(i + 1))]);
+            }
+            scope.spawn(move || cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status());
+        });
+    }
+    let complete = (1..=n).all(|i| fs::metadata(picture(i)).is_ok_and(|m| m.len() > 0));
     let rate = (n as f64 / dur).max(0.01);
     let pattern = tmp.join("f_%03d.jpg");
     let mut cmd = std::process::Command::new(&ff);
     cmd.args([
-        "-hide_banner", "-loglevel", "error",
+        "-hide_banner", "-loglevel", "error", "-y",
         "-i", path_str,
         "-vf", &format!("fps={rate:.5},scale={tw}:-2:flags=fast_bilinear"),
         "-frames:v", &n.to_string(),
@@ -1326,11 +1513,10 @@ pub fn grab_filmstrip_data_urls(path_str: &str, count: u32, thumb_w: u32, custom
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let _ = cmd.status();
+    if !complete { let _ = cmd.status(); }
     let mut urls = Vec::new();
     for i in 1..=n {
-        let p = tmp.join(format!("f_{i:03}.jpg"));
-        if let Ok(bytes) = fs::read(&p) {
+        if let Ok(bytes) = fs::read(picture(i)) {
             if !bytes.is_empty() {
                 let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
                 urls.push(format!("data:image/jpeg;base64,{b64}"));
@@ -1355,6 +1541,30 @@ fn extract_loudnorm_json(stderr: &str) -> Option<Value> {
     let end = stderr.rfind('}')?;
     if end <= start { return None; }
     serde_json::from_str(&stderr[start..=end]).ok()
+}
+
+#[derive(Debug, PartialEq)]
+struct Loudness { integrated: f64, threshold: f64, range: f64, peak: f64 }
+
+/// The summary FFmpeg's `ebur128` filter prints at the end.
+fn loudness_summary(stderr: &str) -> Option<Loudness> {
+    let text = &stderr[stderr.rfind("Integrated loudness:")?..];
+    let value = |after: &str, key: &str| {
+        let part = &text[text.find(after)?..];
+        part[part.find(key)? + key.len()..].split_whitespace().next()?.parse::<f64>().ok().filter(|v| v.is_finite())
+    };
+    Some(Loudness {
+        integrated: value("Integrated loudness:", "I:")?, threshold: value("Integrated loudness:", "Threshold:")?,
+        range: value("Loudness range:", "LRA:")?, peak: value("True peak:", "Peak:")?,
+    })
+}
+
+impl Loudness {
+    /// The condition of loudnorm's linear mode, with a little room for the rounded numbers.
+    fn one_gain_is_enough(&self, target: f64, max_peak: f64, max_range: f64) -> bool {
+        self.integrated > -69.0 && self.range > 0.0 && self.range < max_range - 0.1
+            && self.peak + (target - self.integrated) < max_peak - 0.1
+    }
 }
 
 pub async fn run_normalize(
@@ -1382,8 +1592,19 @@ pub async fn run_normalize(
     let src_str = clean_win_path(&src);
     let null_sink = if cfg!(target_os = "windows") { "NUL" } else { "/dev/null" };
 
-    // Pass 1: measure
+    // Pass 1: measure. When one fixed gain reaches the target, the plain meter is enough and six times
+    // faster. Only a file that needs its dynamics touched is measured by loudnorm itself.
     emit_log(&app, &req.job_id, format!("1/2 · Measuring EBU R128 loudness (target {target_i} LUFS)…"));
+    let meter = vec![
+        "-y".into(), "-hide_banner".into(), "-loglevel".into(), "info".into(),
+        "-progress".into(), "pipe:1".into(), "-nostats".into(),
+        "-i".into(), src_str.clone(),
+        "-vn".into(),
+        "-af".into(), "ebur128=peak=true:framelog=quiet".into(),
+        "-f".into(), "null".into(), null_sink.into(),
+    ];
+    let metered = run_ffmpeg_progress(&app, &req.job_id, &ff, meter, info.duration, 1, 3, cancel.clone()).await?;
+    let quick = loudness_summary(&metered).filter(|m| m.one_gain_is_enough(target_i, target_tp, target_lra));
     let p1 = vec![
         "-y".into(), "-hide_banner".into(), "-loglevel".into(), "info".into(),
         "-progress".into(), "pipe:1".into(), "-nostats".into(),
@@ -1392,9 +1613,17 @@ pub async fn run_normalize(
         "-af".into(), format!("loudnorm=I={target_i}:TP={target_tp}:LRA={target_lra}:print_format=json"),
         "-f".into(), "null".into(), null_sink.into(),
     ];
-    let stderr1 = run_ffmpeg_progress(&app, &req.job_id, &ff, p1, info.duration, 1, 2, cancel.clone()).await?;
-    let meas = extract_loudnorm_json(&stderr1)
-        .ok_or_else(|| "Could not measure loudness (the file may be silent).".to_string())?;
+    let meas = match quick {
+        Some(m) => serde_json::json!({
+            "input_i": format!("{:.2}", m.integrated), "input_tp": format!("{:.2}", m.peak),
+            "input_lra": format!("{:.2}", m.range), "input_thresh": format!("{:.2}", m.threshold), "target_offset": "0.00",
+        }),
+        None => {
+            let stderr1 = run_ffmpeg_progress(&app, &req.job_id, &ff, p1, info.duration, 2, 3, cancel.clone()).await?;
+            extract_loudnorm_json(&stderr1)
+                .ok_or_else(|| "Could not measure loudness (the file may be silent).".to_string())?
+        }
+    };
 
     let mi = meas.get("input_i").and_then(Value::as_str).unwrap_or("-24.0");
     let mtp = meas.get("input_tp").and_then(Value::as_str).unwrap_or("-2.0");
@@ -1406,7 +1635,7 @@ pub async fn run_normalize(
     // Pass 2: apply linear loudnorm (copy video losslessly if input has video!)
     let src_ext = ext_lower(&src);
     let out_ext = if info.has_video {
-        if src_ext == "mkv" { "mkv" } else { "mp4" }
+        if src_ext == "mkv" || !info.video_fits_mp4() { "mkv" } else { "mp4" }
     } else if matches!(src_ext.as_str(), "wav" | "flac" | "mp3" | "m4a" | "ogg" | "opus") {
         src_ext.as_str()
     } else {
@@ -1441,7 +1670,7 @@ pub async fn run_normalize(
     p2.push(out_str);
 
     emit_log(&app, &req.job_id, "2/2 · Applying linear normalization…");
-    if let Err(e) = run_ffmpeg_progress(&app, &req.job_id, &ff, p2, info.duration, 2, 2, cancel).await {
+    if let Err(e) = run_ffmpeg_progress(&app, &req.job_id, &ff, p2, info.duration, 3, 3, cancel).await {
         let _ = fs::remove_file(&out);
         return Err(e);
     }
@@ -1464,6 +1693,50 @@ mod tests {
         assert_eq!(build_atempo_chain(0.25), "atempo=0.5,atempo=0.5000");
         assert_eq!(build_atempo_chain(4.0), "atempo=2.0,atempo=2.0000");
         assert_eq!(build_atempo_chain(1.5), "atempo=1.5000");
+    }
+
+    #[test]
+    fn pieces_have_exact_frames_at_the_real_rate() {
+        assert_eq!(exact_rate(30000.0 / 1001.0), ("30000/1001".into(), 30000.0 / 1001.0));
+        assert_eq!(exact_rate(23.976).0, "24000/1001");
+        assert_eq!(exact_rate(59.94006).0, "60000/1001");
+        assert_eq!(exact_rate(30.0), ("30.000000".into(), 30.0));
+        assert_eq!(exact_rate(57.3).0, "57.300000");
+        let rate = exact_rate(25.0);
+        assert_eq!(piece_filter(0, 50, 2.0, &rate, false), (0.0, "setpts=(PTS-0.000000/TB)/2.00000,fps=25.000000:start_time=0,tpad=stop=-1:stop_mode=clone,trim=end_frame=50".into()));
+        // Frame 50 at double speed is second 4 of the source.
+        let (seek, vf) = piece_filter(50, 80, 2.0, &rate, true);
+        assert!((seek - 3.98).abs() < 1e-9 && vf.contains("PTS-0.020000/TB") && vf.ends_with("trim=end_frame=30,setpts=PTS-STARTPTS,reverse"), "{seek} {vf}");
+    }
+
+    #[test]
+    fn loudness_summary_decides_when_one_gain_is_enough() {
+        let text = "junk I: 5\n[Parsed_ebur128_0 @ 0] Summary:\n  Integrated loudness:\n    I:         -21.8 LUFS\n    Threshold: -32.0 LUFS\n\n  \
+                    Loudness range:\n    LRA:         5.6 LU\n    Threshold: -41.9 LUFS\n    LRA low:   -25.0 LUFS\n\n  True peak:\n    Peak:       -9.3 dBFS\n";
+        let m = loudness_summary(text).unwrap();
+        assert_eq!(m, Loudness { integrated: -21.8, threshold: -32.0, range: 5.6, peak: -9.3 });
+        assert!(m.one_gain_is_enough(-14.0, -1.0, 11.0)); // -9.3 + 7.8 = -1.5
+        assert!(!m.one_gain_is_enough(-14.0, -1.5, 11.0)); // Would clip.
+        assert!(!m.one_gain_is_enough(-14.0, -1.0, 5.6)); // Too wide a range.
+        assert_eq!(loudness_summary(&text.replace("-21.8", "-inf")), None); // Silence.
+        assert_eq!(loudness_summary("nothing here"), None);
+    }
+
+    #[test]
+    fn cut_opens_only_what_it_needs() {
+        let segs = |v: &[(f64, f64)]| v.iter().map(|&(start, end)| CutSegment { start, end }).collect::<Vec<_>>();
+        let (args, places) = cut_inputs("a.mp4", "mp4", &segs(&[(50.0, 55.0), (3.21, 4.5)]));
+        assert_eq!(args.join(" "), "-ss 50.000 -t 5.000 -i a.mp4 -ss 3.210 -t 1.290 -i a.mp4");
+        assert_eq!(places, [(0, 50.0), (1, 3.21)]);
+        // Many parts share one input that starts at the first of them.
+        let many: Vec<(f64, f64)> = (0..20).map(|i| (100.0 + i as f64, 100.5 + i as f64)).collect();
+        let (args, places) = cut_inputs("a.mkv", "mkv", &segs(&many));
+        assert_eq!(args.join(" "), "-ss 100.000 -t 19.500 -i a.mkv");
+        assert!(places.iter().all(|&p| p == (0, 100.0)));
+        // No index, no seeking.
+        let (args, places) = cut_inputs("a.ts", "ts", &segs(&[(50.0, 55.0)]));
+        assert_eq!(args.join(" "), "-i a.ts");
+        assert_eq!(places, [(0, 0.0)]);
     }
 
     #[test]

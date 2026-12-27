@@ -6,10 +6,11 @@
  */
 export const V4_I18N = {
   en: {
+    "history.confirm_clear": "Clear all recent activity? Your files will stay on disk.",
     // Pro tools (Phase E)
     "nav.dedupe": "Duplicate Finder",
     "page.dedupe.title": "Duplicate & Similar Finder",
-    "page.dedupe.sub": "Find exact copies with BLAKE3 and visually similar photos via 64-bit dHash, then safely move selected copies to the Recycle Bin.",
+    "page.dedupe.sub": "Only identical copies can be selected. Similar photos are for review only.",
     "nav.exif": "EXIF & Privacy",
     "page.exif.title": "EXIF & Privacy Cleaner",
     "page.exif.sub": "Inspect and remove GPS location, camera model, dates and metadata losslessly with zero re-encoding.",
@@ -40,7 +41,8 @@ export const V4_I18N = {
     "dep.ff_btn": "Download FFmpeg (~65 MB)",
     "dep.rife_btn": "Download RIFE (~22 MB)",
     "dep.yt_btn": "Download yt-dlp (~17 MB)",
-    "dep.cuda_btn": "Add NVIDIA GPU (~280 MB)",
+    "dl.update_yt": "Update yt-dlp",
+    "dl.update_hint": "yt-dlp may be outdated for YouTube — update to the latest release.",
     "dep.note_ask": "Not downloaded yet ({size}). You will be asked before anything downloads.",
     "dep.remove_confirm": "Delete cached AI models? You'll be asked before downloading them again.",
 
@@ -297,10 +299,11 @@ export const V4_I18N = {
   },
 
   tr: {
+    "history.confirm_clear": "Tüm işlem geçmişi temizlensin mi? Dosyaların bilgisayarında kalacak.",
     // Pro tools (Phase E)
     "nav.dedupe": "Kopya Bulucu",
     "page.dedupe.title": "Kopya & Benzer Bulucu",
-    "page.dedupe.sub": "BLAKE3 ile birebir kopyaları, 64-bit dHash ile görsel benzer fotoğrafları bulur; seçilenleri güvenle Geri Dönüşüm Kutusu'na taşır.",
+    "page.dedupe.sub": "Yalnızca birebir kopyalar seçilebilir. Benzer fotoğraflar inceleme içindir.",
     "nav.exif": "EXIF & Gizlilik",
     "page.exif.title": "EXIF & Gizlilik Temizleyici",
     "page.exif.sub": "Fotoğrafları yeniden sıkıştırmadan GPS konumu, kamera modeli, tarih ve gizli üstverileri kayıpsız temizler.",
@@ -331,7 +334,6 @@ export const V4_I18N = {
     "dep.ff_btn": "FFmpeg 8.0.1 İndir (~65 MB)",
     "dep.rife_btn": "RIFE İndir (~22 MB)",
     "dep.yt_btn": "yt-dlp İndir (~17 MB)",
-    "dep.cuda_btn": "NVIDIA GPU Ekle (~280 MB)",
     "dep.note_ask": "Henüz indirilmedi ({size}). Kullanırken indirmeden önce onay istenir.",
     "dep.remove_confirm": "İndirili AI modelleri silinsin mi? Tekrar kullanacağınızda indirmeden önce onay istenir.",
 
@@ -363,6 +365,8 @@ export const V4_I18N = {
     "dl.vc.auto": "Otomatik (en iyisi)",
     "dl.tpl.playlist_index": "01 - Başlık (playlist)",
     "dl.paste_tip": "Yapıştırmak için Ctrl+V",
+    "dl.update_yt": "yt-dlp güncelle",
+    "dl.update_hint": "YouTube için güncel yt-dlp sürümü gerekiyor olabilir.",
 
     // Unified Converter & Compressor Preset groups & labels
     "enc.quick_preset": "Hazır ayar (Preset)",

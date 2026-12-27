@@ -131,6 +131,10 @@ mod win_ffi {
             cy: i32,
             u_flags: u32,
         ) -> i32;
+        pub fn GetWindowLongPtrW(hwnd: isize, n_index: i32) -> isize;
+        pub fn SetWindowLongPtrW(hwnd: isize, n_index: i32, dw_new_long: isize) -> isize;
+        pub fn SetLayeredWindowAttributes(hwnd: isize, cr_key: u32, b_alpha: u8, dw_flags: u32) -> i32;
+        pub fn IsWindow(hwnd: isize) -> i32;
     }
 
     pub fn to_wide(s: &str) -> Vec<u16> {
@@ -458,6 +462,76 @@ pub fn apply_window_frame_style(hwnd: isize, bg_hex: &str, is_dark: bool, flush_
     #[cfg(not(target_os = "windows"))]
     {
         let _ = (hwnd, bg_hex, is_dark, flush_frame);
+    }
+}
+
+/// Set a hidden Windows window to 0% alpha via `WS_EX_LAYERED` right before `show()` so it never
+/// flashes onto the screen abruptly at 100% opacity.
+pub fn prepare_window_fade_in(hwnd: isize) {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        const GWL_EXSTYLE: i32 = -20;
+        const WS_EX_LAYERED: isize = 0x0008_0000;
+        const LWA_ALPHA: u32 = 0x0000_0002;
+        let ex = win_ffi::GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if (ex & WS_EX_LAYERED) == 0 {
+            let _ = win_ffi::SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+        }
+        let _ = win_ffi::SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = hwnd;
+    }
+}
+
+/// Smoothly ramp window opacity from 0 -> 255 using cubic ease-out on a dedicated lightweight thread,
+/// then strip `WS_EX_LAYERED` once fully opaque so DWM & WebGL2 run with zero layered overhead.
+pub fn animate_window_fade_in(hwnd: isize, duration_ms: u64) {
+    #[cfg(target_os = "windows")]
+    {
+        let dur_ms = duration_ms.clamp(60, 600);
+        std::thread::spawn(move || unsafe {
+            const GWL_EXSTYLE: i32 = -20;
+            const WS_EX_LAYERED: isize = 0x0008_0000;
+            const LWA_ALPHA: u32 = 0x0000_0002;
+            const SWP_FLUSH: u32 = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020;
+
+            let start = std::time::Instant::now();
+            let dur_s = (dur_ms as f64) / 1000.0;
+            let mut last_alpha: u8 = 0;
+
+            loop {
+                if win_ffi::IsWindow(hwnd) == 0 {
+                    return;
+                }
+                let t = (start.elapsed().as_secs_f64() / dur_s).clamp(0.0, 1.0);
+                // Cubic ease-out: quick responsive lift, feather-soft settle
+                let eased = 1.0 - (1.0 - t).powi(3);
+                let alpha = (eased * 255.0).round().clamp(0.0, 255.0) as u8;
+                if alpha != last_alpha {
+                    let _ = win_ffi::SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
+                    last_alpha = alpha;
+                }
+                if t >= 1.0 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(7));
+            }
+
+            if win_ffi::IsWindow(hwnd) != 0 {
+                let _ = win_ffi::SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+                let ex = win_ffi::GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                if (ex & WS_EX_LAYERED) != 0 {
+                    let _ = win_ffi::SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !WS_EX_LAYERED);
+                    let _ = win_ffi::SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_FLUSH);
+                }
+            }
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (hwnd, duration_ms);
     }
 }
 

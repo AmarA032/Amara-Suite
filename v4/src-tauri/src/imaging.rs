@@ -6,7 +6,8 @@ use fast_image_resize::{FilterType as FirFilter, PixelType, ResizeAlg, ResizeOpt
 use image::codecs::ico::IcoEncoder;
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
-use image::{DynamicImage, ExtendedColorType, GrayImage, ImageEncoder, Rgb, RgbImage, RgbaImage};
+use image::metadata::Orientation;
+use image::{ImageDecoder, DynamicImage, ExtendedColorType, GrayImage, ImageEncoder, Rgb, RgbImage, RgbaImage};
 use qrcode::render::svg;
 use qrcode::{Color, EcLevel, QrCode};
 use rayon::prelude::*;
@@ -19,6 +20,36 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tauri::AppHandle;
+
+// ========================================================================= OPENING PHOTOS
+/// The content decides the format: many pictures saved from the web carry the wrong extension.
+fn photo_decoder(path: &Path) -> Result<impl ImageDecoder, String> {
+    let reader = image::ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| e.to_string())?;
+    reader.into_decoder().map_err(|e| format!("Failed to open image: {e}"))
+}
+
+/// Phones store a portrait photo lying down, with a note which way is up. Viewers and the page follow that
+/// note, so every tool opens photos here, already upright.
+pub fn open_photo(path: &Path) -> Result<DynamicImage, String> { open_photo_with_exif(path).map(|(img, _)| img) }
+
+/// Also returns the EXIF data, without the note: the pixels are upright now.
+fn open_photo_with_exif(path: &Path) -> Result<(DynamicImage, Option<Vec<u8>>), String> {
+    let mut decoder = photo_decoder(path)?;
+    let up = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut exif = decoder.exif_metadata().ok().flatten();
+    if let Some(data) = &mut exif { let _ = Orientation::remove_from_exif_chunk(data); }
+    let mut img = DynamicImage::from_decoder(decoder).map_err(|e| format!("Failed to open image: {e}"))?;
+    img.apply_orientation(up);
+    Ok((img, exif))
+}
+
+/// Size of the upright photo.
+pub fn photo_size(path: &Path) -> Result<(u32, u32), String> {
+    let mut decoder = photo_decoder(path)?;
+    let (w, h) = decoder.dimensions();
+    let sideways = decoder.orientation().is_ok_and(|o| o.to_exif() >= 5);
+    Ok(if sideways { (h, w) } else { (w, h) })
+}
 
 // ========================================================================= SIMD RESIZE & OXIPNG
 /// Runtime-dispatched AVX2 / SSE4.1 SIMD resize for RGB8 buffers.
@@ -115,6 +146,13 @@ pub fn fast_resize_dynamic(img: &DynamicImage, nw: u32, nh: u32, high_quality: b
 /// 1) Auto-reduces bit-layout losslessly (`RGBA8 -> RGB8` when opaque, `-> L8` when opaque gray).
 /// 2) Evaluates PNG row filter strategies in parallel across all CPU cores and keeps the smallest byte stream.
 pub fn encode_png_oxipng(rgba: &[u8], w: u32, h: u32, preset: u8) -> Result<Vec<u8>, String> {
+    encode_png_options(rgba, w, h, preset, CompressionType::Best, None)
+}
+
+const PNG_LOOK: u8 = 3;
+const PNG_KEEP: usize = 2;
+
+fn encode_png_options(rgba: &[u8], w: u32, h: u32, preset: u8, compression: CompressionType, exif: Option<&[u8]>) -> Result<Vec<u8>, String> {
     let (opaque, gray) = rgba
         .par_chunks_exact(4)
         .fold(
@@ -162,25 +200,32 @@ pub fn encode_png_oxipng(rgba: &[u8], w: u32, h: u32, preset: u8) -> Result<Vec<
         ],
     };
 
-    let best = filters
-        .par_iter()
-        .filter_map(|&flt| {
-            let mut buf = Vec::new();
-            PngEncoder::new_with_quality(&mut buf, CompressionType::Best, flt)
-                .write_image(&pixels, w, h, color)
-                .ok()?;
-            Some(buf)
-        })
-        .min_by_key(|b| b.len());
-
-    best.ok_or_else(|| "PNG encoding failed".to_string())
+    let encode = |flt: FilterType, compression: CompressionType| {
+        let mut buf = Vec::new();
+        let mut encoder = PngEncoder::new_with_quality(&mut buf, compression, flt);
+        if let Some(data) = exif { encoder.set_exif_metadata(data.to_vec()).ok()?; }
+        encoder.write_image(&pixels, w, h, color).ok()?;
+        Some(buf)
+    };
+    if matches!(compression, CompressionType::Level(n) if n <= PNG_LOOK) {
+        return filters.par_iter().filter_map(|&flt| encode(flt, compression)).min_by_key(|b| b.len())
+            .ok_or_else(|| "PNG encoding failed".to_string());
+    }
+    // A quick look tells which filters suit the picture. Only the best of them get the slow treatment.
+    let mut ranked: Vec<(usize, FilterType)> = filters.par_iter()
+        .filter_map(|&flt| Some((encode(flt, CompressionType::Level(PNG_LOOK))?.len(), flt)))
+        .collect();
+    ranked.sort_by_key(|(size, _)| *size);
+    ranked.truncate(PNG_KEEP);
+    ranked.par_iter().filter_map(|&(_, flt)| encode(flt, compression)).min_by_key(|b| b.len())
+        .ok_or_else(|| "PNG encoding failed".to_string())
 }
 
 /// Fast downscaled preview encoder for the zero-copy `amara://thumb` URI protocol.
 /// Avoids decoding giant 4K+ files on the WebView UI thread and avoids base64 JSON inflation.
 pub fn render_fast_thumbnail(path: &Path, max_side: u32) -> Result<(Vec<u8>, &'static str), String> {
     let max_s = max_side.clamp(64, 2048);
-    let img = image::open(path).map_err(|e| format!("Decode failed: {e}"))?;
+    let img = open_photo(path)?;
     let (w, h) = (img.width(), img.height());
     let resized = if w > max_s || h > max_s {
         let sc = max_s as f64 / w.max(h) as f64;
@@ -247,6 +292,10 @@ pub struct BatchImageRequest {
     /// same | jpg | png | webp | bmp | tiff | ico
     pub format: String,
     pub quality: u8,          // 10..100
+    #[serde(default)]
+    pub compression: Option<u8>,
+    #[serde(default)]
+    pub keep_exif: bool,
     /// none | percent | max_side | width
     pub resize_mode: String,
     pub resize_value: u32,
@@ -329,7 +378,8 @@ fn process_single_image_reserved(
         .unwrap_or("image")
         .to_string();
     let before = fs::metadata(src).map_err(|e| e.to_string())?.len();
-    let mut img = image::open(src).map_err(|e| format!("Decode failed: {e}"))?;
+    let (mut img, exif) = open_photo_with_exif(src)?;
+    let exif = exif.filter(|_| req.keep_exif);
 
     // Transforms
     img = match req.rotate {
@@ -386,7 +436,9 @@ fn process_single_image_reserved(
         "jpg" => {
             let rgb = flatten_alpha(&img, bg);
             let mut buf = Vec::new();
-            JpegEncoder::new_with_quality(&mut buf, q)
+            let mut encoder = JpegEncoder::new_with_quality(&mut buf, q);
+            if let Some(data) = exif { encoder.set_exif_metadata(data).map_err(|e| e.to_string())?; }
+            encoder
                 .encode(&rgb, rgb.width(), rgb.height(), ExtendedColorType::Rgb8)
                 .map_err(|e| e.to_string())?;
             fs::write(&out, buf).map_err(|e| e.to_string())?;
@@ -394,12 +446,16 @@ fn process_single_image_reserved(
         "png" => {
             let rgba = img.to_rgba8();
             let preset = if q <= 65 { 3 } else { 2 };
-            let bytes = encode_png_oxipng(rgba.as_raw(), rgba.width(), rgba.height(), preset)?;
+            let compression = req.compression.map(|n| CompressionType::Level(n.clamp(1, 9)))
+                .unwrap_or(CompressionType::Best);
+            let bytes = encode_png_options(rgba.as_raw(), rgba.width(), rgba.height(), preset, compression, exif.as_deref())?;
             fs::write(&out, bytes).map_err(|e| e.to_string())?;
         }
         "webp" => {
             let mut buf = Cursor::new(Vec::new());
-            img.write_to(&mut buf, image::ImageFormat::WebP)
+            let mut encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut buf);
+            if let Some(data) = exif { encoder.set_exif_metadata(data).map_err(|e| e.to_string())?; }
+            img.write_with_encoder(encoder)
                 .map_err(|e| e.to_string())?;
             fs::write(&out, buf.into_inner()).map_err(|e| e.to_string())?;
         }
@@ -664,6 +720,69 @@ mod tests {
     }
 
     #[test]
+    fn batch_exif_opt_in_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("source.png");
+        let data = b"II\x2a\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+        fs::write(&src, encode_png_options(&[1,2,3,255], 1, 1, 1, CompressionType::Level(1), Some(data)).unwrap()).unwrap();
+        for fmt in ["jpg", "png", "webp"] {
+            for keep in [false, true] {
+                let req = BatchImageRequest {
+                    job_id: "exif".into(), paths: vec![], format: fmt.into(), quality: 85,
+                    keep_exif: keep, compression: Some(9), resize_mode: "none".into(), resize_value: 100,
+                    rotate: 0, flip_h: false, flip_v: false, grayscale: false, bg_color: None,
+                };
+                let result = process_single_image(&src, dir.path().to_str().unwrap(), &req).unwrap();
+                let mut decoder = image::ImageReader::open(result.output_path).unwrap().into_decoder().unwrap();
+                assert_eq!(decoder.exif_metadata().unwrap().as_deref(), keep.then_some(data.as_slice()), "{fmt}");
+            }
+        }
+    }
+
+    /// 40×20 lying down, red on the left. Upright it is 20×40 with red on top.
+    fn lying_photo(path: &Path) {
+        let rgb = RgbImage::from_fn(40, 20, |x, _| if x < 20 { Rgb([220, 20, 20]) } else { Rgb([20, 20, 220]) });
+        let mut buf = Vec::new();
+        let mut enc = JpegEncoder::new_with_quality(&mut buf, 95);
+        enc.set_exif_metadata(b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0".to_vec()).unwrap();
+        enc.encode_image(&rgb).unwrap();
+        fs::write(path, buf).unwrap();
+    }
+
+    #[test]
+    fn phone_photos_come_out_upright() {
+        let dir = tempfile::tempdir().unwrap();
+        // The content decides, not the name: many saved web pictures carry the wrong one.
+        for name in ["phone.jpg", "phone.png"] {
+            let src = dir.path().join(name);
+            lying_photo(&src);
+            let upright = |path: &Path| {
+                let mut dec = image::ImageReader::open(path).unwrap().with_guessed_format().unwrap().into_decoder().unwrap();
+                assert_eq!(dec.orientation().unwrap(), image::metadata::Orientation::NoTransforms);
+                let img = DynamicImage::from_decoder(dec).unwrap().to_rgb8();
+                assert_eq!(img.dimensions(), (20, 40));
+                assert!(img.get_pixel(10, 5)[0] > 180 && img.get_pixel(10, 35)[2] > 180);
+            };
+            for (fmt, keep_exif) in [("jpg", false), ("jpg", true), ("png", true), ("webp", true)] {
+                let req = BatchImageRequest {
+                    job_id: "up".into(), paths: vec![], format: fmt.into(), quality: 85, keep_exif, compression: None,
+                    resize_mode: "none".into(), resize_value: 100, rotate: 0, flip_h: false, flip_v: false, grayscale: false, bg_color: None,
+                };
+                let done = process_single_image(&src, dir.path().to_str().unwrap(), &req).unwrap();
+                assert_eq!((done.width, done.height), (20, 40));
+                upright(Path::new(&done.output_path));
+            }
+            let (small, ..) = crate::compress::compress_image_file(&src, dir.path().to_str().unwrap(), "strong", 1.0, "").unwrap();
+            upright(&small);
+            let info = crate::ffmpeg::probe_media(src.to_str().unwrap(), "").unwrap();
+            assert_eq!((info.width, info.height), (20, 40));
+            let (thumb, _) = render_fast_thumbnail(&src, 512).unwrap();
+            let thumb = image::load_from_memory(&thumb).unwrap();
+            assert_eq!((thumb.width(), thumb.height()), (20, 40));
+        }
+    }
+
+    #[test]
     fn batch_image_resize_rotate_and_webp() {
         let dir = std::env::temp_dir().join("amara_v4_test_batch");
         let _ = fs::remove_dir_all(&dir);
@@ -675,7 +794,7 @@ mod tests {
             job_id: "t1".into(),
             paths: vec![src.to_string_lossy().into()],
             format: "webp".into(),
-            quality: 85,
+            quality: 85, compression: None, keep_exif: false,
             resize_mode: "percent".into(),
             resize_value: 50,
             rotate: 90,

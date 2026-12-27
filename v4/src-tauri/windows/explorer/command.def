@@ -1,0 +1,4 @@
+LIBRARY AmaraExplorer
+EXPORTS
+  DllGetClassObject PRIVATE
+  DllCanUnloadNow PRIVATE

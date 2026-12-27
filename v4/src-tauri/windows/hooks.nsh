@@ -56,12 +56,45 @@
   Push $R1
   FileOpen $R1 "$INSTDIR\.amara_install" w
   ${If} $R1 != ""
-    FileWrite $R1 "4.0.1"
+    FileWrite $R1 "4.0.2"
     FileClose $R1
   ${EndIf}
   Pop $R1
+!ifdef AMARA_EXPLORER
+  ; Only the signed build includes the external-location package.
+  SetOutPath "$INSTDIR"
+  File "${AMARA_EXPLORER}\AmaraExplorer.dll"
+  File "${AMARA_EXPLORER}\AmaraExplorer.msix"
+  File "${AMARA_EXPLORER}\Logo.png"
+  File "${AMARA_EXPLORER}\Small.png"
+  Push $R1
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "if ([Environment]::OSVersion.Version.Build -ge 22000) { Add-AppxPackage -Path (Join-Path (Get-Location).Path AmaraExplorer.msix) -ExternalLocation (Get-Location).Path -ErrorAction Stop }"'
+  Pop $R1
+  ${If} $R1 != 0
+    DetailPrint "Explorer integration could not be registered ($R1). Amara Suite is still available."
+    IfSilent +2
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Amara Suite was installed, but Windows could not register the Explorer command."
+  ${EndIf}
+  Pop $R1
+!endif
   ; Flush Windows Explorer icon cache so upgraded shortcuts show the fresh icon
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+!macroend
+
+!macro NSIS_HOOK_PREUNINSTALL
+!ifdef AMARA_EXPLORER
+  Push $R1
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "Get-AppxPackage -Name AmaraSuite.Explorer | Remove-AppxPackage -ErrorAction Stop"'
+  Pop $R1
+  ${If} $R1 != 0
+    DetailPrint "Explorer command removal failed ($R1)."
+  ${EndIf}
+  Pop $R1
+  Delete "$INSTDIR\AmaraExplorer.msix"
+  Delete /REBOOTOK "$INSTDIR\AmaraExplorer.dll"
+  Delete "$INSTDIR\Logo.png"
+  Delete "$INSTDIR\Small.png"
+!endif
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL

@@ -13,8 +13,10 @@ use crate::media_jobs::{emit_log, emit_progress, MediaJobResult};
 use crate::reframe::escape_filter_path;
 use image::codecs::jpeg::JpegEncoder;
 use image::{ExtendedColorType, ImageFormat};
-use img_parts::jpeg::{markers as jpg_m, Jpeg};
-use img_parts::png::Png;
+use image::metadata::Orientation;
+use img_parts::jpeg::{markers as jpg_m, Jpeg, JpegSegment};
+use img_parts::png::{Png, PngChunk};
+use img_parts::riff::{RiffChunk, RiffContent};
 use img_parts::webp::WebP;
 use img_parts::{ImageEXIF, ImageICC};
 use rayon::prelude::*;
@@ -24,8 +26,8 @@ use std::fs::{self, File};
 use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Instant, UNIX_EPOCH};
 use tauri::AppHandle;
 
@@ -50,7 +52,7 @@ pub struct DedupeScanRequest {
     pub scope: String,
     pub min_bytes: Option<u64>,
     pub include_similar: bool,
-    /// Max Hamming distance out of 64 bits (default 8 -> >= 87% similar)
+    /// Candidate filter only. Display groups must also pass color and geometry checks.
     pub max_hamming: Option<u32>,
 }
 
@@ -117,11 +119,12 @@ fn quick_blake3(path: &Path, size: u64) -> Option<[u8; 32]> {
     Some(*hasher.finalize().as_bytes())
 }
 
-fn full_blake3(path: &Path) -> Option<[u8; 32]> {
+fn full_blake3(path: &Path, cancel: &AtomicBool) -> Option<[u8; 32]> {
     let mut f = File::open(path).ok()?;
     let mut hasher = blake3::Hasher::new();
     let mut buf = vec![0u8; 131_072];
     loop {
+        if cancel.load(Ordering::Relaxed) { return None; }
         let n = f.read(&mut buf).ok()?;
         if n == 0 {
             break;
@@ -131,10 +134,46 @@ fn full_blake3(path: &Path) -> Option<[u8; 32]> {
     Some(*hasher.finalize().as_bytes())
 }
 
-/// 64-bit horizontal difference hash (`dHash`) using AVX2 `fast_resize_luma` to `9x8`.
-pub fn compute_dhash(path: &Path) -> Option<(u64, u32, u32)> {
+struct Print {
+    hash: u64,
+    w: u32,
+    h: u32,
+    rgb: Vec<u8>,
+}
+
+/// Bounds the pixels decoded at the same time, so many cores do not mean many gigabytes.
+#[derive(Default)]
+struct DecodeRoom { used: Mutex<usize>, freed: Condvar }
+
+struct DecodePlace<'a> { room: &'a DecodeRoom, pixels: usize }
+
+impl DecodeRoom {
+    const PIXELS: usize = 96_000_000;
+
+    /// Waits until `pixels` fit. A single picture always does.
+    fn enter(&self, pixels: usize) -> DecodePlace<'_> {
+        let used = self.used.lock().unwrap_or_else(|e| e.into_inner());
+        let mut used = self.freed.wait_while(used, |u| *u > 0 && *u + pixels > Self::PIXELS).unwrap_or_else(|e| e.into_inner());
+        *used += pixels;
+        DecodePlace { room: self, pixels }
+    }
+}
+
+impl Drop for DecodePlace<'_> {
+    fn drop(&mut self) {
+        *self.room.used.lock().unwrap_or_else(|e| e.into_inner()) -= self.pixels;
+        self.room.freed.notify_all();
+    }
+}
+
+// dHash is only a prefilter. Flat skies, paper, and transparent overlays
+// can all have the same 64 bits despite entirely different artwork.
+fn fingerprint(path: &Path, room: &DecodeRoom) -> Option<Print> {
+    let (w, h) = image::image_dimensions(path).ok()?;
+    if w as u64 * h as u64 > 32_000_000 || w.min(h) < 16 { return None; }
+    let _place = room.enter(w as usize * h as usize);
     let img = image::open(path).ok()?;
-    let (w, h) = (img.width(), img.height());
+    if img.color().has_alpha() { return None; }
     let gray = img.to_luma8();
     let small = fast_resize_luma(&gray, 9, 8, false);
     let raw = small.as_raw();
@@ -147,7 +186,25 @@ pub fn compute_dhash(path: &Path) -> Option<(u64, u32, u32)> {
             }
         }
     }
-    Some((bits, w, h))
+    drop(gray);
+    let rgb = crate::imaging::fast_resize_rgb(&img.into_rgb8(), 32, 32, true).into_raw();
+    let light = rgb.chunks_exact(3).map(|p| (p[0] as f64 + 2. * p[1] as f64 + p[2] as f64) / 4.);
+    let mean = light.clone().sum::<f64>() / 1024.;
+    if light.map(|v| (v-mean).powi(2)).sum::<f64>() / 1024. < 144. { return None; }
+    Some(Print { hash: bits, w, h, rgb })
+}
+
+fn close_image(a: &Print, b: &Print, limit: u32) -> bool {
+    if (a.hash ^ b.hash).count_ones() > limit { return false; }
+    let ratio = (a.w as f64 * b.h as f64) / (a.h as f64 * b.w as f64);
+    if !(0.985..=1.015).contains(&ratio) { return false; }
+    let mut error = 0u32;
+    for (x,y) in a.rgb.iter().zip(&b.rgb) {
+        let delta = x.abs_diff(*y) as u32;
+        error += delta * delta;
+        if delta > 42 || error > 36 * a.rgb.len() as u32 { return false; }
+    }
+    true
 }
 
 fn make_entry(root: &Path, path: &Path, size: u64, modified: u64, dims: Option<(u32, u32)>) -> DedupeFileEntry {
@@ -177,11 +234,8 @@ fn make_entry(root: &Path, path: &Path, size: u64, modified: u64, dims: Option<(
     }
 }
 
-fn hex_short(bytes: &[u8; 32]) -> String {
-    bytes[..8].iter().map(|b| format!("{b:02x}")).collect()
-}
-
-pub fn scan_duplicates(req: &DedupeScanRequest) -> Result<DedupeScanResult, String> {
+pub fn scan_duplicates(req: &DedupeScanRequest, cancel: &AtomicBool) -> Result<DedupeScanResult, String> {
+    let check = || if cancel.load(Ordering::Relaxed) { Err("CANCELLED".to_string()) } else { Ok(()) };
     let t0 = Instant::now();
     let root = PathBuf::from(req.folder.trim());
     if !root.is_dir() {
@@ -212,6 +266,7 @@ pub fn scan_duplicates(req: &DedupeScanRequest) -> Result<DedupeScanResult, Stri
         });
 
     for entry in walker.into_iter().flatten() {
+        check()?;
         if !entry.file_type().is_file() {
             continue;
         }
@@ -256,6 +311,7 @@ pub fn scan_duplicates(req: &DedupeScanRequest) -> Result<DedupeScanResult, Stri
         .par_iter()
         .filter_map(|&idx| {
             let f = &all_files[idx];
+            if cancel.load(Ordering::Relaxed) { return None; }
             quick_blake3(&f.path, f.size).map(|h| (idx, h))
         })
         .collect();
@@ -274,7 +330,7 @@ pub fn scan_duplicates(req: &DedupeScanRequest) -> Result<DedupeScanResult, Stri
     // Tier 3: Full streaming BLAKE3 verification (parallel across all CPU cores)
     let full_hits: Vec<(usize, [u8; 32])> = full_cands
         .par_iter()
-        .filter_map(|&idx| full_blake3(&all_files[idx].path).map(|h| (idx, h)))
+        .filter_map(|&idx| full_blake3(&all_files[idx].path, cancel).map(|h| (idx, h)))
         .collect();
 
     let mut by_full: HashMap<[u8; 32], Vec<usize>> = HashMap::new();
@@ -285,6 +341,7 @@ pub fn scan_duplicates(req: &DedupeScanRequest) -> Result<DedupeScanResult, Stri
     let mut exact_dup_indices: HashSet<usize> = HashSet::new();
     let mut exact_groups: Vec<DedupeGroup> = Vec::new();
     for (hash, mut idxs) in by_full {
+        check()?;
         if idxs.len() < 2 {
             continue;
         }
@@ -299,13 +356,13 @@ pub fn scan_duplicates(req: &DedupeScanRequest) -> Result<DedupeScanResult, Stri
             .into_iter()
             .map(|i| {
                 let f = &all_files[i];
-                let dims = if f.is_image { image::image_dimensions(&f.path).ok() } else { None };
+                let dims = if f.is_image && !cancel.load(Ordering::Relaxed) { image::image_dimensions(&f.path).ok() } else { None };
                 make_entry(&root, &f.path, f.size, f.modified, dims)
             })
             .collect();
         exact_groups.push(DedupeGroup {
             kind: "exact".into(),
-            signature: hex_short(&hash),
+            signature: blake3::Hash::from_bytes(hash).to_hex().to_string(),
             similarity_pct: 100,
             wasted_bytes: wasted,
             files,
@@ -314,10 +371,11 @@ pub fn scan_duplicates(req: &DedupeScanRequest) -> Result<DedupeScanResult, Stri
     exact_groups.sort_by(|a, b| b.wasted_bytes.cmp(&a.wasted_bytes));
 
     // Perceptual dHash clustering for visually similar images (cap at 5000 unique images for snappy UX)
+    check()?;
     let mut similar_groups: Vec<DedupeGroup> = Vec::new();
     let mut images_fingerprinted = 0usize;
     if req.include_similar {
-        let max_h = req.max_hamming.unwrap_or(8).min(20);
+        let max_h = req.max_hamming.unwrap_or(4).min(8);
         let img_idxs: Vec<usize> = all_files
             .iter()
             .enumerate()
@@ -326,91 +384,46 @@ pub fn scan_duplicates(req: &DedupeScanRequest) -> Result<DedupeScanResult, Stri
             .take(5000)
             .collect();
 
-        let hashes: Vec<(usize, u64, u32, u32)> = img_idxs
-            .par_iter()
-            .filter_map(|&idx| compute_dhash(&all_files[idx].path).map(|(h, w, hh)| (idx, h, w, hh)))
-            .collect();
-        images_fingerprinted = hashes.len();
-
-        let m = hashes.len();
-        if m >= 2 {
-            // Find matching pairs in parallel
-            let pairs: Vec<(usize, usize, u32)> = (0..m)
-                .into_par_iter()
-                .flat_map(|i| {
-                    let hi = hashes[i].1;
-                    let mut loc = Vec::new();
-                    for j in (i + 1)..m {
-                        let d = (hi ^ hashes[j].1).count_ones();
-                        if d <= max_h {
-                            loc.push((i, j, d));
-                        }
-                    }
-                    loc
-                })
-                .collect();
-
-            if !pairs.is_empty() {
-                let mut parent: Vec<usize> = (0..m).collect();
-                fn find(p: &mut [usize], mut x: usize) -> usize {
-                    while p[x] != x {
-                        p[x] = p[p[x]];
-                        x = p[x];
-                    }
-                    x
-                }
-                let mut worst_dist: HashMap<usize, u32> = HashMap::new();
-                for (i, j, d) in pairs {
-                    let ri = find(&mut parent, i);
-                    let rj = find(&mut parent, j);
-                    if ri != rj {
-                        parent[rj] = ri;
-                    }
-                    let e = worst_dist.entry(ri).or_insert(0);
-                    if d > *e { *e = d; }
-                }
-                let mut clusters: HashMap<usize, Vec<usize>> = HashMap::new();
-                for i in 0..m {
-                    let r = find(&mut parent, i);
-                    clusters.entry(r).or_default().push(i);
-                }
-                for (r, mut members) in clusters {
-                    if members.len() < 2 {
-                        continue;
-                    }
-                    // Keep highest resolution / largest file first
-                    members.sort_by(|&a, &b| {
-                        let pa = (hashes[a].2 as u64) * (hashes[a].3 as u64);
-                        let pb = (hashes[b].2 as u64) * (hashes[b].3 as u64);
-                        pb.cmp(&pa).then_with(|| all_files[hashes[b].0].size.cmp(&all_files[hashes[a].0].size))
-                    });
-                    let wd = *worst_dist.get(&r).unwrap_or(&max_h);
-                    let sim_pct = ((64u32.saturating_sub(wd)) * 100) / 64;
-                    let wasted: u64 = members[1..].iter().map(|&k| all_files[hashes[k].0].size).sum();
-                    let files = members
-                        .into_iter()
-                        .map(|k| {
-                            let (idx, _, w, hh) = hashes[k];
-                            let f = &all_files[idx];
-                            make_entry(&root, &f.path, f.size, f.modified, Some((w, hh)))
-                        })
-                        .collect();
-                    similar_groups.push(DedupeGroup {
-                        kind: "similar".into(),
-                        signature: format!("{:016x}", hashes[r].1),
-                        similarity_pct: sim_pct,
-                        wasted_bytes: wasted,
-                        files,
-                    });
-                }
-                similar_groups.sort_by(|a, b| b.wasted_bytes.cmp(&a.wasted_bytes));
+        // Threads of their own: on the shared pool, a thread that resizes one picture could pick up the
+        // next and wait for room that it holds itself.
+        let room = DecodeRoom::default();
+        let next = AtomicUsize::new(0);
+        let found = Mutex::new(Vec::new());
+        std::thread::scope(|scope| for _ in 0..rayon::current_num_threads().min(12) {
+            scope.spawn(|| while let Some(&idx) = img_idxs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                if cancel.load(Ordering::Relaxed) { return; }
+                if let Some(fp) = fingerprint(&all_files[idx].path, &room) { found.lock().unwrap().push((idx, fp)); }
+            });
+        });
+        check()?;
+        let mut prints: Vec<(usize, Print)> = found.into_inner().map_err(|e| e.to_string())?;
+        prints.sort_by_key(|(idx, _)| *idx);
+        images_fingerprinted = prints.len();
+        let mut assigned = vec![false; prints.len()];
+        for i in 0..prints.len() {
+            check()?;
+            if assigned[i] { continue; }
+            let mut members = vec![i];
+            for j in i+1..prints.len() {
+                if assigned[j] || !members.iter().all(|&k| close_image(&prints[k].1, &prints[j].1, max_h)) { continue; }
+                assigned[j] = true;
+                members.push(j);
+                if members.len() == 24 { break; }
             }
+            if members.len() < 2 { continue; }
+            let files = members.into_iter().map(|k| {
+                let (idx, fp) = &prints[k];
+                let f = &all_files[*idx];
+                make_entry(&root, &f.path, f.size, f.modified, Some((fp.w, fp.h)))
+            }).collect();
+            similar_groups.push(DedupeGroup {
+                kind: "similar".into(), signature: String::new(), similarity_pct: 0,
+                wasted_bytes: 0, files,
+            });
         }
     }
-
-    let total_wasted_bytes = exact_groups.iter().map(|g| g.wasted_bytes).sum::<u64>()
-        + similar_groups.iter().map(|g| g.wasted_bytes).sum::<u64>();
-
+    check()?;
+    let total_wasted_bytes = exact_groups.iter().map(|g| g.wasted_bytes).sum::<u64>();
     Ok(DedupeScanResult {
         scanned_files,
         hashed_files,
@@ -495,14 +508,34 @@ fn send_to_recycle_bin_win(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Moves user-selected duplicate files safely to the Windows Recycle Bin (never permanently deletes!).
-pub fn trash_files(paths: &[String]) -> TrashResult {
+#[derive(Deserialize)]
+pub struct RecycleCopy {
+    path: String,
+    keep: String,
+    signature: String,
+}
+
+fn verified_copy(copy: &RecycleCopy) -> bool {
+    let check = |raw: &str| -> Option<PathBuf> {
+        let p = Path::new(raw);
+        if !p.is_absolute() || !p.symlink_metadata().ok()?.is_file() { return None; }
+        let path = p.canonicalize().ok()?;
+        let hash = full_blake3(&path, &AtomicBool::new(false))?;
+        (blake3::Hash::from_bytes(hash).to_hex().as_str() == copy.signature).then_some(path)
+    };
+    match (check(&copy.keep), check(&copy.path)) {
+        (Some(a),Some(b)) => a != b,
+        _ => false,
+    }
+}
+
+pub fn trash_files(copies: &[RecycleCopy]) -> TrashResult {
     let mut moved = 0usize;
     let mut failed = 0usize;
     let mut freed_bytes = 0u64;
-    for raw in paths {
-        let p = PathBuf::from(raw);
-        if !p.is_file() {
+    for copy in copies {
+        let p = PathBuf::from(&copy.path);
+        if copies.iter().any(|other| other.keep == copy.path) || !verified_copy(copy) {
             failed += 1;
             continue;
         }
@@ -683,6 +716,25 @@ fn parse_exif_tags(raw: &[u8]) -> (Vec<MetaTag>, bool) {
     (tags, has_gps)
 }
 
+/// A cleaned photo keeps one harmless thing: which way is up. Without it phone photos would lie on their side.
+/// It is a TIFF block with that single entry.
+const UPRIGHT_NOTE: &[u8] = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0";
+
+/// JPEG and some WebP files put this in front of the TIFF block.
+fn exif_tiff(raw: &[u8]) -> &[u8] { raw.strip_prefix(b"Exif\0\0").unwrap_or(raw) }
+
+fn is_upright_note(raw: &[u8]) -> bool {
+    let tiff = exif_tiff(raw);
+    tiff.len() == UPRIGHT_NOTE.len() + 8 && tiff.starts_with(UPRIGHT_NOTE)
+}
+
+fn upright_note(raw: &[u8]) -> Option<Vec<u8>> {
+    let up = Orientation::from_exif_chunk(exif_tiff(raw))?.to_exif();
+    (up != 1).then(|| [UPRIGHT_NOTE, &[up, 0, 0, 0, 0, 0, 0, 0]].concat())
+}
+
+fn webp_data(wp: &WebP, id: [u8; 4]) -> Option<&[u8]> { wp.chunk_by_id(id)?.content().data().map(|d| &d[..]) }
+
 pub fn inspect_metadata(path: &Path) -> Result<MetaInspectResult, String> {
     let raw = fs::read(path).map_err(|e| format!("Read failed: {e}"))?;
     let size_bytes = raw.len() as u64;
@@ -703,7 +755,7 @@ pub fn inspect_metadata(path: &Path) -> Result<MetaInspectResult, String> {
             fmt = "JPEG";
             let jpg = Jpeg::from_bytes(raw.into()).map_err(|e| format!("Invalid JPEG: {e}"))?;
             has_icc = jpg.icc_profile().is_some();
-            if let Some(ex) = jpg.exif() {
+            if let Some(ex) = jpg.exif().filter(|ex| !is_upright_note(ex)) {
                 has_exif = true;
                 let (t, g) = parse_exif_tags(&ex);
                 has_gps = g;
@@ -713,7 +765,7 @@ pub fn inspect_metadata(path: &Path) -> Result<MetaInspectResult, String> {
                 let m = seg.marker();
                 let len = seg.contents().len();
                 match m {
-                    jpg_m::APP1 => {
+                    jpg_m::APP1 if !is_upright_note(seg.contents()) => {
                         let c = seg.contents();
                         if c.starts_with(b"http://ns.adobe.com/xap/") {
                             has_xmp = true;
@@ -751,7 +803,7 @@ pub fn inspect_metadata(path: &Path) -> Result<MetaInspectResult, String> {
             fmt = "PNG";
             let png = Png::from_bytes(raw.into()).map_err(|e| format!("Invalid PNG: {e}"))?;
             has_icc = png.icc_profile().is_some();
-            if let Some(ex) = png.exif() {
+            if let Some(ex) = png.exif().filter(|ex| !is_upright_note(ex)) {
                 has_exif = true;
                 let (t, g) = parse_exif_tags(&ex);
                 has_gps = g;
@@ -761,7 +813,7 @@ pub fn inspect_metadata(path: &Path) -> Result<MetaInspectResult, String> {
                 let k = ch.kind();
                 let len = ch.contents().len();
                 match &k {
-                    b"eXIf" => {
+                    b"eXIf" if !is_upright_note(ch.contents()) => {
                         has_exif = true;
                         chunks.push(format!("eXIf ({len} B)"));
                         removable_bytes += len + 12;
@@ -796,9 +848,10 @@ pub fn inspect_metadata(path: &Path) -> Result<MetaInspectResult, String> {
             fmt = "WebP";
             let wp = WebP::from_bytes(raw.into()).map_err(|e| format!("Invalid WebP: {e}"))?;
             has_icc = wp.icc_profile().is_some();
-            if let Some(ex) = wp.exif() {
+            // Not `wp.exif()`: it only sees blocks with the JPEG prefix, which WebP files should not have.
+            if let Some(ex) = webp_data(&wp, *b"EXIF").filter(|ex| !is_upright_note(ex)) {
                 has_exif = true;
-                let (t, g) = parse_exif_tags(&ex);
+                let (t, g) = parse_exif_tags(ex);
                 has_gps = g;
                 tags.extend(t);
                 chunks.push(format!("EXIF ({} B)", ex.len()));
@@ -876,8 +929,10 @@ pub fn strip_single_lossless(
         "jpg" | "jpeg" => {
             let mut jpg = Jpeg::from_bytes(raw.into()).map_err(|e| format!("Invalid JPEG: {e}"))?;
             let before_cnt = jpg.segments().len();
+            let note = jpg.exif().and_then(|ex| upright_note(&ex));
             jpg.segments_mut().retain(|s| {
                 let m = s.marker();
+                if is_upright_note(s.contents()) { return true; }
                 if matches!(m, jpg_m::APP1 | jpg_m::APP12 | jpg_m::APP13 | jpg_m::APP15 | jpg_m::COM) {
                     return false;
                 }
@@ -887,13 +942,19 @@ pub fn strip_single_lossless(
                 true
             });
             removed = before_cnt.saturating_sub(jpg.segments().len());
+            if let Some(note) = note.filter(|_| jpg.exif().is_none()) {
+                let at = jpg.segments().iter().take_while(|s| s.marker() == jpg_m::APP0).count();
+                jpg.segments_mut().insert(at, JpegSegment::new_with_contents(jpg_m::APP1, [b"Exif\0\0", &note[..]].concat().into()));
+            }
             jpg.encoder().write_to(&mut out_bytes).map_err(|e| e.to_string())?;
         }
         "png" => {
             let mut png = Png::from_bytes(raw.into()).map_err(|e| format!("Invalid PNG: {e}"))?;
             let before_cnt = png.chunks().len();
+            let note = png.exif().and_then(|ex| upright_note(&ex));
             png.chunks_mut().retain(|c| {
                 let k = c.kind();
+                if is_upright_note(c.contents()) { return true; }
                 if matches!(&k, b"eXIf" | b"tEXt" | b"iTXt" | b"zTXt" | b"tIME") {
                     return false;
                 }
@@ -903,17 +964,34 @@ pub fn strip_single_lossless(
                 true
             });
             removed = before_cnt.saturating_sub(png.chunks().len());
+            if let Some(note) = note.filter(|_| png.exif().is_none()) {
+                let at = png.chunks().iter().position(|c| c.kind() == *b"IDAT").unwrap_or(1);
+                png.chunks_mut().insert(at, PngChunk::new(*b"eXIf", note.into()));
+            }
             png.encoder().write_to(&mut out_bytes).map_err(|e| e.to_string())?;
         }
         "webp" => {
             let mut wp = WebP::from_bytes(raw.into()).map_err(|e| format!("Invalid WebP: {e}"))?;
             let before_cnt = wp.chunks().len();
-            wp.set_exif(None);
+            // Not `set_exif` or `set_icc_profile`: they also drop the VP8X header, and transparent or
+            // animated pictures cannot be opened without it.
+            let exif = webp_data(&wp, *b"EXIF").map(<[u8]>::to_vec).unwrap_or_default();
+            if !is_upright_note(&exif) { wp.remove_chunks_by_id(*b"EXIF"); }
             wp.remove_chunks_by_id(*b"XMP ");
-            if !keep_icc {
-                wp.set_icc_profile(None);
-            }
+            if !keep_icc { wp.remove_chunks_by_id(*b"ICCP"); }
             removed = before_cnt.saturating_sub(wp.chunks().len());
+            // The header says which of them the file has.
+            if let Some(mut head) = webp_data(&wp, *b"VP8X").filter(|h| !h.is_empty()).map(<[u8]>::to_vec) {
+                if let Some(note) = upright_note(&exif).filter(|_| !wp.has_chunk(*b"EXIF")) {
+                    wp.chunks_mut().push(RiffChunk::new(*b"EXIF", RiffContent::Data(note.into())));
+                }
+                head[0] &= !(0x20 | 0x08 | 0x04);
+                if wp.has_chunk(*b"ICCP") { head[0] |= 0x20; }
+                if wp.has_chunk(*b"EXIF") { head[0] |= 0x08; }
+                for c in wp.chunks_mut().iter_mut().filter(|c| c.id() == *b"VP8X") {
+                    *c = RiffChunk::new(*b"VP8X", RiffContent::Data(head.clone().into()));
+                }
+            }
             wp.encoder().write_to(&mut out_bytes).map_err(|e| e.to_string())?;
         }
         _ => return Err(format!("Unsupported extension .{ext} (use JPEG/PNG/WebP)")),
@@ -928,9 +1006,24 @@ pub fn strip_single_lossless(
         })?;
         src.to_path_buf()
     } else {
-        let dst = unique_output_path(src, out_dir, "_clean", &ext);
-        fs::write(&dst, &out_bytes).map_err(|e| e.to_string())?;
-        dst
+        // Publish only complete copies, even when parallel jobs pick the same name.
+        use std::io::Write;
+        let mut dst = unique_output_path(src, out_dir, "_clean", &ext);
+        let mut staged = tempfile::NamedTempFile::new_in(dst.parent().ok_or("Invalid output path")?)
+            .map_err(|e| e.to_string())?;
+        staged.write_all(&out_bytes).map_err(|e| e.to_string())?;
+        loop {
+            match staged.persist_noclobber(&dst) {
+                Ok(_) => break dst,
+                Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    staged = e.file;
+                    let next = unique_output_path(src, out_dir, "_clean", &ext);
+                    if next == dst { return Err("No free output name".into()); }
+                    dst = next;
+                }
+                Err(e) => return Err(e.error.to_string()),
+            }
+        }
     };
 
     let after = out_bytes.len() as u64;
@@ -1301,7 +1394,7 @@ pub async fn run_lut_export(
         let src_c = src.clone();
 
         tokio::task::spawn_blocking(move || -> Result<(), String> {
-            let img = image::open(&src_c).map_err(|e| format!("Decode failed: {e}"))?;
+            let img = crate::imaging::open_photo(&src_c)?;
             let mut rgba = img.to_rgba8();
             let (w, h) = rgba.dimensions();
             let inv_w = 1.0 / (w.max(1) as f32);
@@ -1405,21 +1498,17 @@ pub async fn run_lut_export(
         "-y".into(), "-nostdin".into(), "-i".into(), clean_win_path(&src),
         "-vf".into(), vf.join(","),
     ];
-    if let Some(ref hw) = hw_encoder {
-        args.extend(["-c:v".into(), hw.clone(), "-cq".into(), "20".into(), "-preset".into(), "p4".into()]);
-    } else {
-        args.extend(["-c:v".into(), "libx264".into(), "-crf".into(), "18".into(), "-preset".into(), "medium".into()]);
-    }
+    let (encoder, codec) = crate::compress::h264_args(hw_encoder.as_deref(), if hw_encoder.is_some() { 20 } else { 18 });
+    args.extend(codec);
+    args.extend(info.as_ref().map(|i| i.mp4_audio()).unwrap_or_else(|| vec!["-c:a".into(), "copy".into()]));
     args.extend([
-        "-pix_fmt".into(), "yuv420p".into(),
-        "-c:a".into(), "copy".into(),
         "-movflags".into(), "+faststart".into(),
         "-progress".into(), "pipe:1".into(),
         "-nostats".into(),
         clean_win_path(&out_p),
     ]);
 
-    emit_log(&app, &req.job_id, format!("Video 3D LUT export via {}…", hw_encoder.as_deref().unwrap_or("libx264")));
+    emit_log(&app, &req.job_id, format!("Video 3D LUT export via {encoder}…"));
     let mut child = quiet_cmd(&ff)
         .args(&args)
         .stdin(Stdio::null())
@@ -1494,6 +1583,30 @@ mod tests {
     use img_parts::jpeg::JpegSegment;
 
     #[test]
+    fn dedupe_rejects_changed_original_and_different_textures() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.png");
+        let b = dir.path().join("b.png");
+        let img = RgbImage::from_pixel(96,96,Rgb([220,215,207]));
+        img.save(&a).unwrap();
+        fs::copy(&a, &b).unwrap();
+        assert!(fingerprint(&a, &DecodeRoom::default()).is_none());
+        let copy = RecycleCopy {
+            path: b.to_str().unwrap().into(), keep: a.to_str().unwrap().into(),
+            signature: blake3::hash(&fs::read(&a).unwrap()).to_hex().to_string(),
+        };
+        assert!(verified_copy(&copy));
+        fs::write(&a, b"edited").unwrap();
+        assert!(!verified_copy(&copy));
+        assert!(b.exists());
+        let print = |v| Print { hash:0, w:32, h:32, rgb:vec![v;3072] };
+        assert!(!close_image(&print(50),&print(90),8));
+        let req = DedupeScanRequest { folder:dir.path().to_str().unwrap().into(), scope:"all".into(),
+            min_bytes:Some(0), include_similar:true, max_hamming:None };
+        assert_eq!(scan_duplicates(&req,&AtomicBool::new(true)).unwrap_err(),"CANCELLED");
+    }
+
+    #[test]
     fn blake3_and_dhash_find_exact_and_similar_images() {
         let dir = std::env::temp_dir().join("amara_v4_test_dedupe");
         let _ = fs::remove_dir_all(&dir);
@@ -1517,7 +1630,7 @@ mod tests {
             min_bytes: Some(16),
             include_similar: true,
             max_hamming: Some(10),
-        })
+        }, &AtomicBool::new(false))
         .unwrap();
         let _ = fs::remove_dir_all(&dir);
 
@@ -1526,6 +1639,26 @@ mod tests {
         assert_eq!(res.exact_groups[0].files.len(), 2);
         assert_eq!(res.similar_groups.len(), 1);
         assert_eq!(res.similar_groups[0].files.len(), 2);
+    }
+
+    #[test]
+    fn parallel_exif_copies_preserve_same_named_inputs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut paths = Vec::new();
+        for n in 0..12 {
+            let sub = root.join(n.to_string());
+            fs::create_dir(&sub).unwrap();
+            let path = sub.join("same.png");
+            image::RgbImage::new(1 + n, 1).save(&path).unwrap();
+            paths.push(path.to_str().unwrap().to_owned());
+        }
+        let req = ExifStripRequest { paths, keep_icc: true, in_place: false };
+        let result = strip_metadata_batch(&req, root.to_str().unwrap()).unwrap();
+        assert_eq!(result.ok_count, 12);
+        for (n, item) in result.items.iter().enumerate() {
+            assert_eq!(image::image_dimensions(&item.output_path).unwrap(), (n as u32 + 1, 1));
+        }
     }
 
     #[test]
@@ -1556,6 +1689,82 @@ mod tests {
         let info2 = inspect_metadata(Path::new(&stripped.output_path)).unwrap();
         assert_eq!(info2.removable_bytes, 0);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Big-endian TIFF with a camera name, the way up and a place, as phones write it.
+    fn phone_exif(orientation: u8) -> Vec<u8> {
+        let mut t = b"MM\0*\0\0\0\x08\0\x03".to_vec();
+        t.extend(b"\x01\x0f\0\x02\0\0\0\x04Cam\0");
+        t.extend([1, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0]);
+        t.extend(b"\x88\x25\0\x04\0\0\0\x01\0\0\0\x32\0\0\0\0");
+        t.extend(b"\0\x01\0\x01\0\x02\0\0\0\x02N\0\0\0\0\0\0\0");
+        t
+    }
+
+    fn webp_file(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+        let mut body = b"WEBP".to_vec();
+        for (id, data) in chunks {
+            body.extend(*id);
+            body.extend((data.len() as u32).to_le_bytes());
+            body.extend(*data);
+            if data.len() % 2 == 1 { body.push(0); }
+        }
+        [b"RIFF".as_slice(), &(body.len() as u32).to_le_bytes(), &body].concat()
+    }
+
+    #[test]
+    fn webp_metadata_is_found_and_the_picture_survives() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.webp");
+        // Alpha 0x10, animation 0x02, EXIF 0x08, XMP 0x04, ICC 0x20.
+        let head = |flags: u8| [flags, 0, 0, 0, 9, 0, 0, 9, 0, 0];
+        for prefix in [&b""[..], b"Exif\0\0"] {
+            let exif = [prefix, &phone_exif(1)].concat();
+            for (kind, flag, picture) in [(b"ALPH", 0x10, b"VP8 "), (b"ANIM", 0x02, b"ANMF")] {
+                fs::write(&src, webp_file(&[(b"VP8X", &head(0x2c | flag)), (b"ICCP", b"icc"), (kind, b"xx"), (picture, b"picture!"), (b"EXIF", &exif), (b"XMP ", b"<x/>")])).unwrap();
+                let seen = inspect_metadata(&src).unwrap();
+                assert!(seen.has_exif && seen.has_gps && seen.has_xmp && seen.has_icc);
+                assert!(seen.tags.iter().any(|t| t.value == "Cam"));
+                for (keep_icc, want) in [(true, 0x20 | flag), (false, flag)] {
+                    let out = strip_single_lossless(&src, dir.path().to_str().unwrap(), keep_icc, false).unwrap();
+                    let wp = WebP::from_bytes(fs::read(&out.output_path).unwrap().into()).unwrap();
+                    let ids: Vec<[u8; 4]> = wp.chunks().iter().map(|c| c.id()).collect();
+                    let icc = if keep_icc { vec![*b"ICCP"] } else { vec![] };
+                    assert_eq!(ids, [vec![*b"VP8X"], icc, vec![*kind, *picture]].concat());
+                    assert_eq!(wp.chunks()[0].content().data().unwrap()[..], head(want));
+                    let clean = inspect_metadata(Path::new(&out.output_path)).unwrap();
+                    assert!(!clean.has_exif && !clean.has_gps && !clean.has_xmp && clean.removable_bytes == 0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cleaned_phone_photos_stay_upright() {
+        use image::{metadata::Orientation, ImageDecoder};
+        let dir = tempfile::tempdir().unwrap();
+        for ext in ["jpg", "png", "webp"] {
+            let src = dir.path().join(format!("a.{ext}"));
+            let rgb = RgbImage::from_pixel(32, 16, Rgb([120, 80, 200]));
+            let mut raw = Cursor::new(Vec::new());
+            match ext {
+                "jpg" => { let mut e = JpegEncoder::new(&mut raw); image::ImageEncoder::set_exif_metadata(&mut e, phone_exif(6)).unwrap(); e.encode_image(&rgb).unwrap(); }
+                "png" => { let mut e = image::codecs::png::PngEncoder::new(&mut raw); image::ImageEncoder::set_exif_metadata(&mut e, phone_exif(6)).unwrap(); rgb.write_with_encoder(e).unwrap(); }
+                _ => { let mut e = image::codecs::webp::WebPEncoder::new_lossless(&mut raw); image::ImageEncoder::set_exif_metadata(&mut e, phone_exif(6)).unwrap(); rgb.write_with_encoder(e).unwrap(); }
+            }
+            fs::write(&src, raw.into_inner()).unwrap();
+            assert!(inspect_metadata(&src).unwrap().has_gps, "{ext}");
+            // Cleaning a clean copy again changes nothing.
+            let once = strip_single_lossless(&src, dir.path().to_str().unwrap(), true, false).unwrap();
+            let twice = strip_single_lossless(Path::new(&once.output_path), dir.path().to_str().unwrap(), true, false).unwrap();
+            assert_eq!((once.removed_chunks, twice.removed_chunks), (1, 0), "{ext}");
+            assert_eq!(fs::read(&once.output_path).unwrap(), fs::read(&twice.output_path).unwrap(), "{ext}");
+            let info = inspect_metadata(Path::new(&once.output_path)).unwrap();
+            assert!(!info.has_exif && !info.has_gps && info.tags.is_empty() && info.removable_bytes == 0, "{ext}");
+            let mut left = image::ImageReader::open(&once.output_path).unwrap().into_decoder().unwrap();
+            assert_eq!(left.orientation().unwrap(), Orientation::Rotate90, "{ext}");
+            assert!(left.exif_metadata().unwrap().unwrap().len() < 30, "{ext}");
+        }
     }
 
     #[test]

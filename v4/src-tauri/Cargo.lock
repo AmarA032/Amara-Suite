@@ -52,10 +52,11 @@ dependencies = [
 
 [[package]]
 name = "amara-suite"
-version = "4.0.1"
+version = "4.0.2"
 dependencies = [
  "base64 0.22.1",
  "blake3",
+ "cc",
  "dirs 6.0.0",
  "ebur128",
  "ed25519-dalek",
@@ -64,6 +65,7 @@ dependencies = [
  "img-parts",
  "jwalk",
  "libloading",
+ "ndarray",
  "ort",
  "qrcode",
  "rand",
@@ -79,8 +81,12 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
+ "tempfile",
  "tokio",
  "url",
+ "webview2-com",
+ "windows-core",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

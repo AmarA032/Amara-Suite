@@ -4,7 +4,7 @@
 //! + 2-pass / Target MB bitrate calculation + auto `cropdetect` + NVENC H.264 4096px GPU guard.
 
 use crate::compress::unique_output_path;
-use crate::ffmpeg::{clean_win_path, find_ffmpeg, probe_media, quiet_cmd, MediaInfo};
+use crate::ffmpeg::{clean_win_path, find_ffmpeg, probe_media, quiet_cmd, use_available_av1, MediaInfo};
 use crate::media_jobs::{emit_log, run_ffmpeg_progress, MediaJobResult};
 use crate::reframe::escape_filter_path;
 use serde::{Deserialize, Serialize};
@@ -873,6 +873,12 @@ fn fmt_cli(args: &[String]) -> String {
     parts.join(" ")
 }
 
+fn fit_av1(ff: &Path, passes: &mut [Vec<String>], label: &mut String) {
+    for args in passes {
+        if use_available_av1(ff, args) { *label = "AV1 libaom (CPU)".into(); }
+    }
+}
+
 pub fn preview_encode_command(
     path: Option<&str>,
     opts: &EncodeOptions,
@@ -883,7 +889,8 @@ pub fn preview_encode_command(
     let src = path.filter(|s| !s.trim().is_empty()).unwrap_or("input.mp4");
     let (norm, _) = normalize_options(opts, info.as_ref());
     let out = format!("output.{}", norm.container);
-    let (passes, label, notes) = build_encode_passes(src, &out, opts, info.as_ref(), hw_encoder, None, "amara2pass")?;
+    let (mut passes, mut label, notes) = build_encode_passes(src, &out, opts, info.as_ref(), hw_encoder, None, "amara2pass")?;
+    if let Some(ff) = find_ffmpeg(custom_ff) { fit_av1(&ff, &mut passes, &mut label); }
     let command = passes.iter().map(|p| fmt_cli(p)).collect::<Vec<_>>().join("\n\n");
     Ok(EncodePreviewResult { command, encoder_label: label, notes })
 }
@@ -926,7 +933,7 @@ pub async fn run_advanced_encode(
     let _ = fs::create_dir_all(&tmp_log_dir);
     let passlog = clean_win_path(&tmp_log_dir.join("pass"));
 
-    let (passes, label, notes) = build_encode_passes(
+    let (mut passes, mut label, notes) = build_encode_passes(
         &clean_win_path(&src),
         &out_str,
         &req.opts,
@@ -935,6 +942,7 @@ pub async fn run_advanced_encode(
         auto_crop.as_deref(),
         &passlog,
     )?;
+    fit_av1(&ff, &mut passes, &mut label);
     for n in &notes {
         emit_log(&app, &req.job_id, format!("Note: {n}"));
     }

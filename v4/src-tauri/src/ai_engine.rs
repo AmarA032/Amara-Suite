@@ -175,6 +175,18 @@ pub const MODEL_SPECS: &[ModelSpec] = &[
         label: "Real-ESRGAN AnimeVideo v3",
     },
     ModelSpec {
+        id: "up_x2plus", tool: "upscale", subdir: "ai", file: "RealESRGAN_x2plus.pth",
+        url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth",
+        size: 67_061_725, sha256: "49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb",
+        label: "Real-ESRGAN x2plus",
+    },
+    ModelSpec {
+        id: "up_span2", tool: "upscale", subdir: "ai", file: "spanx2_ch48.pth",
+        url: "https://drive.usercontent.google.com/download?id=1iYUA2TzKuxI0vzmA-UXr_nB43XgPOXUg&export=download&confirm=t",
+        size: 17_905_041, sha256: "561fd5cf419a23d4de1231ce258180f61aee4aa8caa1aaaa783769c7301847bc",
+        label: "SPAN 2× (48ch)",
+    },
+    ModelSpec {
         id: "up_x4plus", tool: "upscale", subdir: "ai", file: "RealESRGAN_x4plus.pth",
         url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth",
         size: 67_040_989, sha256: "4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1",
@@ -296,6 +308,7 @@ pub struct AiInventory {
     pub rife_found: bool,
     pub rife_models: Vec<String>,
     pub whisper_cuda: bool,
+    pub whisper_needs_cublas: bool,
     pub whisper_cpu: bool,
     pub deepfilter_found: bool,
     pub onnx_native: bool,
@@ -308,6 +321,10 @@ pub struct AiInventory {
 pub fn inspect_ai_inventory() -> AiInventory {
     let rife = find_rife();
     let w_cuda = find_whisper_cli(true).map(|(k, _)| k == "cuda").unwrap_or(false);
+    #[cfg(target_os = "windows")]
+    let whisper_needs_cublas = w_cuda && !crate::cublas::missing(&crate::cublas::directory()).is_empty();
+    #[cfg(not(target_os = "windows"))]
+    let whisper_needs_cublas = false;
     let w_cpu = find_whisper_cli(false).is_some();
     let ort_found = crate::onnx_rt::find_ort_dll().is_some();
 
@@ -336,7 +353,8 @@ pub fn inspect_ai_inventory() -> AiInventory {
     AiInventory {
         rife_found: rife.is_some(),
         rife_models: rife.map(|(_, m)| m).unwrap_or_default(),
-        whisper_cuda: w_cuda,
+        whisper_cuda: w_cuda && !whisper_needs_cublas,
+        whisper_needs_cublas,
         whisper_cpu: w_cpu,
         deepfilter_found: df_found,
         onnx_native: true,
@@ -361,7 +379,37 @@ pub fn verify_sha256(path: &Path, expected_hex: &str) -> Result<bool, String> {
     Ok(hex.eq_ignore_ascii_case(expected_hex))
 }
 
-/// Resumable HTTP download + strict SHA-256 verification using native OS `curl`.
+pub fn download_range_args(id: &str) -> &'static [&'static str] {
+    // The first ZIP entry is a 45-byte header + 16,781,361 bytes of compressed data.
+    // Avoid fetching 1.3 GB of unrelated results. Refuse unbounded full responses.
+    if id == "up_span2" {
+        &["--range", "0-16781405", "--max-filesize", "16781406"]
+    } else {
+        &["-C", "-"]
+    }
+}
+
+pub fn verify_model_part(path: &Path, spec: &ModelSpec) -> Result<bool, String> {
+    if spec.id == "up_span2" {
+        let data = span_member(path, spec)?;
+        fs::write(path, data).map_err(|e| e.to_string())?;
+    }
+    verify_sha256(path, spec.sha256)
+}
+
+fn span_member(path: &Path, spec: &ModelSpec) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut input = fs::File::open(path).map_err(|e| e.to_string())?;
+    let member = zip::read::read_zipfile_from_stream(&mut input)
+        .map_err(|e| e.to_string())?.ok_or("Missing SPAN checkpoint")?;
+    if member.name() != spec.file || member.size() != spec.size {
+        return Err("Unexpected SPAN archive version".into());
+    }
+    let mut bytes = Vec::new();
+    member.take(spec.size + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(bytes)
+}
+
 pub async fn download_model(
     app: AppHandle,
     job_id: String,
@@ -385,8 +433,9 @@ pub async fn download_model(
     emit_log(&app, &job_id, format!("Downloading {} ({:.1} MB)…", spec.file, spec.size as f64 / 1_048_576.0));
     let curl = if cfg!(target_os = "windows") { "curl.exe" } else { "curl" };
     let mut cmd = Command::new(curl);
+    cmd.args(download_range_args(spec.id));
     cmd.args([
-        "-L", "--fail", "--retry", "3", "-C", "-",
+        "-L", "--fail", "--retry", "3",
         "-A", "AmaraSuite/4.0",
         "-o", &clean_win_path(&part),
         spec.url,
@@ -431,8 +480,7 @@ pub async fn download_model(
 
     emit_log(&app, &job_id, "Verifying SHA-256 checksum…");
     let part_c = part.clone();
-    let sha = spec.sha256;
-    let ok = tokio::task::spawn_blocking(move || verify_sha256(&part_c, sha))
+    let ok = tokio::task::spawn_blocking(move || verify_model_part(&part_c, spec))
         .await
         .map_err(|e| e.to_string())??;
     if !ok {
@@ -547,8 +595,8 @@ pub async fn run_enhance(
     let do_rev = matches!(mode, "dereverb" | "studio");
     let do_df = matches!(mode, "denoise" | "studio");
 
-    let tmp_dir = env::temp_dir().join(format!("amara_v4_enh_{}", req.job_id));
-    let _ = fs::create_dir_all(&tmp_dir);
+    let scratch = tempfile::Builder::new().prefix("amara_v4_enh_").tempdir().map_err(|e| e.to_string())?;
+    let tmp_dir = scratch.path().to_path_buf();
     let mut cur_wav = src.clone();
     let mut labels: Vec<String> = Vec::new();
 
@@ -668,8 +716,8 @@ pub async fn run_enhance(
         "flac" => exp.extend(["-c:a".into(), "flac".into()]),
         "mp3" => exp.extend(["-c:a".into(), "libmp3lame".into(), "-b:a".into(), "320k".into()]),
         "wav" => exp.extend(["-c:a".into(), "pcm_s16le".into()]),
-        "webm" => exp.extend(["-c:a".into(), "libopus".into(), "-b:a".into(), "160k".into(), "-shortest".into()]),
-        _ => exp.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "192k".into(), "-movflags".into(), "+faststart".into(), "-shortest".into()]),
+        "webm" => exp.extend(["-c:a".into(), "libopus".into(), "-b:a".into(), "160k".into()]),
+        _ => exp.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "192k".into(), "-movflags".into(), "+faststart".into()]),
     }
     exp.push(out_str.clone());
 
@@ -729,7 +777,12 @@ pub async fn run_subtitles(
 ) -> Result<MediaJobResult, String> {
     let started = Instant::now();
     let ff = find_ffmpeg(&custom_ff).ok_or("FFmpeg not found.")?;
-    let (dev_kind, w_cli) = find_whisper_cli(req.use_gpu)
+    #[cfg(target_os = "windows")]
+    let use_gpu = req.use_gpu && (find_whisper_cli(true).is_none_or(|(kind, _)| kind != "cuda")
+        || crate::cublas::missing(&crate::cublas::directory()).is_empty());
+    #[cfg(not(target_os = "windows"))]
+    let use_gpu = req.use_gpu;
+    let (dev_kind, w_cli) = find_whisper_cli(use_gpu)
         .ok_or("MISSING_COMPONENT:whisper_cpu:whisper-cli.exe is not installed yet. Confirm the download prompt to install it.")?;
 
     let src = PathBuf::from(&req.path);
@@ -739,8 +792,8 @@ pub async fn run_subtitles(
     // Require already-approved GGML model (never downloads silently!)
     let model_path = clean_win_path(&require_model_file(&req.model_id)?);
 
-    let tmp_dir = env::temp_dir().join(format!("amara_v4_wh_{}", req.job_id));
-    let _ = fs::create_dir_all(&tmp_dir);
+    let scratch = tempfile::Builder::new().prefix("amara_v4_wh_").tempdir().map_err(|e| e.to_string())?;
+    let tmp_dir = scratch.path().to_path_buf();
     let wav = tmp_dir.join("audio_16k.wav");
     let out_prefix = tmp_dir.join("subs");
 
@@ -768,6 +821,12 @@ pub async fn run_subtitles(
         "-of".into(), clean_win_path(&out_prefix),
         "-pp".into(),
     ];
+    // The CUDA package can also serve CPU-only installs.
+    if !use_gpu {
+        // whisper-cli stays at 4 threads unless told otherwise. Leave a few for the rest of the PC.
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        w_args.extend(["--no-gpu".into(), "-t".into(), (cores * 3 / 4).max(4).min(cores).to_string()]);
+    }
     if req.also_vtt.unwrap_or(false) && fmt_flag != "-ovtt" { w_args.push("-ovtt".into()); }
     if req.also_txt.unwrap_or(false) && fmt_flag != "-otxt" { w_args.push("-otxt".into()); }
     let is_shorts = req.output_mode == "shorts" && info.has_video;
@@ -794,7 +853,7 @@ pub async fn run_subtitles(
     emit_log(&app, &req.job_id, format!("2/2 · Transcribing with whisper.cpp ({dev_kind})…"));
     emit_log(&app, &req.job_id, format!("$ {}", crate::media_jobs::format_cmd_for_log("whisper-cli", &w_args)));
     let mut cmd = Command::new(&w_cli);
-    cmd.args(&w_args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(&w_args).kill_on_drop(true).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     if let Some(dir) = w_cli.parent() { cmd.current_dir(dir); }
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
@@ -805,7 +864,9 @@ pub async fn run_subtitles(
     let jid_e = req.job_id.clone();
     let err_task = tokio::spawn(async move {
         let mut ls = BufReader::new(stderr).lines();
+        let mut cpu_fallback = false;
         while let Ok(Some(l)) = ls.next_line().await {
+            if l.contains("no GPU found") { cpu_fallback = true; }
             if let Some(pos) = l.find("progress =") {
                 let tail = l[pos + 10..].trim().trim_end_matches('%').trim();
                 if let Ok(p) = tail.parse::<f64>() {
@@ -819,16 +880,18 @@ pub async fn run_subtitles(
                 emit_log(&app_e, &jid_e, l.trim().to_string());
             }
         }
+        cpu_fallback
     });
 
+    let used_cpu;
     loop {
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill().await;
             let _ = fs::remove_dir_all(&tmp_dir);
             return Err("CANCELLED".into());
         }
-        if let Ok(Some(st)) = child.try_wait() {
-            let _ = err_task.await;
+        if let Some(st) = child.try_wait().map_err(|e| e.to_string())? {
+            used_cpu = err_task.await.unwrap_or(false) || !use_gpu;
             if !st.success() {
                 let _ = fs::remove_dir_all(&tmp_dir);
                 return Err(format!("whisper-cli exited with code {:?}", st.code()));
@@ -838,6 +901,7 @@ pub async fn run_subtitles(
         tokio::time::sleep(Duration::from_millis(120)).await;
     }
 
+    let dev_kind = if used_cpu { "cpu" } else { dev_kind.as_str() };
     let generated = tmp_dir.join(format!("subs.{fmt_ext}"));
     if !generated.is_file() {
         let _ = fs::remove_dir_all(&tmp_dir);
@@ -848,11 +912,12 @@ pub async fn run_subtitles(
         let g = tmp_dir.join(format!("subs.{ext}"));
         if g.is_file() {
             let dst = unique_output_path(&src, &out_dir, "", ext);
-            let _ = fs::copy(&g, &dst);
+            fs::copy(&g, &dst).map_err(|e| e.to_string())?;
         }
+        Ok::<(), String>(())
     };
-    if req.also_vtt.unwrap_or(false) && fmt_ext != "vtt" { copy_extra("vtt"); }
-    if req.also_txt.unwrap_or(false) && fmt_ext != "txt" { copy_extra("txt"); }
+    if req.also_vtt.unwrap_or(false) && fmt_ext != "vtt" { copy_extra("vtt")?; }
+    if req.also_txt.unwrap_or(false) && fmt_ext != "txt" { copy_extra("txt")?; }
 
     let final_out: PathBuf;
     if is_shorts {
@@ -879,15 +944,14 @@ pub async fn run_subtitles(
         emit_log(&app, &req.job_id, format!("Burning Shorts captions ({} · {} · {} words/line)…", style.anim, style.font, style.words));
         let rb = run_ffmpeg_progress(
             &app, &req.job_id, &ff,
-            vec![
+            [vec![
                 "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
                 "-progress".into(), "pipe:1".into(), "-nostats".into(),
                 "-i".into(), clean_win_path(&src),
                 "-vf".into(), format!("ass='{esc_ass}'{fonts_opt}"),
                 "-c:v".into(), "libx264".into(), "-preset".into(), "medium".into(), "-crf".into(), "19".into(),
-                "-c:a".into(), "copy".into(), "-movflags".into(), "+faststart".into(),
-                clean_win_path(&final_out),
-            ],
+                "-movflags".into(), "+faststart".into(),
+            ], info.mp4_audio(), vec![clean_win_path(&final_out)]].concat(),
             info.duration, 1, 1, cancel,
         ).await;
         let _ = fs::remove_dir_all(&tmp_dir);
@@ -898,15 +962,14 @@ pub async fn run_subtitles(
         emit_log(&app, &req.job_id, "Burning subtitles into video…");
         let rb = run_ffmpeg_progress(
             &app, &req.job_id, &ff,
-            vec![
+            [vec![
                 "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
                 "-progress".into(), "pipe:1".into(), "-nostats".into(),
                 "-i".into(), clean_win_path(&src),
                 "-vf".into(), format!("subtitles='{esc_srt}'"),
                 "-c:v".into(), "libx264".into(), "-preset".into(), "medium".into(), "-crf".into(), "20".into(),
-                "-c:a".into(), "copy".into(), "-movflags".into(), "+faststart".into(),
-                clean_win_path(&final_out),
-            ],
+                "-movflags".into(), "+faststart".into(),
+            ], info.mp4_audio(), vec![clean_win_path(&final_out)]].concat(),
             info.duration, 1, 1, cancel,
         ).await;
         let _ = fs::remove_dir_all(&tmp_dir);
@@ -916,15 +979,16 @@ pub async fn run_subtitles(
         emit_log(&app, &req.job_id, "Embedding soft subtitle track (MKV)…");
         let rs = run_ffmpeg_progress(
             &app, &req.job_id, &ff,
-            vec![
+            [vec![
                 "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
                 "-progress".into(), "pipe:1".into(), "-nostats".into(),
                 "-i".into(), clean_win_path(&src),
                 "-i".into(), clean_win_path(&generated),
-                "-map".into(), "0".into(), "-map".into(), "1:0".into(),
-                "-c".into(), "copy".into(), "-c:s".into(), "srt".into(),
-                clean_win_path(&final_out),
-            ],
+                "-map".into(), "0:v".into(), "-map".into(), "0:a?".into(), "-map".into(), "0:s?".into(), "-map".into(), "0:t?".into(),
+                "-map".into(), "1:0".into(), "-c".into(), "copy".into(),
+                // Picture subtitles already in the file cannot become text: only the new track does.
+                format!("-c:s:{}", info.sub_tracks.len()), "srt".into(),
+            ], info.mkv_subtitles(), vec![clean_win_path(&final_out)]].concat(),
             info.duration, 1, 1, cancel,
         ).await;
         let _ = fs::remove_dir_all(&tmp_dir);
@@ -964,7 +1028,8 @@ pub struct InterpolateRequest {
     #[serde(default)]
     pub gpu: Option<i32>,            // None = auto, -1 = CPU, 0..N = GPU id
     #[serde(default)]
-    pub uhd: Option<String>,         // auto | on | off
+    #[allow(dead_code)]
+    pub uhd: Option<String>,         // unused: v4 models ignore -u. Kept so older saved requests still load
     #[serde(default)]
     pub frame_fmt: Option<String>,   // jpg | png
     #[serde(default)]
@@ -985,51 +1050,51 @@ fn frame_complete(bytes: &[u8], is_png: bool) -> bool {
     }
 }
 
-/// Detect 0-based source frame indices right after a hard scene cut using FFmpeg `select=gt(scene,th),showinfo`.
-async fn detect_scene_cuts(ff: &Path, src: &Path, sensitivity: u32) -> std::collections::HashSet<usize> {
-    let mut cuts = std::collections::HashSet::new();
-    if sensitivity == 0 {
-        return cuts;
-    }
-    // v3 sensitivity 1..100: higher sensitivity -> lower scene threshold
+// Stamp every decoded frame with its zero-based index BEFORE selecting cuts.
+// A showinfo counter after select would count cuts instead of source frames.
+// `to_frames` (scale options) applies to the extracted frames only, never to the analysis.
+// Frame 0 always passes (scene_indices drops it): FFmpeg fails when an output receives no frame at all.
+fn scene_filter(sensitivity: u32, to_frames: &str) -> String {
     let thresh = (0.55 - (sensitivity.min(95) as f64 / 100.0) * 0.45).clamp(0.08, 0.55);
-    let mut cmd = Command::new(ff);
-    cmd.args([
-        "-hide_banner", "-loglevel", "info",
-        "-i", &clean_win_path(src),
-        "-vf", &format!("scale=160:-2:flags=fast_bilinear,select='gt(scene,{thresh:.3})',showinfo"),
-        "-an", "-f", "null", if cfg!(target_os = "windows") { "NUL" } else { "/dev/null" },
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::piped());
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    let Ok(out) = cmd.output().await else { return cuts; };
-    let text = String::from_utf8_lossy(&out.stderr);
-    for line in text.lines() {
-        if let Some(pos) = line.find(" n:") {
-            let tail = line[pos + 3..].trim_start();
-            let num_s: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
-            if let Ok(idx) = num_s.parse::<usize>() {
-                if idx > 0 {
-                    cuts.insert(idx);
-                }
-            }
-        }
-    }
-    cuts
+    format!("[0:v:0]split[src][sc];[src]scale={to_frames}[frames];[sc]scale=160:-2:flags=fast_bilinear,settb=1/1,setpts=N,select='eq(n,0)+gt(scene,{thresh:.3})'[cuts]")
 }
 
-fn interp_codec_args(output: &str, crf: u32) -> (&'static str, Vec<String>) {
+fn scene_indices(text: &str) -> std::collections::HashSet<usize> {
+    text.lines().filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split(',').nth(2)?.trim().parse::<usize>().ok())
+        .filter(|&n| n > 0).collect()
+}
+
+/// Where rife-ncnn-vulkan puts output `k` (0-based): source frames `sx` and `sx + 1` blended at `fx`,
+/// where 0 and 1 return the source frame untouched. Same arithmetic as its main.cpp, f32 included.
+fn rife_position(k: usize, n_in: usize, n_out: usize) -> (usize, f64) {
+    let pos = (k as f64 * (n_in as f64 / n_out as f64)) as f32;
+    let sx = pos.floor();
+    if sx as usize + 1 >= n_in { return (n_in.saturating_sub(2), 1.0); }
+    (sx as usize, (pos - sx) as f64)
+}
+
+/// If output `k` is a blend across a scene cut, returns the nearest crisp source frame to use instead
+/// of RIFE's melted one (1-based, like FFmpeg's `%08d`).
+fn scene_pick(k: usize, n_in: usize, n_out: usize, cuts: &std::collections::HashSet<usize>) -> Option<usize> {
+    if cuts.is_empty() || n_in < 2 || n_out < 2 { return None; }
+    let (sx, fx) = rife_position(k, n_in, n_out);
+    if fx > 0.02 && fx < 0.98 && cuts.contains(&(sx + 1)) {
+        Some(if fx < 0.5 { sx + 1 } else { sx + 2 })
+    } else {
+        None
+    }
+}
+
+fn interp_codec_args(output: &str, crf: u32, info: &crate::ffmpeg::MediaInfo) -> (&'static str, Vec<String>) {
     let q = crf.clamp(10, 32).to_string();
     match output {
         "hevc" => ("mp4", vec![
             "-c:v".into(), "libx265".into(), "-tag:v".into(), "hvc1".into(),
             "-preset".into(), "medium".into(), "-crf".into(), q,
             "-x265-params".into(), "log-level=error".into(),
-            "-pix_fmt".into(), "yuv420p".into(), "-c:a".into(), "copy".into(), "-movflags".into(), "+faststart".into(),
-        ]),
+            "-pix_fmt".into(), "yuv420p".into(), "-movflags".into(), "+faststart".into(),
+        ].into_iter().chain(info.mp4_audio()).collect()),
         "prores" => ("mov", vec![
             "-c:v".into(), "prores_ks".into(), "-profile:v".into(), "3".into(), "-vendor".into(), "apl0".into(),
             "-pix_fmt".into(), "yuv422p10le".into(), "-c:a".into(), "pcm_s16le".into(),
@@ -1041,8 +1106,8 @@ fn interp_codec_args(output: &str, crf: u32) -> (&'static str, Vec<String>) {
         ]),
         _ => ("mp4", vec![
             "-c:v".into(), "libx264".into(), "-preset".into(), "medium".into(), "-crf".into(), q,
-            "-pix_fmt".into(), "yuv420p".into(), "-c:a".into(), "copy".into(), "-movflags".into(), "+faststart".into(),
-        ]),
+            "-pix_fmt".into(), "yuv420p".into(), "-movflags".into(), "+faststart".into(),
+        ].into_iter().chain(info.mp4_audio()).collect()),
     }
 }
 
@@ -1063,7 +1128,7 @@ pub async fn run_interpolate(
     let tfps = req.target_fps.clamp(24, 240);
     let out_kind = req.output.as_deref().unwrap_or("h264");
     let crf = req.crf.unwrap_or(18).clamp(10, 32);
-    let (out_ext, codec_args) = interp_codec_args(out_kind, crf);
+    let (out_ext, codec_args) = interp_codec_args(out_kind, crf, &info);
     let out = unique_output_path(&src, &out_dir, &format!("_{tfps}fps"), out_ext);
     let out_str = clean_win_path(&out);
 
@@ -1072,7 +1137,8 @@ pub async fn run_interpolate(
             let chosen_model = if avail.contains(&req.model) { req.model.clone() } else { avail[0].clone() };
             let use_png = req.frame_fmt.as_deref().unwrap_or("jpg") == "png";
             let f_pat = if use_png { "%08d.png" } else { "%08d.jpg" };
-            let tmp = env::temp_dir().join(format!("amara_v4_rife_{}", req.job_id));
+            let scratch = tempfile::Builder::new().prefix("amara_v4_rife_").tempdir().map_err(|e| e.to_string())?;
+            let tmp = scratch.path().to_path_buf();
             let in_dir = tmp.join("in");
             let out_dir_f = tmp.join("out");
             let _ = fs::create_dir_all(&in_dir);
@@ -1084,10 +1150,29 @@ pub async fn run_interpolate(
                 "-progress".into(), "pipe:1".into(), "-nostats".into(),
                 "-i".into(), clean_win_path(&src),
             ];
-            if !use_png {
+            let sens = req.sensitivity.unwrap_or(15).min(100);
+            let cut_file = tmp.join("cuts.framecrc");
+            let to_frames = info.to_frames_opts(!use_png);
+            if sens > 0 {
+                ext_args.extend(["-filter_complex".into(), scene_filter(sens, &to_frames), "-map".into(), "[frames]".into()]);
+            } else {
+                ext_args.extend(["-vf".into(), format!("scale={to_frames}")]);
+            }
+            if use_png {
+                ext_args.extend(["-compression_level".into(), "1".into()]);
+            } else {
                 ext_args.extend(["-qscale:v".into(), "2".into()]);
             }
             ext_args.push(clean_win_path(&in_dir.join(f_pat)));
+            if sens > 0 {
+                // A second, sparse output shares decoding with extraction. Keep its
+                // timestamps intact even for fractional FPS and long static shots.
+                ext_args.extend([
+                    "-map".into(), "[cuts]".into(), "-fps_mode".into(), "passthrough".into(),
+                    "-enc_time_base".into(), "1:1".into(), "-c:v".into(), "rawvideo".into(),
+                    "-f".into(), "framecrc".into(), clean_win_path(&cut_file),
+                ]);
+            }
             let r1 = run_ffmpeg_progress(&app, &req.job_id, &ff, ext_args, info.duration, 1, 3, cancel.clone()).await;
             if let Err(e) = r1 { let _ = fs::remove_dir_all(&tmp); return Err(e); }
 
@@ -1095,11 +1180,6 @@ pub async fn run_interpolate(
             let in_count = fs::read_dir(&in_dir).map(|d| d.count()).unwrap_or(0) as f64;
             let target_count = ((in_count * (tfps as f64 / src_fps)).round() as usize).max(2);
 
-            let want_uhd = match req.uhd.as_deref().unwrap_or("auto") {
-                "on" | "true" => true,
-                "off" | "false" => false,
-                _ => info.width.max(info.height) >= 2160,
-            };
             let mut rife_args = vec![
                 "-i".into(), clean_win_path(&in_dir),
                 "-o".into(), clean_win_path(&out_dir_f),
@@ -1108,21 +1188,14 @@ pub async fn run_interpolate(
                 "-j".into(), "2:2:4".into(),
                 "-f".into(), f_pat.into(),
             ];
-            if want_uhd { rife_args.push("-u".into()); }
             if req.tta.unwrap_or(false) { rife_args.push("-x".into()); }
             if let Some(gid) = req.gpu {
                 rife_args.extend(["-g".into(), gid.to_string()]);
             }
 
             let use_stream = req.stream.unwrap_or(true);
-            let sens = req.sensitivity.unwrap_or(15).min(100);
             let cuts = if sens > 0 {
-                emit_log(&app, &req.job_id, format!("Scanning scene cuts (sensitivity {sens}%)…"));
-                let c = detect_scene_cuts(&ff, &src, sens).await;
-                if !c.is_empty() {
-                    emit_log(&app, &req.job_id, format!("Protected {} scene cut(s) against ghosting.", c.len()));
-                }
-                c
+                scene_indices(&fs::read_to_string(&cut_file).map_err(|e| format!("Scene detection: {e}"))?)
             } else {
                 std::collections::HashSet::new()
             };
@@ -1131,9 +1204,8 @@ pub async fn run_interpolate(
             let f_ext = if use_png { "png" } else { "jpg" };
             let sens_note = if sens > 0 { format!(" · sc {sens}% ({} cuts)", cuts.len()) } else { String::new() };
             let mode_note = if use_stream { " · streaming" } else { "" };
-            emit_log(&app, &req.job_id, format!("2/{} · RIFE Vulkan ({chosen_model}{}{}{sens_note}{mode_note}) -> {target_count} frames…",
+            emit_log(&app, &req.job_id, format!("2/{} · RIFE Vulkan ({chosen_model}{}{sens_note}{mode_note}) -> {target_count} frames…",
                 if use_stream { 2 } else { 3 },
-                if want_uhd { " · UHD" } else { "" },
                 if req.tta.unwrap_or(false) { " · TTA" } else { "" }
             ));
             emit_log(&app, &req.job_id, format!("$ {}", crate::media_jobs::format_cmd_for_log("rife-ncnn-vulkan", &rife_args)));
@@ -1146,22 +1218,6 @@ pub async fn run_interpolate(
             cmd.creation_flags(CREATE_NO_WINDOW);
             let mut child = cmd.spawn().map_err(|e| format!("Failed to start RIFE: {e}"))?;
 
-            // Helper: if output frame `k` (0-based) sits between source frames `x0` and `x0+1` with a cut at `x0+1`,
-            // return the 1-based nearest crisp source frame index instead of RIFE's melted blend!
-            let scene_pick = |k: usize| -> Option<usize> {
-                if cuts.is_empty() || n_in < 2 || target_count < 2 {
-                    return None;
-                }
-                let pos = (k as f64) * ((n_in - 1) as f64) / ((target_count - 1) as f64);
-                let x0 = (pos.floor() as usize).min(n_in - 2);
-                let frac = pos - x0 as f64;
-                if frac > 0.02 && frac < 0.98 && cuts.contains(&(x0 + 1)) {
-                    Some(if frac < 0.5 { x0 + 1 } else { x0 + 2 }) // 1-based FFmpeg `%08d`
-                } else {
-                    None
-                }
-            };
-
             if use_stream {
                 use tokio::io::AsyncWriteExt;
                 let pipe_codec = if use_png { "png" } else { "mjpeg" };
@@ -1173,9 +1229,10 @@ pub async fn run_interpolate(
                     "-i".into(), "-".into(),
                     "-i".into(), clean_win_path(&src),
                     "-map".into(), "0:v:0".into(), "-map".into(), "1:a?".into(),
+                    "-vf".into(), format!("scale={}", info.from_frames_opts(!use_png)),
                 ];
                 enc_args.extend(codec_args);
-                enc_args.extend(["-shortest".into(), out_str.clone()]);
+                enc_args.push(out_str.clone());
                 emit_log(&app, &req.job_id, format!("$ {}", crate::media_jobs::format_cmd_for_log("ffmpeg", &enc_args)));
 
                 let mut ecmd = Command::new(&ff);
@@ -1259,7 +1316,7 @@ pub async fn run_interpolate(
                         _ => None,
                     };
                     if let Some(bytes) = ready_bytes {
-                        let payload = if let Some(src_idx) = scene_pick(k) {
+                        let payload = if let Some(src_idx) = scene_pick(k, n_in, target_count, &cuts) {
                             let sp = in_dir.join(format!("{src_idx:08}.{f_ext}"));
                             if let Ok(sb) = fs::read(&sp) {
                                 replaced += 1;
@@ -1275,9 +1332,10 @@ pub async fn run_interpolate(
                             break;
                         }
                         let _ = fs::remove_file(&fp);
-                        // Also clean already-consumed source frames well behind the RIFE window
+                        // Also clean already-consumed source frames well behind the RIFE window. Positions
+                        // never go back, so no output after `k` needs a frame before `cur_src`.
                         if n_in > 4 && target_count > 1 {
-                            let cur_src = ((k as f64) * ((n_in - 1) as f64) / ((target_count - 1) as f64)).floor() as usize;
+                            let (cur_src, _) = rife_position(k, n_in, target_count);
                             let safe_del = cur_src.saturating_sub(3);
                             while in_deleted < safe_del {
                                 in_deleted += 1;
@@ -1375,7 +1433,7 @@ pub async fn run_interpolate(
                     let base = if out_dir_f.join(format!("{:08}.{f_ext}", 0)).is_file() { 0 } else { 1 };
                     let mut rep = 0usize;
                     for k in 0..target_count {
-                        if let Some(si) = scene_pick(k) {
+                        if let Some(si) = scene_pick(k, n_in, target_count, &cuts) {
                             let sp = in_dir.join(format!("{si:08}.{f_ext}"));
                             let dp = out_dir_f.join(format!("{:08}.{f_ext}", base + k));
                             if sp.is_file() && dp.is_file() && fs::copy(&sp, &dp).is_ok() {
@@ -1396,9 +1454,10 @@ pub async fn run_interpolate(
                     "-i".into(), clean_win_path(&out_dir_f.join(f_pat)),
                     "-i".into(), clean_win_path(&src),
                     "-map".into(), "0:v:0".into(), "-map".into(), "1:a?".into(),
+                    "-vf".into(), format!("scale={}", info.from_frames_opts(!use_png)),
                 ];
                 enc_args.extend(codec_args);
-                enc_args.extend(["-shortest".into(), out_str.clone()]);
+                enc_args.push(out_str.clone());
                 let r3 = run_ffmpeg_progress(&app, &req.job_id, &ff, enc_args, info.duration, 3, 3, cancel).await;
                 let _ = fs::remove_dir_all(&tmp);
                 if let Err(e) = r3 { let _ = fs::remove_file(&out); return Err(e); }
@@ -1452,6 +1511,11 @@ pub struct OnnxTaskRequest {
     pub path: String,
     pub model: String,
     pub scale: Option<u32>,
+    pub target_short: Option<u32>,
+    #[serde(skip)]
+    pub preview_short: Option<u32>,
+    #[serde(skip)]
+    pub video_frame: bool,
     pub preset: Option<String>,
     pub method: Option<String>,
     pub bg_mode: Option<String>,
@@ -1559,12 +1623,15 @@ pub async fn run_onnx_task(
                     path: req.path,
                     model: req.model,
                     scale: req.scale.unwrap_or(2),
+                    target_short: req.target_short,
+                    preview_short: req.preview_short,
                     preset: req.preset.unwrap_or_else(|| "natural".into()),
                     denoise: req.denoise,
                     grain: req.grain,
                     img_fmt: req.out_fmt.unwrap_or_else(|| "same".into()),
                     vcodec: req.vcodec.unwrap_or_else(|| "h264".into()),
                     speed: req.speed.unwrap_or_else(|| "quality".into()),
+                    video_frame: req.video_frame,
                     use_gpu: req.device.as_deref().unwrap_or("auto") != "cpu",
                     out_dir,
                     custom_ff,
@@ -1602,7 +1669,8 @@ pub async fn run_onnx_preview(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let tmp = env::temp_dir().join(format!("amara_v4_pv_{}_{stamp}", req.tool));
+    let scratch = tempfile::Builder::new().prefix("amara_v4_pv_").tempdir().map_err(|e| e.to_string())?;
+    let tmp = scratch.path().to_path_buf();
     let out_dir = tmp.join("out");
     fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
 
@@ -1613,6 +1681,16 @@ pub async fn run_onnx_preview(
     );
     let in_file = tmp.join("frame.png");
 
+    // Resolve absolute targets against the original before capping the preview.
+    if req.tool == "upscale" && req.target_short.is_some() {
+        let (w, h) = if is_video {
+            let info = probe_media(&req.path, &custom_ff)?;
+            (info.width, info.height)
+        } else {
+            crate::imaging::photo_size(&src)?
+        };
+        req.preview_short = Some(w.min(h));
+    }
     let before_bytes: Vec<u8> = if is_video {
         let cap_w = if req.tool == "upscale" { 960 } else { 1280 };
         let jpg = crate::media_jobs::grab_video_frame_jpeg(&req.path, time_sec, cap_w, &custom_ff)?;
@@ -1620,7 +1698,7 @@ pub async fn run_onnx_preview(
         img.save(&in_file).map_err(|e| e.to_string())?;
         jpg
     } else {
-        let img = image::open(&src).map_err(|e| format!("Failed to load image: {e}"))?;
+        let img = crate::imaging::open_photo(&src)?;
         let max_side = match req.tool.as_str() {
             "upscale" => 960u32,
             "erase" => 1600u32,
@@ -1637,6 +1715,7 @@ pub async fn run_onnx_preview(
         buf.into_inner()
     };
 
+    req.video_frame = is_video;
     req.job_id = format!("_pv_{stamp}");
     req.path = clean_win_path(&in_file);
     if req.tool == "upscale" || req.tool == "bgremove" || req.tool == "erase" {
@@ -1671,6 +1750,104 @@ pub async fn run_onnx_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cuts_use_source_pts_and_keep_first_cut() {
+        let cuts = scene_indices("#tb 0: 1/1\n0, 0, 0, 0, 200\n0, 6, 6, 0, 200\n0, 201, 201, 0, 200");
+        assert_eq!(cuts, std::collections::HashSet::from([6, 201]));
+    }
+
+    #[test]
+    #[ignore = "requires FFmpeg"]
+    fn clip_without_cuts_still_extracts() {
+        let ff = find_ffmpeg("").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let cuts = dir.path().join("cuts.framecrc");
+        let run = |source: &str| {
+            let out = crate::ffmpeg::quiet_cmd(&ff).args(["-y", "-v", "error", "-f", "lavfi", "-i", source,
+                "-filter_complex", &scene_filter(15, "flags=lanczos"), "-map", "[frames]", "-f", "null", "-",
+                "-map", "[cuts]", "-fps_mode", "passthrough", "-enc_time_base", "1:1", "-c:v", "rawvideo", "-f", "framecrc"])
+                .arg(&cuts).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            scene_indices(&fs::read_to_string(&cuts).unwrap())
+        };
+        assert!(run("testsrc2=s=320x180:r=30:d=1").is_empty());
+        let cut = run("color=black:s=320x180:r=30:d=0.5[a];color=white:s=320x180:r=30:d=0.5[b];[a][b]concat");
+        assert_eq!(cut, std::collections::HashSet::from([15]));
+    }
+
+    /// rife-ncnn-vulkan's main.cpp written out again on purpose, so the guard is not tested against itself.
+    fn rife_cpp(i: usize, count: usize, numframe: usize) -> (i32, f32) {
+        let scale = count as f64 / numframe as f64;
+        let mut fx = (i as f64 * scale) as f32;
+        let mut sx = fx.floor() as i32;
+        fx -= sx as f32;
+        if sx < 0 { sx = 0; fx = 0.0; }
+        if sx >= count as i32 - 1 { sx = count as i32 - 2; fx = 1.0; }
+        (sx, fx)
+    }
+
+    #[test]
+    fn scene_guard_covers_the_whole_clip() {
+        let n_in = 6000;
+        for (from, to) in [(24, 60), (30, 120), (60, 120)] {
+            let n_out = n_in * to / from;
+            let cuts: std::collections::HashSet<usize> = (1..n_in).step_by(37).chain([n_in - 1]).collect();
+            let mut tail = 0;
+            for k in 0..n_out {
+                let (sx, fx) = rife_cpp(k, n_in, n_out);
+                let melted = fx > 0.0 && fx < 1.0 && cuts.contains(&(sx as usize + 1));
+                match scene_pick(k, n_in, n_out, &cuts) {
+                    Some(file) => {
+                        assert!(melted, "{from}->{to}: output {k} was fine but got replaced");
+                        let off = (file as f64 - 1.0) - (sx as f64 + fx as f64);
+                        assert!(off.abs() <= 0.5, "{from}->{to}: output {k} got the farther frame {file}");
+                    }
+                    None => assert!(!melted, "{from}->{to}: output {k} is a blend across a cut"),
+                }
+                if melted && sx as usize >= n_in * 9 / 10 { tail += 1; }
+            }
+            assert!(tail > 10, "{from}->{to}: no cuts tested near the end");
+        }
+    }
+
+    #[test]
+    fn scene_guard_handles_the_ends() {
+        let picks = |n_in: usize, n_out: usize, cut: usize| -> Vec<Option<usize>> {
+            let cuts = std::collections::HashSet::from([cut]);
+            (0..n_out).map(|k| scene_pick(k, n_in, n_out, &cuts)).collect()
+        };
+        assert_eq!(picks(2, 5, 1), [None, Some(1), Some(2), None, None]);
+        assert_eq!(picks(100, 250, 99)[245..], [None, Some(99), Some(100), None, None]);
+        assert_eq!(picks(1, 3, 1), [None, None, None]);
+        assert_eq!(scene_pick(1, 2, 5, &std::collections::HashSet::new()), None);
+    }
+
+    /// The clean-up deletes source frames behind the current position, so it must never go back.
+    #[test]
+    fn rife_position_matches_upstream_and_never_goes_back() {
+        for (n_in, n_out) in [(2, 2), (2, 5), (3, 2), (5000, 2000), (6001, 15018), (200_000, 500_500)] {
+            let mut last = 0;
+            for k in 0..n_out {
+                let (sx, fx) = rife_position(k, n_in, n_out);
+                let (want_sx, want_fx) = rife_cpp(k, n_in, n_out);
+                assert_eq!((sx, fx), (want_sx as usize, want_fx as f64), "{n_in}->{n_out} output {k}");
+                assert!(sx >= last && sx + 1 < n_in, "{n_in}->{n_out} output {k}");
+                last = sx;
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the upstream SPAN archive prefix"]
+    fn span_download_matches_checkpoint() {
+        let spec = MODEL_SPECS.iter().find(|m| m.id == "up_span2").unwrap();
+        let file = PathBuf::from(std::env::var("AMARA_TEST_MODELS").unwrap()).join("span.range");
+        let data = span_member(&file, spec).unwrap();
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        fs::write(tmp.path(), data).unwrap();
+        assert!(verify_sha256(tmp.path(), spec.sha256).unwrap());
+    }
 
     #[test]
     fn model_specs_have_valid_sha256_hex() {
@@ -1711,16 +1888,16 @@ mod tests {
         p.insert("body.2.weight".into(), crate::onnx_upscale::TensorData { shape: vec![48, 4, 3, 3], data: vec![0.01; 48 * 4 * 9] });
         p.insert("body.2.bias".into(), crate::onnx_upscale::TensorData { shape: vec![48], data: vec![0.0; 48] });
         let srvgg_bytes = crate::onnx_upscale::build_srvgg_onnx(&p, 0, 2).unwrap();
-        let dev_up = crate::onnx_rt::with_memory_session(&dll, "test:srvgg", true, || Ok(srvgg_bytes.clone()), |sess, dev| {
-            let inp = vec![128u8; 16 * 16 * 3];
-            let t = ort::value::TensorRef::from_array_view(([1usize, 16, 16, 3], inp.as_slice())).map_err(|e| e.to_string())?;
-            let in_n = sess.inputs()[0].name().to_string();
-            let outs = sess.run(ort::inputs![in_n.as_str() => t]).map_err(|e| e.to_string())?;
-            let (sh, sl) = outs[0].try_extract_tensor::<u8>().map_err(|e| e.to_string())?;
-            assert_eq!(&sh[..], &[1i64, 32, 32, 3]);
-            assert_eq!(sl.len(), 32 * 32 * 3);
-            Ok(dev.to_string())
-        }).unwrap();
+        let mut held = crate::onnx_rt::HeldSession::lock(&dll).unwrap();
+        let dev_up = held.open("test:srvgg", true, Some((16, 16)), || Ok(srvgg_bytes.clone())).unwrap();
+        let inp = vec![128u8; 16 * 16 * 3];
+        let t = ort::value::TensorRef::from_array_view(([1usize, 16, 16, 3], inp.as_slice())).unwrap();
+        let outs = held.session().unwrap().run(ort::inputs!["input" => t]).unwrap();
+        let (sh, sl) = outs[0].try_extract_tensor::<u8>().unwrap();
+        assert_eq!(&sh[..], &[1i64, 32, 32, 3]);
+        assert_eq!(sl.len(), 32 * 32 * 3);
+        drop(outs);
+        drop(held);
         println!("LIVE_SRVGG_OK device={dev_up}");
 
         // 2. Real Kim_Vocal_2.onnx (63.7 MB) via pure-Rust MdxStream on DirectML GPU!

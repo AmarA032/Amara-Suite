@@ -18,6 +18,7 @@ import {
   VIDEO_EXTS,
   advDetailsHtml,
   bindJobFooter,
+  bindJobInput,
   bindPresetMenu,
   dropZoneHtml,
   ensureDepsOrPrompt,
@@ -67,7 +68,7 @@ function aiState() {
       downloadingModel: null,
       enhance: { file: null, cleanMode: "denoise", strength: "balanced", format: "wav", normalize: true, device: "auto", advOpen: false },
       subtitles: { file: null, model: "whisper_small", lang: "auto", subLen: "natural", outMode: "srt", translate: false, useGpu: true, vad: false, alsoVtt: false, alsoTxt: false, prompt: "", audioTrack: 0, advOpen: false, cap: { ...CAP_DEFAULT }, capPvUrl: "", capPvKey: "" },
-      interpolate: { file: null, engine: "rife", model: "rife-v4.6", mult: 2, targetFps: 0, output: "h264", crf: 18, sensitivity: 15, gpu: "auto", uhd: "auto", frameFmt: "jpg", tta: false, stream: true, cpuQuality: "balanced", advOpen: false },
+      interpolate: { file: null, engine: "rife", model: "rife-v4.6", mult: 2, targetFps: 0, output: "h264", crf: 18, sensitivity: 15, gpu: "auto", frameFmt: "jpg", tta: false, stream: true, cpuQuality: "balanced", advOpen: false },
       upscale: { file: null, look: "natural", size: "2x", model: "auto", scale: 2, denoise: 50, denoiseCustom: false, grain: 0, grainCustom: false, imgFmt: "same", vcodec: "h264", speed: "quality", device: "auto", advOpen: false, pvTime: 0, pvBefore: "", pvAfter: "", pvBusy: false, pvPath: "", pvStrip: [] },
       vocals: { file: null, stems: "2", aiModel: "vocals", saveWhich: "both", format: "wav", best: false, karaoke: false, device: "auto", advOpen: false },
       bgremove: { file: null, method: "ai", model: "silueta", vmodel: "rvm", bgMode: "transparent", bgColor: "#ffffff", keyColor: "#00ff00", similarity: 30, blend: 10, device: "auto", vfmt: "mov", advOpen: false, pvBefore: "", pvAfter: "", pvBusy: false, pvPath: "" },
@@ -281,27 +282,19 @@ export function renderInterpolate(ws) {
                 </select>
               </div>
               <div>
-                <label class="field-label" for="ip-uhd">${esc(tOr("interp.uhd", "UHD / 4K mode (-u)"))}</label>
-                <select id="ip-uhd" class="line-select" style="width:100%">
-                  <option value="auto" ${ip.uhd === "auto" ? "selected" : ""}>${esc(tOr("enc.auto_short", "Auto (≥ 4K)"))}</option>
-                  <option value="on" ${ip.uhd === "on" ? "selected" : ""}>${esc(tOr("interp.on", "On"))}</option>
-                  <option value="off" ${ip.uhd === "off" ? "selected" : ""}>${esc(tOr("interp.off", "Off"))}</option>
-                </select>
-              </div>
-              <div>
                 <label class="field-label" for="ip-ffmt">${esc(tOr("interp.frames", "Temp frame format"))}</label>
                 <select id="ip-ffmt" class="line-select" style="width:100%">
                   <option value="jpg" ${ip.frameFmt === "jpg" ? "selected" : ""}>${esc(tOr("interp.ff.jpg", "JPG (fast, smaller temp)"))}</option>
                   <option value="png" ${ip.frameFmt === "png" ? "selected" : ""}>${esc(tOr("interp.ff.png", "PNG (lossless, larger temp)"))}</option>
                 </select>
               </div>
-            </div>
-            <div style="margin-bottom:14px">
-              <div class="row-inline" style="justify-content:space-between;max-width:380px;margin-bottom:4px">
-                <span class="field-label" style="margin:0">${esc(tOr("interp.sens", "Scene cut sensitivity"))}</span>
-                <span class="mono muted-text" id="ip-sensv" style="font-size:0.8593rem">${ip.sensitivity === 0 ? esc(tOr("interp.sens_off", "Off")) : `${ip.sensitivity}%`}</span>
+              <div>
+                <div class="row-inline" style="justify-content:space-between;margin-bottom:4px">
+                  <span class="field-label" style="margin:0">${esc(tOr("interp.sens", "Scene cut sensitivity"))}</span>
+                  <span class="mono muted-text" id="ip-sensv" style="font-size:0.8593rem">${ip.sensitivity === 0 ? esc(tOr("interp.sens_off", "Off")) : `${ip.sensitivity}%`}</span>
+                </div>
+                <input type="range" id="ip-sens" class="range-slider" aria-label="${esc(tOr("interp.sens", "Scene cut sensitivity"))}" min="0" max="100" value="${ip.sensitivity}" style="width:100%" />
               </div>
-              <input type="range" id="ip-sens" class="range-slider" aria-label="${esc(tOr("interp.sens", "Scene cut sensitivity"))}" min="0" max="100" value="${ip.sensitivity}" style="max-width:380px;width:100%" />
             </div>
             <div class="v3-toggle-stack">
               <div title="${esc(tOr("interp.h.stream", "Each generated frame is encoded and deleted right away, so the video is ready when RIFE finishes and temporary files stay small even at 10×."))}">
@@ -337,7 +330,7 @@ export function renderInterpolate(ws) {
     const info = await pickSingle(VIDEO_EXTS);
     if (info) { ip.file = info; logFileLoaded("interpolate", info); sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("ip-clr")?.addEventListener("click", () => { ip.file = null; hooks.renderPage(); });
+  bindJobInput("interpolate", "ip-clr", ip, () => { ip.file = null; });
   ws.querySelectorAll("[data-ie]").forEach((b) => b.addEventListener("click", () => { ip.engine = b.dataset.ie; sounds.click(); hooks.renderPage(); }));
   ws.querySelectorAll("[data-im]").forEach((b) => b.addEventListener("click", () => { ip.mult = Number(b.dataset.im); ip.targetFps = 0; sounds.click(); hooks.renderPage(); }));
   ws.querySelector("details.adv-details")?.addEventListener("toggle", (e) => { ip.advOpen = e.target.open; });
@@ -350,7 +343,6 @@ export function renderInterpolate(ws) {
   });
   document.getElementById("ip-mdl")?.addEventListener("change", (e) => { ip.model = e.target.value; });
   document.getElementById("ip-gpu")?.addEventListener("change", (e) => { ip.gpu = e.target.value; });
-  document.getElementById("ip-uhd")?.addEventListener("change", (e) => { ip.uhd = e.target.value; });
   document.getElementById("ip-ffmt")?.addEventListener("change", (e) => { ip.frameFmt = e.target.value; });
   document.getElementById("ip-cq")?.addEventListener("change", (e) => { ip.cpuQuality = e.target.value; });
   document.getElementById("ip-sens")?.addEventListener("input", (e) => {
@@ -374,7 +366,7 @@ export function renderInterpolate(ws) {
         job_id: jid, path: ip.file.path, target_fps: tfps, engine: ip.engine, model: ip.model,
         output: ip.output, crf: ip.crf,
         gpu: ip.gpu === "auto" ? null : Number(ip.gpu),
-        uhd: ip.uhd, frame_fmt: ip.frameFmt, tta: Boolean(ip.tta),
+        frame_fmt: ip.frameFmt, tta: Boolean(ip.tta),
         stream: ip.stream !== false,
         sensitivity: ip.sensitivity, cpu_quality: ip.cpuQuality,
       },
@@ -389,6 +381,28 @@ export function renderInterpolate(ws) {
 /* =========================================================================
    2. AI UPSCALER (`10_upscale.png`)
    ========================================================================= */
+const upscaleSizes = {
+  "2x": "2x", "3x": "3x", "4x": "4x", "1080p": "1080", "1440p": "1440", "4K": "2160",
+};
+
+// Keep the size hint, consent prompt, preview and export on one resolution/model plan.
+export function upscalePlan(u) {
+  const f = u.file;
+  const key = Object.hasOwn(upscaleSizes, u.size) ? upscaleSizes[u.size] : "2x";
+  const outDim = computeUpscaleOutSize(f?.width, f?.height, key);
+  const within2x = Boolean(outDim && outDim.w2 <= 2 * f.width && outDim.h2 <= 2 * f.height);
+  const video = f?.kind === "video";
+  let automatic = "up_general";
+  if (u.look === "anime") automatic = video ? "up_anime_video" : "up_anime_6b";
+  if (u.look === "detail" && !video) automatic = "up_x4plus";
+  const request = {
+    model: u.model === "auto" ? automatic : u.model,
+    scale: key.endsWith("x") ? Number(key[0]) : 2,
+    target_short: key.endsWith("x") ? null : Number(key),
+  };
+  return { outDim, within2x, automatic, request };
+}
+
 export function renderUpscale(ws) {
   const u = aiState().upscale;
   const slot = state.jobs.upscale;
@@ -400,19 +414,18 @@ export function renderUpscale(ws) {
     ["grain", tOr("up.p.grain", "Film grain"), "up_general", tOr("up.ph.grain", "Adds subtle organic grain after upscaling so images avoid looking overly plastic.")],
     ["detail", tOr("up.p.detail", "Detail"), "up_x4plus", tOr("up.ph.detail", "Maximum micro-texture sharpness via Real-ESRGAN x4plus (heavier on GPU).")],
   ];
-  const sizes = [
-    ["2x", 2, "2x"],
-    ["3x", 3, "3x"],
-    ["4x", 4, "4x"],
-    ["1080p", 2, "1080"],
-    ["1440p", 2, "1440"],
-    ["4K", 4, "2160"],
-  ];
   const curLook = looks.find((x) => x[0] === u.look) || looks[0];
-  const curSzDef = sizes.find((x) => x[0] === u.size) || sizes[0];
-  const outDim = f && f.width > 0 && f.height > 0 ? computeUpscaleOutSize(f.width, f.height, curSzDef[2]) : null;
+  const { outDim, within2x, automatic, request } = upscalePlan(u);
+  const effModel = request.model;
   const sizeHint = outDim ? `${f.width}×${f.height} → ${outDim.w2}×${outDim.h2}` : "";
-  const upInstalled = Boolean(aiState().inv?.models?.some((m) => m.tool === "upscale" && m.installed));
+  const modelName = { up_general: "General", up_anime_video: "AnimeVideo v3", up_anime_6b: "Anime 6B", up_x4plus: "x4plus" };
+  const resizeNote = outDim && !within2x ? " + Lanczos" : "";
+  const required = [effModel];
+  if (effModel === "up_general" && u.denoise < 100) required.push("up_general_wdn");
+  const inventory = aiState().inv?.models || [];
+  const missing = required.map(id => inventory.find(m => m.id === id)).filter(m => !m?.installed);
+  const modelNote = !missing.length ? t("ai.model_ready") : missing.every(Boolean)
+    ? t("dep.note_ask", { size: fmtBytes(missing.reduce((sum, m) => sum + m.size_bytes, 0)) }) : "";
   const upBeforeSrc = u.pvBefore || (f && f.kind === "image" && isTauri() ? (thumbUrl(f.path, 1200) || fileToUrl(f.path)) : "");
 
   ws.innerHTML = `
@@ -434,7 +447,7 @@ export function renderUpscale(ws) {
         <div class="inline-seg-row" style="flex-wrap:wrap">
           <span class="inline-lbl">${esc(tOr("up.scale", "Size"))}</span>
           <div class="segmented" data-seg-key="up-sz">
-            ${sizes.map(([k]) => `<button type="button" class="seg-btn" data-us="${k}" aria-pressed="${u.size === k}">${esc(k.replace("x", "×"))}</button>`).join("")}
+            ${Object.keys(upscaleSizes).map((k) => `<button type="button" class="seg-btn" data-us="${k}" aria-pressed="${u.size === k}">${esc(k.replace("x", "×"))}</button>`).join("")}
           </div>
           ${sizeHint ? `<span class="size-hint-inline" id="up-szhint">${esc(sizeHint)}</span>` : ""}
         </div>
@@ -444,20 +457,22 @@ export function renderUpscale(ws) {
           `
           <div class="form-grid-2" style="margin-bottom:14px">
             <div>
-              <label class="field-label" for="up-m">${esc(tOr("up.model", "Real-ESRGAN model"))}</label>
-              <select id="up-m" class="line-select" style="width:100%">
-                <option value="auto" ${u.model === "auto" ? "selected" : ""}>${esc(tOr("up.m.auto", "Automatic (from look preset)"))}</option>
+              <label class="field-label" for="up-m">${esc(tOr("up.model", "AI model"))}</label>
+              <select id="up-m" title="${esc(t("up.h.model"))}" class="line-select" style="width:100%">
+                <option value="auto" ${u.model === "auto" ? "selected" : ""}>${esc(tOr("up.m.auto", "Automatic (from look preset)"))} · ${esc(modelName[automatic])}</option>
                 <option value="up_general" ${u.model === "up_general" ? "selected" : ""}>${esc(tOr("up.m.up_general", "General x4v3 (fast photo/video)"))}</option>
                 <option value="up_anime_video" ${u.model === "up_anime_video" ? "selected" : ""}>${esc(tOr("up.m.up_anime_video", "AnimeVideo v3 (fast anime)"))}</option>
+                <option value="up_span2" ${u.model === "up_span2" ? "selected" : ""}>SPAN 2× (48ch)${resizeNote}</option>
+                <option value="up_x2plus" ${u.model === "up_x2plus" ? "selected" : ""}>Real-ESRGAN x2plus${resizeNote}</option>
                 <option value="up_x4plus" ${u.model === "up_x4plus" ? "selected" : ""}>${esc(tOr("up.m.up_x4plus", "x4plus (highest photo detail)"))}</option>
                 <option value="up_anime_6b" ${u.model === "up_anime_6b" ? "selected" : ""}>${esc(tOr("up.m.up_anime_6b", "Anime 6B (illustration)"))}</option>
               </select>
             </div>
-            <div>
+            <div ${f?.kind === "image" ? "hidden" : ""}>
               <label class="field-label" for="up-spd">${esc(tOr("up.speed", "Speed / quality"))}</label>
-              <select id="up-spd" class="line-select" style="width:100%">
+              <select id="up-spd" title="${esc(t("up.h.speed"))}" class="line-select" style="width:100%">
                 <option value="quality" ${(u.speed || "quality") === "quality" ? "selected" : ""}>${esc(tOr("up.sp.quality", "Best quality (Lanczos + medium)"))}</option>
-                <option value="fast" ${u.speed === "fast" ? "selected" : ""}>${esc(tOr("up.sp.fast", "Fast (bilinear + veryfast)"))}</option>
+                <option value="fast" ${u.speed === "fast" ? "selected" : ""}>${esc(tOr("up.sp.fast", "Fast"))}</option>
               </select>
             </div>
             <div>
@@ -491,7 +506,7 @@ export function renderUpscale(ws) {
                 <span class="muted-text" style="font-size:0.8741rem">${esc(tOr("up.denoise", "Denoise strength (wdn blend)"))}</span>
                 <span class="mono" id="up-dnv" style="font-size:0.8296rem">${u.denoise ?? 50}%</span>
               </div>
-              <input type="range" id="up-dn" class="range-slider" aria-label="${esc(tOr("up.denoise", "Denoise strength"))}" min="0" max="100" value="${u.denoise ?? 50}" style="width:100%" />
+              <input type="range" id="up-dn" ${effModel === "up_general" ? "" : "disabled"} class="range-slider" aria-label="${esc(tOr("up.denoise", "Denoise strength"))}" min="0" max="100" value="${u.denoise ?? 50}" style="width:100%" />
             </div>
             <div class="lut-sl-row">
               <div class="row-inline" style="justify-content:space-between;margin-bottom:4px">
@@ -505,11 +520,7 @@ export function renderUpscale(ws) {
           Boolean(u.advOpen)
         )}
 
-        <p class="muted-text" style="margin:14px 0 0;font-size:0.8889rem">${
-          upInstalled
-            ? esc(tOr("ai.model_ready", "AI model ready. Runs on your graphics card when possible, otherwise on the processor."))
-            : esc(t("dep.note_ask", { size: "9.3 MB" }))
-        }</p>
+        ${modelNote ? `<p class="muted-text" style="margin:14px 0 0;font-size:0.8889rem">${esc(modelNote)}</p>` : ""}
       </div>
 
       ${f ? `
@@ -552,9 +563,7 @@ export function renderUpscale(ws) {
     const info = await pickSingle([...IMG_EDIT_EXTS, ...VIDEO_EXTS]);
     if (info) { loadFileIntoAi("upscale", info); logFileLoaded("upscale", info); sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("up-clr")?.addEventListener("click", () => {
-    u.file = null; u.pvBefore = ""; u.pvAfter = ""; u.pvStrip = []; u.pvPath = ""; hooks.renderPage();
-  });
+  bindJobInput("upscale", "up-clr", u, () => { u.file = null; u.pvBefore = ""; u.pvAfter = ""; u.pvStrip = []; u.pvPath = ""; });
   if (f) {
     const cmp = bindCompareView(ws, "up-cmp");
     if (f.kind === "video" && u.pvPath !== f.path) {
@@ -592,7 +601,6 @@ export function renderUpscale(ws) {
     }
     document.getElementById("up-pv-btn")?.addEventListener("click", async () => {
       if (u.pvBusy || !u.file) return;
-      const effModel = u.model === "auto" ? (curLook[2] || "up_general") : u.model;
       const denoiseArg = u.denoiseCustom ? (u.denoise / 100) : null;
       if (!(await ensureDepsOrPrompt({
         tool: "upscale",
@@ -602,6 +610,8 @@ export function renderUpscale(ws) {
         preset: u.look,
         denoise: denoiseArg,
       }))) return;
+      const previewKey = () => [u.file?.path, u.pvTime, u.size, u.look, u.model, u.speed, u.grain, u.denoise].join("|");
+      const requested = previewKey();
       u.pvBusy = true;
       cmp?.setBusy(true, tOr("compare.rendering", "Rendering preview…"));
       const btn = document.getElementById("up-pv-btn");
@@ -611,13 +621,13 @@ export function renderUpscale(ws) {
         const res = await invoke("cmd_preview_onnx", {
           timeSec: u.pvTime || 0,
           req: {
-            job_id: "pv", tool: "upscale", path: u.file.path, model: effModel, scale: u.scale, preset: u.look,
+            job_id: "pv", tool: "upscale", path: u.file.path, ...request, preset: u.look,
             denoise: denoiseArg,
             grain: u.grainCustom ? u.grain : null,
             out_fmt: "png", vcodec: "h264", speed: u.speed || "quality", device: u.device || "auto",
           },
         });
-        if (res?.after_url) {
+        if (res?.after_url && requested === previewKey()) {
           u.pvBefore = res.before_url || u.pvBefore;
           u.pvAfter = res.after_url;
         }
@@ -633,6 +643,7 @@ export function renderUpscale(ws) {
   ws.querySelector("details.adv-details")?.addEventListener("toggle", (e) => { u.advOpen = e.target.open; });
   ws.querySelectorAll("[data-ul]").forEach((b) => {
     b.addEventListener("click", () => {
+      u.pvAfter = "";
       u.look = b.dataset.ul;
       const [dd, dg] = lookDefaults[u.look] || [50, 0];
       if (!u.denoiseCustom) u.denoise = dd;
@@ -643,15 +654,15 @@ export function renderUpscale(ws) {
   });
   ws.querySelectorAll("[data-us]").forEach((b) => {
     b.addEventListener("click", () => {
+      u.pvAfter = "";
       u.size = b.dataset.us;
-      const found = sizes.find((x) => x[0] === u.size);
-      if (found) u.scale = found[1];
+      u.scale = upscalePlan(u).request.scale;
       sounds.click();
       hooks.renderPage();
     });
   });
-  document.getElementById("up-m")?.addEventListener("change", (e) => { u.model = e.target.value; });
-  document.getElementById("up-spd")?.addEventListener("change", (e) => { u.speed = e.target.value; });
+  document.getElementById("up-m")?.addEventListener("change", (e) => { u.model = e.target.value; u.pvAfter = ""; hooks.renderPage(); });
+  document.getElementById("up-spd")?.addEventListener("change", (e) => { u.speed = e.target.value; u.pvAfter = ""; hooks.renderPage(); });
   document.getElementById("up-ifmt")?.addEventListener("change", (e) => { u.imgFmt = e.target.value; });
   document.getElementById("up-vc")?.addEventListener("change", (e) => { u.vcodec = e.target.value; });
   document.getElementById("up-dev")?.addEventListener("change", (e) => { u.device = e.target.value; });
@@ -659,13 +670,13 @@ export function renderUpscale(ws) {
     u.denoise = Number(e.target.value); u.denoiseCustom = true;
     const el = document.getElementById("up-dnv"); if (el) el.textContent = `${u.denoise}%`;
   });
+  document.getElementById("up-dn")?.addEventListener("change", () => { u.pvAfter = ""; hooks.renderPage(); });
   document.getElementById("up-gr")?.addEventListener("input", (e) => {
     u.grain = Number(e.target.value); u.grainCustom = true;
     const el = document.getElementById("up-grv"); if (el) el.textContent = String(u.grain);
   });
   document.getElementById("up-go").addEventListener("click", async () => {
     if (!u.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
-    const effModel = u.model === "auto" ? (curLook[2] || "up_general") : u.model;
     const denoiseArg = u.denoiseCustom ? (u.denoise / 100) : null;
     if (!(await ensureDepsOrPrompt({
       tool: "upscale",
@@ -677,7 +688,7 @@ export function renderUpscale(ws) {
     }))) return;
     executeToolJob("upscale", u.file.name, "start_onnx_task", (jid) => ({
       req: {
-        job_id: jid, tool: "upscale", path: u.file.path, model: effModel, scale: u.scale, preset: u.look,
+        job_id: jid, tool: "upscale", path: u.file.path, ...request, preset: u.look,
         denoise: u.denoiseCustom ? (u.denoise / 100) : null,
         grain: u.grainCustom ? u.grain : null,
         out_fmt: u.imgFmt || "same",
@@ -688,7 +699,7 @@ export function renderUpscale(ws) {
     }));
   });
 
-  bindPresetMenu(ws, "upscale", () => ({ look: u.look, size: u.size, model: u.model, scale: u.scale }), (x) => Object.assign(u, x));
+  bindPresetMenu(ws, "upscale", () => ({ look: u.look, size: u.size, model: u.model, scale: u.scale, speed: u.speed }), (x) => Object.assign(u, x, { pvAfter: "" }));
   bindModelActions(ws);
   bindJobFooter(ws, "upscale");
 }
@@ -726,16 +737,18 @@ export function renderSubtitles(ws) {
           <div>
             <span class="field-label" style="margin-bottom:4px">${esc(tOr("sub.engine", "Speech engine"))}</span>
             <span class="muted-text" style="font-size:0.9037rem">${
-              inv?.whisper_cuda
-                ? esc(tOr("sub.eng_cuda", "whisper.cpp ready · NVIDIA CUDA acceleration."))
+              s.useGpu && inv?.whisper_needs_cublas
+                ? esc(t("sub.cuda_missing"))
+                : s.useGpu && inv?.whisper_cuda
+                  ? esc(t("sub.eng_cuda"))
                 : inv?.whisper_cpu
                   ? esc(tOr("sub.eng_cpu", "whisper.cpp ready (CPU)."))
                   : esc(t("dep.note_ask", { size: "~4.2 MB" }))
             }</span>
           </div>
           ${
-            !inv?.whisper_cuda
-              ? `<button type="button" class="btn-ghost" id="sub-dl-cuda" style="font-size:0.86rem">${iconSpan("download", "xs")}<span>${esc(t("dep.cuda_btn"))}</span></button>`
+            s.useGpu && !inv?.whisper_cuda
+              ? `<button type="button" class="btn-ghost" id="sub-dl-cuda" style="font-size:0.86rem">${iconSpan("download", "xs")}<span>${esc(t(inv?.whisper_needs_cublas ? "sub.cuda_repair" : "sub.cuda_add"))}</span></button>`
               : ""
           }
         </div>
@@ -923,7 +936,7 @@ export function renderSubtitles(ws) {
     const info = await pickSingle([...VIDEO_EXTS, ...AUDIO_EXTS]);
     if (info) { s.file = info; s.capPvKey = ""; logFileLoaded("subtitles", info); sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("sub-clr")?.addEventListener("click", () => { s.file = null; s.capPvKey = ""; hooks.renderPage(); });
+  bindJobInput("subtitles", "sub-clr", s, () => { s.file = null; s.capPvKey = ""; });
   document.getElementById("sub-m").addEventListener("change", (e) => { s.model = e.target.value; hooks.renderPage(); });
   document.getElementById("sub-l").addEventListener("change", (e) => { s.lang = e.target.value; });
   document.getElementById("sub-len").addEventListener("change", (e) => { s.subLen = e.target.value; });
@@ -985,7 +998,7 @@ export function renderSubtitles(ws) {
   document.getElementById("sub-vad")?.addEventListener("click", () => { s.vad = !s.vad; s.advOpen = true; sounds.toggle(s.vad); hooks.renderPage(); });
   document.getElementById("sub-vtt")?.addEventListener("click", () => { s.alsoVtt = !s.alsoVtt; s.advOpen = true; sounds.toggle(s.alsoVtt); hooks.renderPage(); });
   document.getElementById("sub-txt")?.addEventListener("click", () => { s.alsoTxt = !s.alsoTxt; s.advOpen = true; sounds.toggle(s.alsoTxt); hooks.renderPage(); });
-  document.getElementById("sub-dev")?.addEventListener("change", (e) => { s.useGpu = e.target.value !== "cpu"; });
+  document.getElementById("sub-dev")?.addEventListener("change", (e) => { s.useGpu = e.target.value !== "cpu"; hooks.renderPage(); });
   document.getElementById("sub-pr")?.addEventListener("input", (e) => { s.prompt = e.target.value; });
 
   document.getElementById("sub-dl-cuda")?.addEventListener("click", async () => {
@@ -995,7 +1008,7 @@ export function renderSubtitles(ws) {
 
   document.getElementById("sub-go").addEventListener("click", async () => {
     if (!s.file) { shakeError(dropEl); showToast(t("drop.choose")); return; }
-    if (!(await ensureDepsOrPrompt({ tool: "subtitles", model: s.model }))) return;
+    if (!(await ensureDepsOrPrompt({ tool: "subtitles", model: s.model, use_gpu: s.useGpu }))) return;
     executeToolJob("subtitles", s.file.name, "start_subtitles", (jid) => ({
       req: {
         job_id: jid, path: s.file.path, model_id: s.model, language: s.lang, output_mode: s.outMode,
@@ -1095,7 +1108,7 @@ export function renderVocals(ws) {
     const info = await pickSingle([...AUDIO_EXTS, ...VIDEO_EXTS]);
     if (info) { v.file = info; sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("vc-clr")?.addEventListener("click", () => { v.file = null; hooks.renderPage(); });
+  bindJobInput("vocals", "vc-clr", v, () => { v.file = null; });
   document.getElementById("vc-s").addEventListener("change", (e) => { v.stems = e.target.value; });
   document.getElementById("vc-m").addEventListener("change", (e) => { v.aiModel = e.target.value; });
   document.getElementById("vc-w").addEventListener("change", (e) => { v.saveWhich = e.target.value; });
@@ -1211,7 +1224,7 @@ export function renderEnhance(ws) {
     const info = await pickSingle([...AUDIO_EXTS, ...VIDEO_EXTS]);
     if (info) { e.file = info; sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("enh-clr")?.addEventListener("click", () => { e.file = null; hooks.renderPage(); });
+  bindJobInput("enhance", "enh-clr", e, () => { e.file = null; });
   ws.querySelectorAll("[data-ecm]").forEach((b) => b.addEventListener("click", () => { e.cleanMode = b.dataset.ecm; sounds.click(); hooks.renderPage(); }));
   ws.querySelectorAll("[data-es]").forEach((b) => b.addEventListener("click", () => { e.strength = b.dataset.es; sounds.click(); hooks.renderPage(); }));
   document.getElementById("enh-fmt").addEventListener("change", (ev) => { e.format = ev.target.value; });
@@ -1374,7 +1387,7 @@ export function renderBgRemove(ws) {
     const info = await pickSingle([...IMG_EDIT_EXTS, ...VIDEO_EXTS]);
     if (info) { loadFileIntoAi("bgremove", info); logFileLoaded("bgremove", info); sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("bg-clr")?.addEventListener("click", () => { b.file = null; b.pvBefore = ""; b.pvAfter = ""; b.pvPath = ""; hooks.renderPage(); });
+  bindJobInput("bgremove", "bg-clr", b, () => { b.file = null; b.pvBefore = ""; b.pvAfter = ""; b.pvPath = ""; });
   ws.querySelectorAll("[data-bm]").forEach((btn) => btn.addEventListener("click", () => { b.method = btn.dataset.bm; sounds.click(); hooks.renderPage(); }));
   document.getElementById("bg-m").addEventListener("change", (ev) => { b.model = ev.target.value; });
   document.getElementById("bg-vm").addEventListener("change", (ev) => { b.vmodel = ev.target.value; });
@@ -1643,7 +1656,7 @@ export function renderErase(ws) {
     sounds.drop();
     hooks.renderPage();
   });
-  document.getElementById("er-clr")?.addEventListener("click", () => { er.file = null; er.strokes = []; er.loadedImg = null; er.pvBefore = ""; er.pvAfter = ""; hooks.renderPage(); });
+  bindJobInput("erase", "er-clr", er, () => { er.file = null; er.strokes = []; er.loadedImg = null; er.pvBefore = ""; er.pvAfter = ""; });
   if (er.pvAfter) bindCompareView(ws, "er-cmp");
   document.getElementById("er-pv-clr")?.addEventListener("click", () => { er.pvAfter = ""; er.pvBefore = ""; hooks.renderPage(); });
   document.getElementById("er-pv-btn")?.addEventListener("click", async () => {

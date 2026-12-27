@@ -1,0 +1,75 @@
+/* Shared controls. Menus and the live readout are portalled to the body. */
+.file-chip { border-inline-start: 0; padding-inline-start: 16px; }
+input.range-slider { touch-action: none; }
+input.range-slider.cv-pointer { outline: none; }
+body input.range-slider.cv-drag::-webkit-slider-thumb {
+  background: #fafafa;
+  box-shadow: 0 1px 4px rgba(0,0,0,.26);
+  transform: none;
+}
+.cv-range-tip {
+  white-space: nowrap;
+  position: fixed;
+  z-index: 2000;
+  pointer-events: none;
+  translate: -50% -100%;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--bg, Canvas);
+  background: var(--text);
+  font: 600 13px/1.25 system-ui;
+  font-variant-numeric: tabular-nums;
+}
+.cv-digit {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: top;
+  font-variant-numeric: tabular-nums;
+}
+.cv-digit > span { display: inline-block; }
+.cv-digit .cv-out { position: absolute; inset: 0; }
+
+.switch::after { transition: none; transform: var(--cv-bead, translateX(0)); }
+.switch[aria-checked="true"]::after { transform: var(--cv-bead, translateX(15px)); }
+.v3-select-menu.cv-menu:not(.is-open) { pointer-events: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.effects-paused,.power-saving) body:not(.no-anim,.is-calm) {
+    button:is(.btn-primary,.btn-outline,.btn-danger,.btn-ghost,.btn-tool,.calc-key,.preset-btn,.seg-btn,.v3-select-trigger,.icon-btn,.v3-select-opt,.pref-tabs button):enabled {
+      transition: transform 260ms cubic-bezier(.22,1.36,.35,1), background-color 150ms, color 150ms, border-color 150ms;
+      &:active {
+        transform: translateY(.65px) scale(.985);
+        transition-duration: 75ms;
+        transition-timing-function: ease-out;
+      }
+    }
+    input.range-slider::-webkit-slider-thumb {
+      transition: transform 205ms cubic-bezier(.22,1.35,.36,1);
+    }
+    input.range-slider.cv-drag::-webkit-slider-thumb { transform: scale(1.25); }
+    .v3-select-menu.cv-menu {
+      clip-path: inset(0 1% max(0px, 100% - var(--cv-start)) round 8px);
+      transform: translateY(var(--cv-shift, 0px)) scale(.97,.9);
+      transition: opacity 120ms, clip-path 155ms ease-in, transform 155ms ease-in;
+      &.is-up { clip-path: inset(max(0px, 100% - var(--cv-start)) 1% 0 round 8px); }
+      &.is-open {
+        clip-path: inset(0 round 10px);
+        transform: translateY(0) scale(1);
+        transition: opacity 105ms, clip-path 225ms cubic-bezier(.2,.85,.22,1), transform 245ms cubic-bezier(.22,1.12,.36,1);
+      }
+      .v3-select-opt { transition: background-color 105ms; }
+    }
+  }
+}
+body:is(.is-calm,.no-anim) .v3-select-menu.cv-menu,
+html:is(.effects-paused,.power-saving) .v3-select-menu.cv-menu {
+  transition: none;
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  button:enabled:active, .v3-select-menu.cv-menu, input.range-slider::-webkit-slider-thumb {
+    transition: none;
+    transform: none;
+  }
+}

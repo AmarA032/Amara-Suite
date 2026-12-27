@@ -4,13 +4,17 @@
  *  - Ufuk WebGL2 (with gliding optical-glass bevel on Home AND every empty tool DropZone + `u_drop` droplet!)
  *  - Keynote Magic Move page transitions (`morph.js` — matched cards glide, title letters fly along arcs!)
  *  - Once-per-session Manim `WriteLabel` on Home's serif greeting
- *  - Persistent-DOM Sidebar with silky `grid-template-rows` accordion & rubber-stretching luminous `GlowBar`
+ *  - Persistent sidebar with animated category expansion
  *  - 14 live procedural vector demos (`demos.js`)
  *  - Liquid Glass knobs (`glassknob`), Ripple, 0.97 PressScale, SmoothScroll, ScrollFade, FocusRing, DragGlow, Droplet, Burst
  *  - ALL 29 / 29 live Amara Suite pages, 10 embedded locales (incl. RTL Arabic), 15 themes + Ufuk + UwU mode
  */
+import { captureMotion, restoreMotion, rollNumber } from "./convert-motion.js";
 import { invoke, isTauri, listen, openExternal, pickFile, pickFolder, windowControls } from "./ipc.js";
 import { UfukEngine } from "./ufuk-gl.js";
+import { JobOverlay } from "./job-overlay.js";
+import { Snowfall } from "./snowfall.js";
+import { CloudBackdrop } from "./clouds.js";
 import { CelestialBackdrop } from "./celestial.js";
 import {
   bindCardRimLight,
@@ -19,7 +23,6 @@ import {
   bindSmoothScroll,
   closeAllSelectMenus,
   createDragFX,
-  createGlowBarPhysics,
   createParticles,
   refreshScrollbars,
   shakeError,
@@ -31,15 +34,21 @@ import {
   upgradeSelects,
   upgradeSmoothDetails,
 } from "./feel.js";
+import { pauseEffects } from "./effect-frames.js";
+import { installPowerSaver, updateCounter, miniStatus, restorePower, saving } from "./power-saver.js";
+import { activeBarStyle, moveSelection, stopSelection } from "./sidebar-selection.js";
+import { syncActiveBar } from "./immersive-bar.js";
 import { captureMorph, flashCurtain, playMorph, playWriteLabel } from "./morph.js";
-import { attachUfukSource, mountGlassDropZones, refreshGlassTheme } from "./glass-refract.js";
+import { attachUfukSource, mountGlassDropZones, refreshGlassTheme, releaseGlassDropZones } from "./glass-refract.js";
 import {
   AUDIO_EXTS,
   CATEGORIES,
   CAT_ICONS,
+  BATCH_IMAGE_EXTS,
   IMG_EXTS,
   PAGES,
   VIDEO_EXTS,
+  anyJobRunning,
   appendJobLog,
   ensureDepsOrPrompt,
   esc,
@@ -51,56 +60,128 @@ import {
   logFileLoaded,
   pageHeaderHtml,
   pageWrapClass,
+  showConfirmDialog,
   showToast,
+  stopToolJob,
   state,
   t,
   tOr,
   toggleRowHtml,
   updateTaskIndicator,
 } from "./core.js";
-import {
-  loadFileIntoCut,
-  renderCompress,
-  renderConvert,
-  renderCut,
-  renderDownload,
-  renderGif,
-  renderNormalize,
-  renderSpeed,
-  renderVertical,
-} from "./pages/media.js";
-import { addImagesToBatch, renderImages, renderQr } from "./pages/image_tools.js";
-import { addFilesToExif, renderDedupe, renderExif, renderLut } from "./pages/pro_tools.js";
-import { handleCalcKey, renderCalculator, renderClicker, renderDrive, renderPomodoro } from "./pages/tools.js";
-import {
-  handleSnakeKey,
-  renderCoin,
-  renderLove,
-  renderMines,
-  renderRandom,
-  renderSnake,
-  renderWheel,
-} from "./pages/fun.js";
-import {
-  loadFileIntoAi,
-  renderBgRemove,
-  renderEnhance,
-  renderErase,
-  renderInterpolate,
-  renderSubtitles,
-  renderUpscale,
-  renderVocals,
-} from "./pages/ai.js";
+
+/* --------------------------------------------------------------------------
+   Lazy Page Chunk Loader — boot loads ONLY the active startup page; all other
+   menus preload quietly in the background after first paint ("şak şak şak").
+   -------------------------------------------------------------------------- */
+const PAGE_TO_CHUNK = {
+  download: "media",
+  compress: "media",
+  convert: "media",
+  cut: "media",
+  speed: "media",
+  vertical: "media",
+  gif: "media",
+  normalize: "media",
+  enhance: "ai",
+  subtitles: "ai",
+  interpolate: "ai",
+  upscale: "ai",
+  vocals: "ai",
+  bgremove: "ai",
+  erase: "ai",
+  lut: "pro_tools",
+  exif: "pro_tools",
+  dedupe: "pro_tools",
+  images: "image_tools",
+  qr: "image_tools",
+  clicker: "tools",
+  pomodoro: "tools",
+  calculator: "tools",
+  drive: "tools",
+  love: "fun",
+  coin: "fun",
+  random: "fun",
+  wheel: "fun",
+  mines: "fun",
+  snake: "fun",
+};
+
+const CHUNK_LOADERS = {
+  media: () => import("./pages/media.js"),
+  ai: () => import("./pages/ai.js"),
+  pro_tools: () => import("./pages/pro_tools.js"),
+  image_tools: () => import("./pages/image_tools.js"),
+  tools: () => import("./pages/tools.js"),
+  fun: () => import("./pages/fun.js"),
+};
+
+const loadedChunks = Object.create(null);
+const pendingChunks = Object.create(null);
+let preloadScheduled = false;
+
+function ensureChunk(name) {
+  if (!name || !CHUNK_LOADERS[name]) return Promise.resolve(null);
+  if (loadedChunks[name]) return Promise.resolve(loadedChunks[name]);
+  if (pendingChunks[name]) return pendingChunks[name];
+  pendingChunks[name] = CHUNK_LOADERS[name]()
+    .then((mod) => {
+      loadedChunks[name] = mod;
+      delete pendingChunks[name];
+      return mod;
+    })
+    .catch((err) => {
+      delete pendingChunks[name];
+      console.error(`[lazy-chunk] Failed to load ${name}:`, err);
+      return null;
+    });
+  return pendingChunks[name];
+}
+
+function ensureChunkForPage(pageId) {
+  return ensureChunk(PAGE_TO_CHUNK[pageId]);
+}
+
+function scheduleBackgroundPreload() {
+  if (preloadScheduled) return;
+  preloadScheduled = true;
+  const order = ["media", "ai", "pro_tools", "image_tools", "tools", "fun"];
+  const queue = order.filter((k) => !loadedChunks[k]);
+  if (!queue.length) return;
+
+  const scheduleIdle = window.requestIdleCallback
+    ? (fn) => window.requestIdleCallback(fn, { timeout: 140 })
+    : (fn) => setTimeout(fn, 50);
+
+  let idx = 0;
+  const step = () => {
+    if (idx >= queue.length) return;
+    const name = queue[idx++];
+    if (loadedChunks[name]) {
+      step();
+      return;
+    }
+    ensureChunk(name).finally(() => {
+      if (idx < queue.length) setTimeout(() => scheduleIdle(step), 40);
+    });
+  };
+  setTimeout(() => scheduleIdle(step), 220);
+}
 
 const ufuk = new UfukEngine(document.getElementById("ufuk-canvas"));
 attachUfukSource(ufuk);
 const celestial = new CelestialBackdrop();
+const snow = new Snowfall(document.getElementById("win-snow"));
+const clouds = new CloudBackdrop(document.getElementById("theme-backdrop"));
+const jobOverlay = new JobOverlay();
+installPowerSaver(() => { syncEffectVisibility(); if (!saving()) syncSidebarState(); }, cancelWhenDoneCountdown);
 const particles = createParticles(document.getElementById("particle-canvas"));
 const dragFx = createDragFX(ufuk);
 const winApi = windowControls();
 
 hooks.ufuk = ufuk;
 hooks.celestial = celestial;
+hooks.clouds = clouds;
 hooks.particles = particles;
 hooks.renderPage = () => renderPage(false);
 hooks.renderDrawer = renderTaskDrawer;
@@ -130,7 +211,7 @@ function hexRgba(h, a) {
 function getSpecialTheme(s = state.settings) {
   if (!s) return "ufuk";
   const sp = s.special_theme;
-  if (sp === "none" || sp === "ufuk" || sp === "uwu" || sp === "earth" || sp === "moon") return sp;
+  if (sp === "none" || sp === "ufuk" || sp === "uwu" || sp === "earth" || sp === "moon" || sp === "cloud") return sp;
   if (s.uwu) return "uwu";
   if (s.ufuk) return "ufuk";
   return "none";
@@ -141,11 +222,12 @@ function applyTheme() {
   const special = getSpecialTheme(s);
   const isUwu = special === "uwu";
   const isUfuk = special === "ufuk";
+  const isCloud = special === "cloud";
   const isCelestial = special === "earth" || special === "moon";
   const targetId = isUwu ? "uwu" : s.theme;
   const th = isUfuk
     ? state.ufukTheme
-    : isCelestial
+    : isCelestial || isCloud
       ? state.specialThemes.find((x) => x.id === special) || state.ufukTheme
       : state.themes.find((x) => x.id === targetId) || state.themes[0] || state.ufukTheme;
   if (!th) return;
@@ -153,10 +235,12 @@ function applyTheme() {
   const r = document.documentElement.style;
   const dark = th.dark;
   const glass = Boolean(s.glass) && th.id !== "contrast";
+  document.body.classList.toggle("soft-edges", glass || isCelestial || isUfuk);
   const isLightOnAccent = th.on_accent.toLowerCase() === "#ffffff";
   const accentHover = isLightOnAccent ? hexMix(th.accent, "#000000", 0.14) : hexMix(th.accent, "#ffffff", 0.14);
 
   r.setProperty("--bg", th.bg);
+  r.setProperty("--job-ink", hexMix(th.text, th.accent, dark ? .28 : .46));
   r.setProperty("--side", th.side);
   r.setProperty("--surface", th.surface);
   r.setProperty("--surface2", th.surface2);
@@ -174,6 +258,9 @@ function applyTheme() {
   if ((isUfuk || isCelestial) && glass) {
     r.setProperty("--card", isCelestial ? "rgba(8,8,9,0.68)" : "rgba(6,6,7,0.66)");
     r.setProperty("--card-border", isCelestial ? "rgba(255,255,255,0.085)" : "rgba(255,255,255,0.072)");
+  } else if (isCloud && glass) {
+    r.setProperty("--card", "rgb(196 218 236 / 52%)");
+    r.setProperty("--card-border", "rgb(79 116 146 / 23%)");
   } else if (glass) {
     r.setProperty(
       "--card",
@@ -196,18 +283,6 @@ function applyTheme() {
     r.setProperty("--card-border", th.border);
   }
 
-  r.setProperty(
-    "--side-bg",
-    glass && dark
-      ? isCelestial
-        ? "linear-gradient(180deg, rgba(0,0,0,0.52) 0%, rgba(0,0,0,0.42) 55%, rgba(0,0,0,0.28) 100%)"
-        : "linear-gradient(180deg, rgba(0,0,0,0.42) 0%, rgba(0,0,0,0.36) 55%, rgba(0,0,0,0.20) 100%)"
-      : glass
-        ? isUwu
-          ? "rgba(255,240,247,0.78)"
-          : "rgba(242,239,235,0.82)"
-        : th.side
-  );
   r.setProperty(
     "--popup-bg",
     isUfuk || isCelestial
@@ -262,11 +337,12 @@ function applyTheme() {
   document.body.classList.toggle("celestial-on", isCelestial);
   document.body.classList.toggle("celestial-earth", special === "earth");
   document.body.classList.toggle("celestial-moon", special === "moon");
+  document.body.classList.toggle("theme-cloud", isCloud);
   document.body.classList.toggle("theme-light", !dark);
   document.body.classList.toggle("theme-uwu", isUwu);
   document.body.classList.toggle("theme-contrast", th.id === "contrast");
   document.body.classList.toggle("is-calm", Boolean(s.calm));
-  document.body.classList.toggle("no-anim", s.animations === false);
+  document.body.classList.toggle("no-anim", saving() || s.animations === false);
 
   const backdrop = document.getElementById("theme-backdrop");
   if (backdrop) {
@@ -288,12 +364,8 @@ function applyTheme() {
     visualizer: s.visualizer !== false,
     vizSensitivity: s.viz_sensitivity ?? 70,
   });
-  celestial.configure({
-    mode: isCelestial ? special : null,
-    calm: Boolean(s.calm),
-    animOn: s.animations !== false,
-    rtl: Boolean(state.locale.rtl),
-  });
+  clouds.configure(isCloud, s.animations !== false && !s.calm, anyJobRunning());
+  celestial.configure({ mode: isCelestial ? special : null, rtl: Boolean(state.locale.rtl) });
   syncAudioTap();
 
   particles.configure({
@@ -313,8 +385,7 @@ function applyTheme() {
   pBtn.setAttribute("aria-pressed", String(pOn));
   pBtn.title = pOn ? t("side.falling_on") : t("side.falling_off");
 
-  glowBar?.setIdle(pOn);
-  glowBar?.sync(false);
+  snow.sync();
   refreshGlassTheme();
   if (isTauri()) {
     invoke("cmd_sync_window_frame", { bgHex: th.bg, isDark: Boolean(dark) }).catch(() => {});
@@ -324,6 +395,7 @@ function applyTheme() {
 function applyLocale() {
   document.documentElement.lang = state.locale.lang;
   document.documentElement.dir = state.locale.rtl ? "rtl" : "ltr";
+  snow.setLabel(t("side.snowfall"));
   document.getElementById("side-search-label").textContent = t("side.search");
   document.getElementById("side-settings-label").textContent = t("nav.settings");
   document.getElementById("task-drawer-title").textContent = t("tasks.title");
@@ -342,7 +414,7 @@ function applyLocale() {
 
 async function patchSettings(patch) {
   const bigVisual = "theme" in patch || "ufuk" in patch || "uwu" in patch || "language" in patch || "glass" in patch;
-  if (bigVisual) flashCurtain(state.settings.animations !== false);
+  if (bigVisual && !saving()) flashCurtain(state.settings.animations !== false);
   state.settings = await invoke("save_settings", { patch });
   if ("language" in patch) {
     state.locale = await invoke("get_locale", { lang: patch.language || "" });
@@ -354,15 +426,15 @@ async function patchSettings(patch) {
 }
 
 /* --------------------------------------------------------------------------
-   PERSISTENT Sidebar DOM — silky 60fps accordion & spring-physics GlowBar!
+   Sidebar navigation
    -------------------------------------------------------------------------- */
 let sidebarBuilt = false;
-let glowBar = null;
 let wsScrollbar = null;
 let navScrollbar = null;
 let introPending = true;
 
 function buildSidebarDOM() {
+  stopSelection();
   const container = document.getElementById("side-items");
   const topPages = PAGES.filter((p) => p.cat === "top");
   let html = "";
@@ -413,28 +485,37 @@ function buildSidebarDOM() {
       sounds.click();
       const cid = btn.dataset.cat;
       state.openCat = state.openCat === cid ? null : cid;
-      syncSidebarState(true);
-      glowBar?.watch(0.42);
+      syncSidebarState();
       setTimeout(() => refreshScrollbars(), 260);
     });
   });
 
-  syncSidebarState(false);
+  syncSidebarState();
 }
 
-function syncSidebarState(animateBar = true) {
+function syncSidebarState() {
   if (!sidebarBuilt) return buildSidebarDOM();
   const side = document.getElementById("sidebar");
+  const previous = side.querySelector(".is-current-group") || side.querySelector(".nav-item.is-active");
   side.querySelectorAll("[data-page]").forEach((btn) => {
-    btn.classList.toggle("is-active", btn.dataset.page === state.activePage);
+    const active = btn.dataset.page === state.activePage;
+    btn.classList.toggle("is-active", active);
+    if (active) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
   });
   side.querySelectorAll("[data-cat]").forEach((btn) => {
     const open = btn.dataset.cat === state.openCat;
     btn.setAttribute("aria-expanded", String(open));
     const tray = side.querySelector(`[data-tray="${btn.dataset.cat}"]`);
     tray?.classList.toggle("is-open", open);
+    btn.classList.toggle("is-current-group", !open && Boolean(tray?.querySelector(".is-active")));
   });
-  requestAnimationFrame(() => glowBar?.sync(animateBar));
+  const current = side.querySelector(".is-current-group") || side.querySelector(".nav-item.is-active");
+  const style = saving() ? "off" : activeBarStyle(state.settings);
+  side.dataset.focus = style;
+  syncActiveBar(side, current, style === "strands", state.jobs[state.activePage]);
+  if (style === "silk") moveSelection(side, previous, current);
+  else stopSelection();
 }
 
 /* --------------------------------------------------------------------------
@@ -472,7 +553,9 @@ function syncWhenDoneLocale() {
 function cancelWhenDoneCountdown() {
   if (wdCountdownTimer) { clearInterval(wdCountdownTimer); wdCountdownTimer = 0; }
   document.getElementById("wd-banner").hidden = true;
-  invoke("cmd_power_action", { action: "abort_shutdown" }).catch(() => {});
+  // No shutdown has been submitted while the countdown is still visible.
+  miniStatus();
+  invoke("cmd_cancel_countdown").catch(console.error);
 }
 
 function runWhenDoneNow() {
@@ -483,7 +566,7 @@ function runWhenDoneNow() {
   if (wdCountdownTimer) { clearInterval(wdCountdownTimer); wdCountdownTimer = 0; }
   document.getElementById("wd-banner").hidden = true;
   if (act && act !== "nothing") {
-    invoke("cmd_power_action", { action: act }).catch((e) => showToast(String(e)));
+    invoke("cmd_power_action", { action: act }).then(() => miniStatus()).catch((e) => { miniStatus(t("tasks.failed"), false); showToast(String(e)); });
   }
 }
 
@@ -495,6 +578,7 @@ function triggerWhenDone(hadSuccess) {
   const sub = document.getElementById("wd-banner-sub");
   const key = whenDoneAction === "quit" ? "wd.in_quit" : whenDoneAction === "sleep" ? "wd.in_sleep" : "wd.in_shutdown";
   const paint = () => {
+    miniStatus(t("power." + whenDoneAction) + " " + wdSecondsLeft + " s");
     if (sub) sub.textContent = tOr(key, `Action in ${wdSecondsLeft} s.`, { s: wdSecondsLeft });
   };
   paint();
@@ -509,16 +593,47 @@ function triggerWhenDone(hadSuccess) {
   }, 1000);
 }
 
-hooks.onAllJobsIdle = triggerWhenDone;
+let idleTimer = 0;
+function scheduleTrayIdle() {
+  clearTimeout(idleTimer);
+  if (!nativePaused || !isTauri() || state.platform !== "windows") return;
+  idleTimer = setTimeout(() => {
+    const idle = !saving() && !wdCountdownTimer && !anyJobRunning() && !state.pomo.running &&
+      !state.clicker.running && !state.clicker.armed && !state.dedupe?.scanning && !state.dedupe?.recycling && !updateState.applying;
+    if (nativePaused) invoke("tray_idle", { idle }).catch(console.error);
+  }, 3000);
+}
+hooks.onAllJobsIdle = ok => { triggerWhenDone(ok); scheduleTrayIdle(); };
+hooks.onJobStart = () => {
+  if (!wdCountdownTimer) return;
+  clearInterval(wdCountdownTimer);
+  wdCountdownTimer = 0;
+  document.getElementById("wd-banner").hidden = true;
+};
 
 /* --------------------------------------------------------------------------
    System Audio Loopback Sync (Windows WASAPI via Rust `audio_tap.rs`)
    -------------------------------------------------------------------------- */
+let nativePaused = false;
+let hwTimer = 0;
 let audioTapWanted = null;
+function syncEffectVisibility() {
+  const paused = saving() || nativePaused || document.hidden;
+  document.documentElement.classList.toggle("power-saving", saving());
+  document.body.classList.toggle("no-anim", state.settings.animations === false);
+  syncHardwareTimer();
+  scheduleTrayIdle();
+  if (paused) stopSelection();
+  pauseEffects(paused);
+  document.documentElement.classList.toggle("effects-paused", paused);
+  snow.sync();
+  syncAudioTap();
+  if (!paused && state.activePage === "settings") pollSettingsHw();
+}
 function syncAudioTap() {
   const s = state.settings || {};
   const isUfuk = getSpecialTheme(s) === "ufuk";
-  const want = isUfuk && s.visualizer !== false && !document.hidden;
+  const want = !saving() && isUfuk && s.visualizer !== false && !nativePaused && !document.hidden;
   if (want === audioTapWanted) return;
   audioTapWanted = want;
   if (!want) ufuk.clearSystemAudio();
@@ -529,7 +644,6 @@ let lastHwSnapshot = null;
 let hwBusy = false;
 function renderSettingsHw(s) {
   const txt = document.getElementById("set-hw-txt");
-  const dot = document.getElementById("set-hw-dot");
   if (!txt || !s) return;
   const cpu = Math.round(Number(s.cpu_pct || 0));
   const ramUsed = (Number(s.ram_used_mb || 0) / 1024).toFixed(1);
@@ -543,14 +657,17 @@ function renderSettingsHw(s) {
   } else {
     txt.textContent = `CPU ${cpu}% (${s.cpu_threads}T) · RAM ${ramUsed}/${ramTot} GB`;
   }
-  if (dot) {
-    dot.classList.toggle("hot", s.gpu_available ? s.gpu_temp_c >= 80 : cpu >= 90);
-    dot.classList.toggle("warm", s.gpu_available ? (s.gpu_temp_c >= 68 && s.gpu_temp_c < 80) : (cpu >= 70 && cpu < 90));
-  }
+
 }
 
+function syncHardwareTimer() {
+  const need = state.activePage === "settings" && currentSettingsTab === "system" &&
+    !saving() && !nativePaused && !document.hidden;
+  if (!need && hwTimer) { clearInterval(hwTimer); hwTimer = 0; }
+  if (need && !hwTimer) hwTimer = setInterval(pollSettingsHw, 1600);
+}
 async function pollSettingsHw() {
-  if (hwBusy || document.hidden || state.activePage !== "settings") return;
+  if (saving() || currentSettingsTab !== "system" || hwBusy || nativePaused || document.hidden || state.activePage !== "settings") return;
   hwBusy = true;
   try {
     const snap = await invoke("cmd_hw_stats");
@@ -606,7 +723,7 @@ function renderTaskDrawer() {
       const pct = Math.max(0, Math.min(100, Number(tk.pct || 0)));
       const subTxt = isRun
         ? `${esc(t(`nav.${tk.tool}`))} · ${Math.round(pct)}%`
-        : isDone
+        : isDone || (isErr && tk.outputPath)
           ? `${esc(t(`nav.${tk.tool}`))} · ${esc(tk.summary || "Done")}`
           : `${esc(t(`nav.${tk.tool}`))} · ${esc(tk.status === "cancelled" ? t("job.cancelled") : t("tasks.failed"))}`;
       const subCls = isDone ? "is-done" : isErr ? "is-err" : "";
@@ -641,7 +758,12 @@ function renderTaskDrawer() {
   body.querySelectorAll("[data-tk-cancel]").forEach((b) => {
     b.addEventListener("click", (e) => {
       e.stopPropagation();
-      invoke("cancel_job", { jobId: b.dataset.tkCancel });
+      const slot = Object.values(state.jobs).find(job => job.jobId === b.dataset.tkCancel);
+      if (slot) {
+        const request = stopToolJob(slot);
+        jobOverlay.progress(slot);
+        request.then(() => jobOverlay.progress(slot));
+      }
     });
   });
   body.querySelectorAll("[data-tk-rev]").forEach((b) => {
@@ -652,28 +774,37 @@ function renderTaskDrawer() {
   });
 }
 
-function navigate(pageId) {
+async function navigate(pageId) {
   const def = PAGES.find((p) => p.id === pageId);
   if (!def) return;
+  const chunkName = PAGE_TO_CHUNK[pageId];
+  if (chunkName && !loadedChunks[chunkName]) {
+    await ensureChunk(chunkName);
+  }
   const changed = pageId !== state.activePage;
+  if (changed && state.activePage === "dedupe" && state.dedupe?.scanning && !state.dedupe.stopping) {
+    state.dedupe.stopping = true;
+    invoke("cancel_job", { jobId: state.dedupe.jobId }).catch(console.error);
+  }
   const ws = document.getElementById("workspace");
-  const shouldMorph = changed && state.settings.animations !== false && state.settings.morph !== false;
-  const oldSnap = shouldMorph ? captureMorph(ws) : null;
+  const shouldMorph = changed && !saving() && state.settings.animations !== false && state.settings.morph !== false;
+  const oldSnap = shouldMorph ? captureMorph(ws.parentElement) : null;
 
   closeAllSelectMenus(false);
   state.activePage = pageId;
+  syncHardwareTimer();
   if (def.cat && def.cat !== "top") state.openCat = def.cat;
   if (changed && pageId !== "settings") {
     state.settings.last_page = pageId;
     invoke("save_settings", { patch: { last_page: pageId } }).catch(() => {});
   }
-  syncSidebarState(changed);
+  syncSidebarState();
   wsScrollbar?.setTop ? wsScrollbar.setTop(0) : (ws.scrollTop = 0);
   renderPage(changed);
 
   if (oldSnap) {
     const dur = Math.max(300, Math.min(1500, Number(state.settings.morph_ms) || 540));
-    playMorph(oldSnap, ws, dur);
+    playMorph(oldSnap, ws.parentElement, dur);
   }
   if (pageId === "settings" && !state.ffmpeg) loadFfmpegStatus(false);
 }
@@ -689,31 +820,42 @@ async function loadFfmpegStatus(refresh = false) {
    Global Drag-Drop Router
    -------------------------------------------------------------------------- */
 async function handleDroppedPaths(paths, clientX, clientY) {
-  if (!paths?.length) return;
+  if (!paths?.length || state.jobs[state.activePage]?.running) return;
   sounds.drop();
   if (clientX !== undefined && clientY !== undefined) ufuk.triggerWave(clientX, clientY);
 
   if (state.activePage === "images") {
-    addImagesToBatch(paths);
+    const mod = await ensureChunk("image_tools");
+    mod?.addImagesToBatch(paths);
     return;
   }
   if (state.activePage === "exif") {
-    addFilesToExif(paths);
+    const mod = await ensureChunk("pro_tools");
+    mod?.addFilesToExif(paths);
     return;
   }
 
   try {
     const info = await invoke("cmd_probe_media", { path: paths[0] });
     const p = state.activePage;
+    if (state.jobs[p]?.running) return;
     if (p === "compress" && (info.kind === "video" || info.image_compressible)) { state.compress.file = info; logFileLoaded("compress", info); renderPage(false); return; }
     if (p === "convert" && (info.kind === "video" || info.kind === "audio")) { state.convert.file = info; logFileLoaded("convert", info); renderPage(false); return; }
-    if (p === "cut" && (info.kind === "video" || info.kind === "audio")) { logFileLoaded("cut", info); loadFileIntoCut(info); return; }
+    if (p === "cut" && (info.kind === "video" || info.kind === "audio")) {
+      const mod = await ensureChunk("media");
+      logFileLoaded("cut", info);
+      mod?.loadFileIntoCut(info);
+      return;
+    }
     if (p === "speed" && (info.kind === "video" || info.kind === "audio")) { state.speed.file = info; logFileLoaded("speed", info); renderPage(false); return; }
     if (p === "vertical" && info.kind === "video") { state.vertical.file = info; logFileLoaded("vertical", info); renderPage(false); return; }
     if (p === "gif" && info.kind === "video") { state.gif.file = info; state.gif.start = 0; state.gif.end = Math.min(10, Number((info.duration || 0).toFixed(1))); logFileLoaded("gif", info); renderPage(false); return; }
     if (p === "normalize" && (info.kind === "video" || info.kind === "audio")) { state.normalize.file = info; logFileLoaded("normalize", info); renderPage(false); return; }
     if (p === "lut" && (info.kind === "video" || info.kind === "image")) { if (state.lut) state.lut.file = info; logFileLoaded("lut", info); renderPage(false); return; }
-    if (loadFileIntoAi(p, info)) { logFileLoaded(p, info); renderPage(false); return; }
+    if (PAGE_TO_CHUNK[p] === "ai") {
+      const mod = await ensureChunk("ai");
+      if (mod?.loadFileIntoAi(p, info)) { logFileLoaded(p, info); renderPage(false); return; }
+    }
 
     state.homeFile = info;
     if (p !== "home") navigate("home");
@@ -731,7 +873,10 @@ function renderHome(ws) {
   const recentHtml = state.history.length
     ? `
       <section class="recent-section">
-        <h2 class="section-title">${esc(t("pal.recent"))}</h2>
+        <div class="row-inline" style="justify-content:space-between">
+          <h2 class="section-title">${esc(t("pal.recent"))}</h2>
+          <button type="button" class="btn-ghost" id="clear-history">${esc(t("common.clear"))}</button>
+        </div>
         <div class="recent-list">
           ${state.history.slice(0, 5).map((h) => `
             <div class="recent-row">
@@ -751,7 +896,7 @@ function renderHome(ws) {
       f.kind === "video"
         ? ["compress", "convert", "cut", "speed", "vertical", "gif", "normalize", "subtitles", "enhance", "interpolate", "upscale", "bgremove"]
         : f.kind === "image"
-          ? ["compress", "images", "upscale", "bgremove", "erase"]
+          ? [...(f.image_compressible ? ["compress"] : []), ...(BATCH_IMAGE_EXTS.includes(f.ext?.toLowerCase()) ? ["images"] : []), "upscale", "bgremove", "erase"]
           : ["normalize", "enhance", "vocals", "subtitles", "convert", "cut", "speed"];
     droppedHtml = `
       <section class="home-dropped">
@@ -789,7 +934,7 @@ function renderHome(ws) {
   `;
 
   if (!introPending) {
-    playWriteLabel(document.getElementById("home-ask"), state.settings.animations !== false);
+    playWriteLabel(document.getElementById("home-ask"), !saving() && state.settings.animations !== false);
   }
 
   const stage = document.getElementById("home-stage");
@@ -819,21 +964,39 @@ function renderHome(ws) {
     navigate("download");
   });
 
+  document.getElementById("clear-history")?.addEventListener("click", async () => {
+    const confirmed = await showConfirmDialog({
+      title: t("pal.recent"), message: t("history.confirm_clear"), confirmText: t("common.clear"),
+    });
+    if (!confirmed) return;
+    try {
+      await invoke("clear_history");
+      state.history = [];
+      if (state.activePage === "home") renderPage(false);
+    } catch (err) { showToast(String(err)); }
+  });
   document.getElementById("home-clear-file")?.addEventListener("click", () => { state.homeFile = null; renderPage(false); });
   ws.querySelectorAll("[data-open-tool]").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", async () => {
       const pid = btn.dataset.openTool;
       sounds.nav();
       if (f) {
         if (pid === "compress") state.compress.file = f;
         else if (pid === "convert") state.convert.file = f;
-        else if (pid === "cut") { loadFileIntoCut(f); return; }
+        else if (pid === "cut") {
+          const mod = await ensureChunk("media");
+          mod?.loadFileIntoCut(f);
+          return;
+        }
         else if (pid === "speed") state.speed.file = f;
         else if (pid === "vertical") state.vertical.file = f;
         else if (pid === "gif") { state.gif.file = f; state.gif.start = 0; state.gif.end = Math.min(10, Number((f.duration || 0).toFixed(1))); }
         else if (pid === "normalize") state.normalize.file = f;
         else if (pid === "images") state.images.files = [f.path];
-        else loadFileIntoAi(pid, f);
+        else if (PAGE_TO_CHUNK[pid] === "ai") {
+          const mod = await ensureChunk("ai");
+          mod?.loadFileIntoAi(pid, f);
+        }
       }
       navigate(pid);
     });
@@ -841,6 +1004,56 @@ function renderHome(ws) {
   ws.querySelectorAll("[data-reveal]").forEach((b) => {
     b.addEventListener("click", () => invoke("cmd_reveal_file", { path: b.dataset.reveal }).catch((e) => showToast(String(e))));
   });
+}
+
+const settingsTabs = [
+  ["general", "set.general"], ["look", "set.look"], ["effects", "set.effects"],
+  ["files", "set.files"], ["system", "set.system"], ["about", "set.about"],
+];
+let currentSettingsTab = "general";
+
+function bindSettingsTabs(ws) {
+  const bar = ws.querySelector(".pref-tabs");
+  const tabs = [...bar.querySelectorAll("[role=tab]")];
+  const select = (target, user = false) => {
+    currentSettingsTab = target.dataset.pref;
+    syncHardwareTimer();
+    for (const tab of tabs) {
+      const active = tab === target;
+      tab.setAttribute("aria-selected", String(active));
+      tab.tabIndex = active ? 0 : -1;
+      const panel = document.getElementById(tab.getAttribute("aria-controls"));
+      panel.classList.toggle("pref-enter", active && user);
+      panel.hidden = !active;
+    }
+    if (currentSettingsTab === "system") {
+      if (lastHwSnapshot) renderSettingsHw(lastHwSnapshot);
+      pollSettingsHw();
+    }
+    if (user) {
+      closeAllSelectMenus(false);
+      target.focus({ preventScroll: true });
+      syncAllRanges(ws);
+      alignPanelCorner(ws);
+      syncSegmentedBars(ws);
+    }
+    const x = target.getBoundingClientRect(), bounds = bar.getBoundingClientRect();
+    if (x.left < bounds.left || x.right > bounds.right) {
+      bar.scrollLeft += x.left < bounds.left ? x.left - bounds.left : x.right - bounds.right;
+    }
+  };
+  tabs.forEach((tab, i) => {
+    tab.onclick = () => select(tab, true);
+    tab.onkeydown = e => {
+      const step = state.locale.rtl ? -1 : 1;
+      const next = { ArrowRight: i + step, ArrowLeft: i - step, Home: 0, End: tabs.length - 1 }[e.key];
+      if (next == null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      select(tabs[(next + tabs.length) % tabs.length], true);
+    };
+  });
+  select(tabs.find(tab => tab.dataset.pref === currentSettingsTab) || tabs[0]);
 }
 
 function renderSettings(ws) {
@@ -869,34 +1082,53 @@ function renderSettings(ws) {
     <div class="${pageWrapClass()}">
       ${pageHeaderHtml("settings")}
 
-      <!-- 2-column Appearance card -->
-      <div class="card">
-        <h2 class="section-title" style="margin-bottom:16px">${esc(t("set.look"))}</h2>
-
-        <div class="form-grid-2" style="margin-bottom:20px">
-          <div>
+      <div class="card preferences">
+        <div class="pref-tabs" role="tablist" aria-label="${esc(t("nav.settings"))}">
+          ${settingsTabs.map(([key, label]) => `<button type="button" role="tab" id="tab-${key}" data-pref="${key}" aria-controls="prefs-${key}">${esc(t(label))}</button>`).join("")}
+        </div>
+        <section class="pref-panel" id="prefs-general" role="tabpanel" aria-labelledby="tab-general">
+        <h2 class="section-title">${esc(t("set.startup"))}</h2>
+          <div class="pref-row">
             <label class="field-label" for="set-lang">${esc(t("set.language"))}</label>
-            <select id="set-lang" class="line-select" style="width:100%">
+            <select id="set-lang" class="line-select">
               <option value="" ${!s.language ? "selected" : ""}>${esc(tOr("set.sys_lang", "System ({code})", { code: state.locale.lang.toUpperCase() }))}</option>
               ${state.locale.available.map((l) => `<option value="${l.code}" ${s.language === l.code ? "selected" : ""}>${esc(l.label)}</option>`).join("")}
             </select>
           </div>
-          <div>
+          <div class="pref-row">
             <label class="field-label" for="set-start">${esc(tOr("set.start_page", "On startup"))}</label>
-            <select id="set-start" class="line-select" style="width:100%">
+            <select id="set-start" class="line-select">
               <option value="home" ${(s.start_page || "home") === "home" ? "selected" : ""}>${esc(tOr("set.sp.home", "Home"))}</option>
               <option value="last" ${s.start_page === "last" ? "selected" : ""}>${esc(tOr("set.sp.last", "Last tool I used"))}</option>
             </select>
           </div>
-          <div>
+          ${toggleRowHtml("sw-autostart", tOr("set.autostart", "Start with the computer, quietly in the tray"), Boolean(s.autostart))}
+          ${toggleRowHtml("sw-tray", tOr("set.tray", "Keep running in the tray when the window is closed"), Boolean(s.close_to_tray))}
+        <h2 class="section-title">${esc(t("set.sound"))}</h2>
+            ${toggleRowHtml("sw-snd", tOr("set.ui_sounds", "Interface sounds"), s.ui_sounds !== false)}
+          <div class="pref-row">
+            <label for="set-sstyle">${esc(t("set.sound_style"))}</label>
+            <div class="pref-combo">
+            <select id="set-sstyle" class="line-select" aria-label="${esc(tOr("set.ui_sounds", "Interface sounds"))}" style="min-width:96px">
+              <option value="new" ${(s.sound_style || "new") === "new" ? "selected" : ""}>${esc(tOr("set.snd.new", "Cinematic"))}</option>
+              <option value="classic" ${s.sound_style === "classic" ? "selected" : ""}>${esc(tOr("set.snd.classic", "Classic"))}</option>
+            </select>
+            <input type="range" id="set-svol" aria-label="${esc(t("set.volume"))}" class="range-slider" aria-label="${esc(tOr("set.ui_sounds", "Interface sounds"))}" min="0" max="40" value="${s.ui_volume ?? 8}" style="width:92px" />
+            </div>
+          </div>
+          ${toggleRowHtml("sw-notify", tOr("set.system_notify", "Show a desktop notification when a job finishes in the background"), s.system_notify !== false)}
+        </section>
+        <section class="pref-panel" id="prefs-look" role="tabpanel" aria-labelledby="tab-look">
+        <h2 class="section-title">${esc(t("set.theme"))}</h2>
+          <div class="pref-row">
             <label class="field-label" for="set-theme">${esc(t("set.theme"))}</label>
-            <select id="set-theme" class="line-select" style="width:100%">
+            <select id="set-theme" class="line-select">
               ${stdThemes.map((th) => `<option value="${th.id}" ${(curStd?.id || s.theme) === th.id ? "selected" : ""}>${esc(t(`theme.${th.id}`))}</option>`).join("")}
             </select>
           </div>
-          <div>
+          <div class="pref-row">
             <label class="field-label" for="set-special">${esc(tOr("set.special_theme", "Special theme"))}</label>
-            <select id="set-special" class="line-select" style="width:100%">
+            <select id="set-special" class="line-select">
               <option value="none" ${special === "none" ? "selected" : ""}
                 data-preview-kind="none"
                 data-preview-bg="${esc(curStd?.bg || "#18191c")}"
@@ -912,6 +1144,9 @@ function renderSettings(ws) {
                 data-preview-kind="uwu"
                 data-preview-light="1"
                 data-preview-sub="${esc(tOr("theme.prev.uwu", "Pastel pink theme & floating hearts"))}">${esc(t("theme.uwu"))}</option>
+              <option value="cloud" ${special === "cloud" ? "selected" : ""}
+                data-preview-kind="cloud" data-preview-light="1"
+                data-preview-sub="${esc(t("theme.prev.cloud"))}">${esc(t("theme.cloud"))}</option>
               <option value="earth" ${special === "earth" ? "selected" : ""}
                 data-preview-kind="earth"
                 data-preview-img="assets/themes/earth.webp"
@@ -922,41 +1157,10 @@ function renderSettings(ws) {
                 data-preview-sub="${esc(tOr("theme.prev.moon", "Real NASA LRO crater photo"))}">${esc(tOr("theme.moon", "Moon"))}</option>
             </select>
           </div>
-          <div>
-            <label class="field-label" for="set-font">${esc(tOr("set.font", "Font"))}</label>
-            <select id="set-font" class="line-select" style="width:100%">
-              <option value="auto" ${(s.font_family || "auto") === "auto" ? "selected" : ""}>${esc(tOr("set.font_auto", "Automatic ({name})", { name: "Montserrat" }))}</option>
-              <option value="segoe" ${s.font_family === "segoe" ? "selected" : ""}>Segoe UI</option>
-              <option value="system" ${s.font_family === "system" ? "selected" : ""}>${esc(tOr("set.font_sys", "System default"))}</option>
-            </select>
-          </div>
-          <div>
-            <span class="field-label">${esc(tOr("set.font_size", "Text size"))}</span>
-            <div class="segmented" data-seg-key="set-fsz" style="margin-bottom:0">
-              ${[[9, tOr("set.size.s", "Small")], [10, tOr("set.size.m", "Normal")], [11, tOr("set.size.l", "Large")], [12, tOr("set.size.xl", "Extra large")]].map(([pt, lbl]) => `
-                <button type="button" class="seg-btn" data-fsz="${pt}" aria-pressed="${fontSz === pt}">${esc(lbl)}</button>`).join("")}
-            </div>
-          </div>
-          <div>
-            <label class="field-label" for="set-pstyle">${esc(t("set.bg_effect"))}</label>
-            <select id="set-pstyle" class="line-select" style="width:100%">
-              ${pStyles.map(([k, lbl]) => `<option value="${k}" ${curP === k ? "selected" : ""}>${esc(lbl)}</option>`).join("")}
-            </select>
-          </div>
-          <div>
-            <label class="field-label" for="set-smooth">${esc(tOr("set.smooth", "Smoothness"))}</label>
-            <select id="set-smooth" class="line-select" style="width:100%">
-              <option value="quality" ${(s.smoothness || "quality") === "quality" ? "selected" : ""}>${esc(tOr("set.sm.quality", "Quality (60 fps)"))}</option>
-              <option value="native" ${s.smoothness === "native" ? "selected" : ""}>${esc(tOr("set.sm.natural", "Natural (native rate)"))}</option>
-              <option value="eco" ${s.smoothness === "eco" ? "selected" : ""}>${esc(tOr("set.sm.eco", "Ultra performance"))}</option>
-            </select>
-          </div>
-        </div>
-
         ${
           isUfuk
             ? `
-            <div class="row-inline" style="gap:14px;margin:4px 0 12px">
+            <div class="pref-row">
               <span class="muted-text" style="font-size:0.9333rem">${esc(t("set.ufuk_shape"))}</span>
               <select id="set-shape" class="line-select" style="min-width:128px">
                 <option value="sphere" ${(s.ufuk_shape || "sphere") === "sphere" ? "selected" : ""}>${esc(tOr("set.us.sphere", "Sphere"))}</option>
@@ -964,62 +1168,81 @@ function renderSettings(ws) {
                 <option value="wave" ${s.ufuk_shape === "wave" ? "selected" : ""}>${esc(tOr("set.us.wave", "Wave"))}</option>
               </select>
             </div>
-            <div class="v3-toggle-stack">
               ${toggleRowHtml("sw-glassbox", t("set.glass_box"), Boolean(s.glass_box))}
-              <div class="row-inline" style="gap:16px;flex-wrap:wrap">
-                ${toggleRowHtml("sw-viz", tOr("set.visualizer", "Music visualizer").split(/[（(]/)[0].trim(), s.visualizer !== false)}
-                <div class="morph-speed-ctrl ${s.visualizer !== false ? "" : "is-dim"}" id="viz-sens-wrap" title="${esc(tOr("set.viz_sens", "Visualizer sensitivity"))}">
-                  <input type="range" id="set-vizs" class="range-slider" aria-label="${esc(tOr("set.viz_sens", "Visualizer sensitivity"))}" min="0" max="100" value="${s.viz_sensitivity ?? 70}" ${s.visualizer !== false ? "" : "disabled"} style="width:118px" />
-                  <span class="muted-text mono" id="set-vizv" style="font-size:0.8741rem;min-width:36px">${s.viz_sensitivity ?? 70}%</span>
-                </div>
-              </div>
-            </div>`
-            : ""
-        }
-
-        <div class="v3-toggle-stack" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--side-line)">
+            ` : ""}
+        <h2 class="section-title">${esc(t("set.font"))}</h2>
+          <div class="pref-row">
+            <label class="field-label" for="set-font">${esc(tOr("set.font", "Font"))}</label>
+            <select id="set-font" class="line-select">
+              <option value="auto" ${(s.font_family || "auto") === "auto" ? "selected" : ""}>${esc(tOr("set.font_auto", "Automatic ({name})", { name: "Montserrat" }))}</option>
+              <option value="segoe" ${s.font_family === "segoe" ? "selected" : ""}>Segoe UI</option>
+              <option value="system" ${s.font_family === "system" ? "selected" : ""}>${esc(tOr("set.font_sys", "System default"))}</option>
+            </select>
+          </div>
+          <div class="pref-row">
+            <span class="field-label">${esc(tOr("set.font_size", "Text size"))}</span>
+            <div class="segmented" data-seg-key="set-fsz" style="margin-bottom:0">
+              ${[[9, tOr("set.size.s", "Small")], [10, tOr("set.size.m", "Normal")], [11, tOr("set.size.l", "Large")], [12, tOr("set.size.xl", "Extra large")]].map(([pt, lbl]) => `
+                <button type="button" class="seg-btn" data-fsz="${pt}" aria-pressed="${fontSz === pt}">${esc(lbl)}</button>`).join("")}
+            </div>
+          </div>
+        </section>
+        <section class="pref-panel" id="prefs-effects" role="tabpanel" aria-labelledby="tab-effects">
+        <h2 class="section-title">${esc(t("set.motion"))}</h2>
           ${toggleRowHtml("sw-calm", t("set.calm"), Boolean(s.calm))}
           ${toggleRowHtml("sw-anim", t("set.animations"), s.animations !== false)}
-          <div class="row-inline" style="gap:16px;flex-wrap:wrap">
+          <div class="pref-row">
+            <label class="field-label" for="set-smooth">${esc(tOr("set.smooth", "Smoothness"))}</label>
+            <select id="set-smooth" class="line-select">
+              <option value="quality" ${(s.smoothness || "quality") === "quality" ? "selected" : ""}>${esc(tOr("set.sm.quality", "Quality (60 fps)"))}</option>
+              <option value="native" ${s.smoothness === "native" ? "selected" : ""}>${esc(tOr("set.sm.natural", "Natural (native rate)"))}</option>
+              <option value="eco" ${s.smoothness === "eco" ? "selected" : ""}>${esc(tOr("set.sm.eco", "Ultra performance"))}</option>
+            </select>
+          </div>
             ${toggleRowHtml("sw-morph", tOr("set.morph", "Morph between pages"), s.morph !== false)}
-            <div class="morph-speed-ctrl ${morphOn ? "" : "is-dim"}" id="morph-speed-wrap" title="${esc(tOr("set.morph_speed", "Morph duration"))} (300–1500 ms)">
+            <div class="pref-row morph-speed-ctrl ${morphOn ? "" : "is-dim"}" id="morph-speed-wrap" title="${esc(tOr("set.morph_speed", "Morph duration"))} (300–1500 ms)">
               <span class="muted-text" style="font-size:0.8889rem">${esc(tOr("set.morph_speed", "Speed"))}</span>
               <input type="range" id="set-morphms" class="range-slider" aria-label="${esc(tOr("set.morph_speed", "Morph duration"))}" min="300" max="1500" step="20" value="${morphMs}" ${morphOn ? "" : "disabled"} style="width:118px" />
               <span class="muted-text mono" id="set-morphv" style="font-size:0.8741rem;min-width:52px">${morphMs} ms</span>
             </div>
-          </div>
-          <div class="row-inline" style="gap:14px">
-            ${toggleRowHtml("sw-snd", tOr("set.ui_sounds", "Interface sounds"), s.ui_sounds !== false)}
-            <select id="set-sstyle" class="line-select" aria-label="${esc(tOr("set.ui_sounds", "Interface sounds"))}" style="min-width:96px">
-              <option value="new" ${(s.sound_style || "new") === "new" ? "selected" : ""}>${esc(tOr("set.snd.new", "Cinematic"))}</option>
-              <option value="classic" ${s.sound_style === "classic" ? "selected" : ""}>${esc(tOr("set.snd.classic", "Classic"))}</option>
+        <h2 class="section-title">${esc(t("set.visual_effects"))}</h2>
+          <div class="pref-row">
+            <label class="field-label" for="set-pstyle">${esc(t("set.bg_effect"))}</label>
+            <select id="set-pstyle" class="line-select">
+              ${pStyles.map(([k, lbl]) => `<option value="${k}" ${curP === k ? "selected" : ""}>${esc(lbl)}</option>`).join("")}
             </select>
-            <input type="range" id="set-svol" class="range-slider" aria-label="${esc(tOr("set.ui_sounds", "Interface sounds"))}" min="0" max="40" value="${s.ui_volume ?? 8}" style="width:92px" />
           </div>
-          ${toggleRowHtml("sw-notify", tOr("set.system_notify", "Show a desktop notification when a job finishes in the background"), s.system_notify !== false)}
-        </div>
-      </div>
-
-      <div class="card">
+          <div class="pref-row">
+            <label for="set-active-bar">${esc(tOr("set.immersive_active_bar", "Immersive Active Bar"))}</label>
+            <select id="set-active-bar" class="line-select" aria-label="Immersive Active Bar">
+              ${[["glass","Liquid Glass Focus"],["silk","Silk Transition"],["strands","Light Strands"],["off",tOr("set.ps.none","Off")]]
+                .map(([id,name]) => `<option value="${id}" ${activeBarStyle(s) === id ? "selected" : ""}>${esc(name)}</option>`).join("")}
+            </select>
+          </div>
+          ${toggleRowHtml("sw-halftone", tOr("set.moon_halftone", "Halftone during processing"), s.moon_halftone !== false)}
+          ${isUfuk ? `
+                ${toggleRowHtml("sw-viz", tOr("set.visualizer", "Music visualizer").split(/[（(]/)[0].trim(), s.visualizer !== false)}
+                <div class="pref-row morph-speed-ctrl ${s.visualizer !== false ? "" : "is-dim"}" id="viz-sens-wrap" title="${esc(tOr("set.viz_sens", "Visualizer sensitivity"))}">
+                  <label for="set-vizs">${esc(t("set.viz_sens"))}</label>
+                  <input type="range" id="set-vizs" class="range-slider" aria-label="${esc(tOr("set.viz_sens", "Visualizer sensitivity"))}" min="0" max="100" value="${s.viz_sensitivity ?? 70}" ${s.visualizer !== false ? "" : "disabled"} style="width:118px" />
+                  <span class="muted-text mono" id="set-vizv" style="font-size:0.8741rem;min-width:36px">${s.viz_sensitivity ?? 70}%</span>
+                </div>
+          ` : ""}
+        </section>
+        <section class="pref-panel" id="prefs-files" role="tabpanel" aria-labelledby="tab-files">
         <h2 class="section-title">${esc(t("set.output"))}</h2>
         <div class="row-inline" style="justify-content:space-between;margin-bottom:14px">
           <div>
             <div class="mono" style="font-size:0.9481rem">${esc(curOut)}</div>
-            <div class="muted-text" style="font-size:0.8889rem">${esc(t("set.output_now", { path: curOut }))}</div>
           </div>
           <div class="row-inline">
             <button type="button" class="btn-outline" id="btn-pick-out">${esc(t("drop.pick_folder"))}</button>
             ${s.output_dir ? `<button type="button" class="btn-ghost" id="btn-reset-out">${esc(t("common.clear"))}</button>` : ""}
           </div>
         </div>
-        <div class="v3-toggle-stack">
           ${toggleRowHtml("sw-openafter", tOr("set.open_after", "Show the file in its folder when a task finishes"), Boolean(s.open_folder_after))}
-          ${toggleRowHtml("sw-tray", tOr("set.tray", "Keep running in the tray when the window is closed"), Boolean(s.close_to_tray))}
-          ${toggleRowHtml("sw-autostart", tOr("set.autostart", "Start with the computer, quietly in the tray"), Boolean(s.autostart))}
-        </div>
-      </div>
-
-      <div class="card">
+        </section>
+        <section class="pref-panel" id="prefs-system" role="tabpanel" aria-labelledby="tab-system">
         <h2 class="section-title">${esc(t("set.ffmpeg"))}</h2>
         ${
           !ff
@@ -1036,40 +1259,40 @@ function renderSettings(ws) {
           <button type="button" class="btn-ghost" id="btn-recheck-ff">${esc(tOr("set.recheck", "Re-check"))}</button>
           ${ff?.found ? `<button type="button" class="btn-ghost" id="btn-ff-url" style="font-size:0.86rem">${esc(tOr("set.ff_github", "FFmpeg 8.0.1 (GitHub)"))}</button>` : ""}
         </div>
-      </div>
-
-      <div class="card">
-        <h2 class="section-title" style="margin-bottom:8px">${esc(tOr("set.oss_title", "Open source · GPL-3.0"))}</h2>
-        <p class="muted-text" style="margin:0 0 4px">${esc(tOr("set.oss_desc1", "Amara Suite is completely free and open source. Every tool is unlimited."))}</p>
-        <p class="muted-text" style="margin:0 0 14px">${esc(tOr("set.oss_desc2", "If you find it useful, you can support the project with an optional donation or star it on GitHub."))}</p>
-        <div class="row-inline" style="gap:14px;margin-bottom:14px;flex-wrap:wrap">
-          <button type="button" class="btn-outline" id="btn-check-upd">${iconSpan("refresh-cw", "sm")}<span>${esc(updateState.checking ? t("upd.checking") : t("upd.check"))}</span></button>
-          <button type="button" class="btn-outline" id="set-donate">${iconSpan("heart", "sm")}<span>${esc(tOr("set.donate", "Support / Donate"))}</span></button>
-          <button type="button" class="btn-ghost" id="set-gh">${iconSpan("external-link", "sm")}<span>GitHub</span></button>
-        </div>
-        <div class="v3-toggle-stack" style="margin-bottom:12px">
-          ${toggleRowHtml("sw-autoupd", tOr("set.auto_update", "Check for updates automatically"), s.auto_update !== false)}
-        </div>
-        ${updateState.statusMsg ? `<p class="muted-text" id="upd-set-status" style="margin:0 0 10px;font-size:0.8889rem">${esc(updateState.statusMsg)}</p>` : ""}
-        <p class="muted-text" style="margin:0;padding-top:12px;border-top:1px solid var(--side-line);font-size:0.8889rem">
-          Amara Suite <span class="mono">v${esc(state.version)}</span> · Rust + Tauri 2 ·
-          ${PAGES.length}/${PAGES.length} · <span class="mono">${state.bootMs} ms</span>
-        </p>
+        <h2 class="section-title">${esc(t("set.system"))}</h2>
         <p class="muted-text mono" style="margin:4px 0 0;font-size:0.8519rem">${esc(state.dataDir)} (settings_v4.json)</p>
-      </div>
-
-      <div class="set-hw-foot" id="set-hw-foot" aria-label="System telemetry">
-        <span class="hw-dot" id="set-hw-dot"></span>
-        <span id="set-hw-txt">CPU · RAM</span>
+          <div class="pref-hardware" id="set-hw-foot"><span id="set-hw-txt"></span></div>
+        </section>
+        <section class="pref-panel" id="prefs-about" role="tabpanel" aria-labelledby="tab-about">
+          <div class="pref-version">
+            <h2>Amara Suite <span>v${esc(state.version)}</span></h2>
+          <button type="button" class="btn-outline" id="btn-check-upd">${iconSpan("refresh-cw", "sm")}<span>${esc(updateState.checking ? t("upd.checking") : t("upd.check"))}</span></button>
+          </div>
+          ${toggleRowHtml("sw-autoupd", tOr("set.auto_update", "Check for updates automatically"), s.auto_update !== false)}
+        ${updateState.statusMsg ? `<p class="muted-text" id="upd-set-status" style="margin:0 0 10px;font-size:0.8889rem">${esc(updateState.statusMsg)}</p>` : ""}
+        <h2 class="section-title">${esc(t("set.licenses"))}</h2>
+        <p class="muted-text" style="margin:0 0 4px">${esc(tOr("set.oss_desc1", "Amara Suite is completely free and open source. Every tool is unlimited."))}</p>
+          <div class="pref-links">
+            <button type="button" id="set-license">GNU GPL v3${iconSpan("external-link", "xs")}</button>
+            <button type="button" id="set-notices">${esc(t("set.third_party"))}${iconSpan("external-link", "xs")}</button>
+            <button type="button" id="set-gh">GitHub${iconSpan("external-link", "xs")}</button>
+          </div>
+          <div class="pref-community">
+            <button type="button" id="set-donate">${iconSpan("heart","sm")}${esc(t("set.support"))}${iconSpan("external-link","xs")}</button>
+            <button type="button" id="set-report">${iconSpan("circle-alert","sm")}${esc(t("set.report_now"))}${iconSpan("external-link","xs")}</button>
+          </div>
+        </section>
       </div>
     </div>
   `;
 
-  if (lastHwSnapshot) renderSettingsHw(lastHwSnapshot);
-  pollSettingsHw();
-
+  bindSettingsTabs(ws);
+  const repo = "https://github.com/AmarA032/Amara-Suite";
+  document.getElementById("set-license").onclick = () => openExternal(repo + "/blob/main/LICENSE");
+  document.getElementById("set-notices").onclick = () => openExternal(repo + "/blob/main/licenses/THIRD_PARTY_NOTICES.txt");
+  document.getElementById("set-report").onclick = () => openExternal(repo + "/issues/new");
   document.getElementById("set-donate")?.addEventListener("click", () => openExternal("https://buymeacoffee.com/Amara032"));
-  document.getElementById("set-gh")?.addEventListener("click", () => openExternal("https://github.com/AmarA032/Amara-Suite"));
+  document.getElementById("set-gh")?.addEventListener("click", () => openExternal(repo));
   document.getElementById("btn-check-upd")?.addEventListener("click", () => { sounds.click(); checkForUpdates(true); });
   document.getElementById("sw-autoupd")?.addEventListener("click", () => { const next = s.auto_update === false; sounds.toggle(next); patchSettings({ auto_update: next }); });
   document.getElementById("set-lang")?.addEventListener("change", (e) => patchSettings({ language: e.target.value }));
@@ -1100,6 +1323,16 @@ function renderSettings(ws) {
   document.getElementById("set-vizs")?.addEventListener("change", (e) => patchSettings({ viz_sensitivity: Number(e.target.value) }));
   document.getElementById("sw-calm")?.addEventListener("click", () => { sounds.toggle(!s.calm); patchSettings({ calm: !s.calm }); });
   document.getElementById("sw-anim")?.addEventListener("click", () => { const next = s.animations === false; sounds.toggle(next); patchSettings({ animations: next }); });
+  document.getElementById("set-active-bar")?.addEventListener("change", (e) => {
+    const style = e.target.value;
+    sounds.click();
+    patchSettings({ immersive_active_bar: style !== "off", active_bar_style: style });
+  });
+  document.getElementById("sw-halftone")?.addEventListener("click", () => {
+    const next = s.moon_halftone === false;
+    sounds.toggle(next);
+    patchSettings({ moon_halftone: next });
+  });
   document.getElementById("sw-morph")?.addEventListener("click", () => { const next = s.morph === false; sounds.toggle(next); patchSettings({ morph: next }); });
   document.getElementById("set-morphms")?.addEventListener("input", (e) => {
     const v = Math.max(300, Math.min(1500, Number(e.target.value) || 540));
@@ -1148,7 +1381,28 @@ function renderSettings(ws) {
   });
 }
 
+function alignPanelCorner(ws) {
+  const wrap = ws.querySelector(".page-wrap");
+  const panel = wrap?.firstElementChild;
+  if (!panel?.matches(".glass-stage, .drop-zone.is-glass-drop, .card")) return;
+  // Use layout widths so a running Morph transform cannot skew the inset.
+  const style = getComputedStyle(ws);
+  const gutter = parseFloat(style.paddingInlineStart);
+  const frame = parseFloat(style.borderStartStartRadius);
+  const normal = parseFloat(getComputedStyle(panel).borderEndStartRadius);
+  const gap = (ws.clientWidth - wrap.offsetWidth) / 2;
+  // Stay concentric near the rail. Ease both the extra inset and the arc
+  // back to their ordinary values as the centred panel moves away.
+  const extra = Math.max(0, gap - gutter);
+  const t = Math.min(1, Math.max(0, extra - 8) / 48);
+  const weight = 1 - t * t * (3 - 2 * t);
+  const radius = normal + Math.max(0, frame - gap - 1 - normal) * weight;
+  wrap.style.setProperty("--corner-offset", extra * weight + "px");
+  panel.style.borderStartStartRadius = weight ? radius + "px" : "";
+}
+
 function renderPage(isNavigation = false) {
+  if (saving()) return;
   closeAllSelectMenus(false);
   const ws = document.getElementById("workspace");
   // On in-page updates, preserve scroll offset and open `<details>` boxes (prevents blink + jump-to-top!)
@@ -1158,41 +1412,68 @@ function renderPage(isNavigation = false) {
     wsScrollbar?.cancel?.();
     ws.querySelectorAll("details[id][open]").forEach((d) => openDetailsIds.add(d.id));
   }
+  const reqChunk = PAGE_TO_CHUNK[state.activePage];
+  if (reqChunk && !loadedChunks[reqChunk]) {
+    const targetPage = state.activePage;
+    ensureChunk(reqChunk).then(() => {
+      if (state.activePage === targetPage) renderPage(isNavigation);
+    });
+    return;
+  }
+  // Keep WebGL2 glass slabs warm in pool BEFORE innerHTML replaces the workspace DOM (zero shader recompile!)
+  // Remove the previous preset IDs before binding a freshly rendered page.
+  const head = document.getElementById("studio-head");
+  const previousMotion = captureMotion(ws, state.activePage);
+  head.replaceChildren();
+  releaseGlassDropZones(ws);
+  const mMedia = loadedChunks.media;
+  const mImg = loadedChunks.image_tools;
+  const mPro = loadedChunks.pro_tools;
+  const mAi = loadedChunks.ai;
+  const mTools = loadedChunks.tools;
+  const mFun = loadedChunks.fun;
   switch (state.activePage) {
     case "home": renderHome(ws); break;
-    case "download": renderDownload(ws); break;
-    case "compress": renderCompress(ws); break;
-    case "convert": renderConvert(ws); break;
-    case "cut": renderCut(ws); break;
-    case "speed": renderSpeed(ws); break;
-    case "vertical": renderVertical(ws); break;
-    case "gif": renderGif(ws); break;
-    case "normalize": renderNormalize(ws); break;
-    case "images": renderImages(ws); break;
-    case "lut": renderLut(ws); break;
-    case "exif": renderExif(ws); break;
-    case "qr": renderQr(ws); break;
-    case "dedupe": renderDedupe(ws); break;
-    case "enhance": renderEnhance(ws); break;
-    case "subtitles": renderSubtitles(ws); break;
-    case "interpolate": renderInterpolate(ws); break;
-    case "upscale": renderUpscale(ws); break;
-    case "vocals": renderVocals(ws); break;
-    case "bgremove": renderBgRemove(ws); break;
-    case "erase": renderErase(ws); break;
-    case "clicker": renderClicker(ws); break;
-    case "pomodoro": renderPomodoro(ws); break;
-    case "calculator": renderCalculator(ws); break;
-    case "drive": renderDrive(ws); break;
-    case "love": renderLove(ws); break;
-    case "coin": renderCoin(ws); break;
-    case "random": renderRandom(ws); break;
-    case "wheel": renderWheel(ws); break;
-    case "mines": renderMines(ws); break;
-    case "snake": renderSnake(ws); break;
+    case "download": mMedia.renderDownload(ws); break;
+    case "compress": mMedia.renderCompress(ws); break;
+    case "convert": mMedia.renderConvert(ws); break;
+    case "cut": mMedia.renderCut(ws); break;
+    case "speed": mMedia.renderSpeed(ws); break;
+    case "vertical": mMedia.renderVertical(ws); break;
+    case "gif": mMedia.renderGif(ws); break;
+    case "normalize": mMedia.renderNormalize(ws); break;
+    case "images": mImg.renderImages(ws); break;
+    case "lut": mPro.renderLut(ws); break;
+    case "exif": mPro.renderExif(ws); break;
+    case "qr": mImg.renderQr(ws); break;
+    case "dedupe": mPro.renderDedupe(ws); break;
+    case "enhance": mAi.renderEnhance(ws); break;
+    case "subtitles": mAi.renderSubtitles(ws); break;
+    case "interpolate": mAi.renderInterpolate(ws); break;
+    case "upscale": mAi.renderUpscale(ws); break;
+    case "vocals": mAi.renderVocals(ws); break;
+    case "bgremove": mAi.renderBgRemove(ws); break;
+    case "erase": mAi.renderErase(ws); break;
+    case "clicker": mTools.renderClicker(ws); break;
+    case "pomodoro": mTools.renderPomodoro(ws); break;
+    case "calculator": mTools.renderCalculator(ws); break;
+    case "drive": mTools.renderDrive(ws); break;
+    case "love": mFun.renderLove(ws); break;
+    case "coin": mFun.renderCoin(ws); break;
+    case "random": mFun.renderRandom(ws); break;
+    case "wheel": mFun.renderWheel(ws); break;
+    case "mines": mFun.renderMines(ws); break;
+    case "snake": mFun.renderSnake(ws); break;
     case "settings": renderSettings(ws); break;
     default: renderHome(ws); break;
   }
+
+  // Keep the original nodes and their handlers while only the tool body scrolls.
+  const heading = ws.querySelector(".page-header, .home-greeting");
+  if (heading) head.append(heading);
+  hooks.syncPower();
+  jobOverlay.sync();
+  alignPanelCorner(ws);
 
   // Skip page-entry fade/slide animation on in-page re-renders so clicking controls never flashes/reloads
   const wrap = ws.querySelector(".page-wrap");
@@ -1212,6 +1493,9 @@ function renderPage(isNavigation = false) {
   upgradeNumberInputs(ws);
   upgradeSmoothDetails(ws);
   syncAllRanges(ws);
+  syncSegmentedBars(ws);
+  restoreMotion(ws, previousMotion, state.jobs[state.activePage]?.result);
+  snow.layout(state.activePage);
 
   // Restore exact scroll position synchronously (before browser paints) & re-clamp after layout
   if (!isNavigation && savedScroll > 0) {
@@ -1226,7 +1510,6 @@ function renderPage(isNavigation = false) {
       ws.scrollTop = Math.min(savedScroll, Math.max(0, ws.scrollHeight - ws.clientHeight));
       wsScrollbar?.resetTop?.();
     }
-    syncSegmentedBars(ws);
     refreshScrollbars();
   });
 }
@@ -1316,24 +1599,27 @@ function bindChrome() {
 
   const ws = document.getElementById("workspace");
   const nav = document.getElementById("side-nav");
-  const side = document.getElementById("sidebar");
-  glowBar = createGlowBarPhysics(document.getElementById("glow-bar-canvas"), side, nav);
   bindGlobalFeel();
   bindFocusRing();
+  const edge = document.querySelector(".edge-softness");
+  new ResizeObserver(([entry]) => {
+    const height = entry.borderBoxSize[0].blockSize;
+    edge.style.setProperty("--cap", height + "px");
+    document.getElementById("studio").style.setProperty("--heading-height", height + "px");
+    document.getElementById("sidebar").style.setProperty("--heading-height", height + "px");
+  }).observe(document.getElementById("studio-head"));
   wsScrollbar = bindSmoothScroll(ws);
   navScrollbar = bindSmoothScroll(nav);
   bindCardRimLight(ws);
 
   document.addEventListener("click", (e) => {
-    if (state.settings.uwu && e.clientX > 0 && e.clientY > 0) spawnUwuBubble(e.clientX, e.clientY);
+    if (!saving() && state.settings.uwu && e.clientX > 0 && e.clientY > 0) spawnUwuBubble(e.clientX, e.clientY);
   });
 
-  nav.addEventListener("scroll", () => glowBar?.follow(), { passive: true });
   ws.addEventListener("scroll", () => ufuk.snapGlass(), { passive: true });
   window.addEventListener("resize", () => {
+    alignPanelCorner(ws);
     requestAnimationFrame(() => {
-      glowBar?.resize();
-      glowBar?.sync(false);
       syncSegmentedBars(ws);
       refreshScrollbars();
     });
@@ -1363,11 +1649,20 @@ function bindChrome() {
       return;
     }
     if (e.key === "Escape" && state.drawerOpen) { setDrawerOpen(false); return; }
+    if (e.key === "Escape") {
+      const menu = document.querySelector("#studio-head .preset-menu:not([hidden])");
+      if (menu) {
+        e.preventDefault();
+        menu.hidden = true;
+        menu.parentElement.querySelector(".preset-btn")?.focus();
+        return;
+      }
+    }
     if (!e.target.closest?.("input, textarea, select")) {
-      if (handleSnakeKey(e.key)) { e.preventDefault(); return; }
-      if (handleCalcKey(e.key)) { e.preventDefault(); return; }
+      if (loadedChunks.fun?.handleSnakeKey?.(e.key)) { e.preventDefault(); return; }
+      if (loadedChunks.tools?.handleCalcKey?.(e.key)) { e.preventDefault(); return; }
       // Cut & Trim Studio shortcuts (1:1 v3 `cut.py`: S, Del, Space, ↑/↓ cuts, ←/→ ±1s/5s, ,/. ±1 frame, Home/End)
-      if (state.activePage === "cut" && state.cut.file) {
+      if (state.activePage === "cut" && state.cut.file && !state.jobs.cut.running) {
         if (e.key.toLowerCase() === "s") { document.getElementById("cut-split")?.click(); e.preventDefault(); return; }
         if (e.key === "Delete") { document.getElementById("cut-toggle")?.click(); e.preventDefault(); return; }
         if (e.key === " ") { document.getElementById("cut-play")?.click(); e.preventDefault(); return; }
@@ -1385,14 +1680,29 @@ function bindChrome() {
 }
 
 /* --------------------------------------------------------------------------
-   Exact v3 Startup Choreography (`main_window.py` _launch / _launch_ufuk /
-   _SceneSkip + `backdrop.py` start_reveal: black -> left-to-right horizon
-   ignition over 2.2s -> UI fades in at 62% over 900ms + WriteLabel draws!)
+   Fast Zero-Hitch Startup Choreography:
+   - Window stays hidden until first real frame is painted on GPU, then fades
+     in natively 0 -> 100% opacity (~185ms Win32 ease-out, zero flash/hitch).
+   - Non-Ufuk themes: no launch curtain — full UI arrives in one crisp breath.
+   - Ufuk theme: sleek 0.60s horizon ignition bar sweep with click/key skip.
    -------------------------------------------------------------------------- */
+let windowRevealSent = false;
+function revealNativeWindow(animate = true, durationMs = 185) {
+  if (windowRevealSent) return;
+  windowRevealSent = true;
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      invoke("cmd_window_ready", { animate, durationMs }).catch(() => {});
+      scheduleBackgroundPreload();
+    });
+  });
+}
+
 function runLaunchSequence() {
   const shell = document.getElementById("shell");
   if (!shell) {
     introPending = false;
+    revealNativeWindow(true, 185);
     return;
   }
   const s = state.settings;
@@ -1408,7 +1718,7 @@ function runLaunchSequence() {
       brand.classList.remove("is-pulse");
       void brand.offsetWidth;
       brand.classList.add("is-pulse");
-      setTimeout(() => brand.classList.remove("is-pulse"), 1600);
+      setTimeout(() => brand.classList.remove("is-pulse"), 1400);
     }
   };
 
@@ -1416,40 +1726,30 @@ function runLaunchSequence() {
     introPending = false;
     ufuk.finishReveal(true);
     shell.classList.remove("is-launching", "is-revealing");
-    glowBar?.sync(false);
+    document.body.dataset.intro = "done";
+    revealNativeWindow(false, 0);
     return;
   }
 
   if (!isUfuk) {
-    // Non-Ufuk themes (including UwU & Porcelain): v3 520ms theme-colored Curtain lift
-    ufuk.finishReveal(true);
-    const curtain = document.createElement("div");
-    curtain.className = "launch-curtain";
-    document.body.appendChild(curtain);
-
+    // Non-Ufuk themes (Moon, Earth, Dark, Light, UwU): zero curtain delay —
+    // UI & space photo are already painted before native 0 -> 100% OS window fade-in!
     introPending = false;
-    shell.style.setProperty("--intro-ms", "520ms");
-    void shell.offsetWidth;
-    requestAnimationFrame(() => {
-      shell.classList.remove("is-launching");
-      shell.classList.add("is-revealing");
-      curtain.classList.add("is-out");
-      celestial.reveal();
-      triggerGreetingAndBrand(true);
-      glowBar?.sync(false);
+    ufuk.finishReveal(true);
+    shell.classList.remove("is-launching", "is-revealing");
+    celestial.reveal(true);
+    document.body.dataset.intro = "done";
+    celestial.waitReady(120).finally(() => {
+      revealNativeWindow(true, 190);
+      requestAnimationFrame(() => triggerGreetingAndBrand(true));
     });
-    setTimeout(() => {
-      curtain.remove();
-      shell.classList.remove("is-revealing");
-      shell.style.removeProperty("--intro-ms");
-    }, 600);
     return;
   }
 
-  // Ufuk (Horizon) opening scene: pure black -> horizon burns left-to-right -> UI rises at 62%
+  // Ufuk (Horizon) opening scene: fast 0.60s left-to-right horizon bar sweep -> crisp UI rise
   let shown = false;
   let eatingClick = false;
-  let fadeMs = 900;
+  let fadeMs = 280;
   let safetyTimer = 0;
 
   const onPointerDown = (e) => {
@@ -1500,18 +1800,17 @@ function runLaunchSequence() {
     shell.classList.remove("is-launching");
     shell.classList.add("is-revealing");
     triggerGreetingAndBrand(true);
-    requestAnimationFrame(() => glowBar?.sync(false));
 
     setTimeout(() => {
       shell.classList.remove("is-revealing");
       shell.style.removeProperty("--intro-ms");
       document.body.dataset.intro = "done";
-    }, ms + 60);
+    }, ms + 50);
   };
 
   const skip = () => {
     if (shown) return;
-    fadeMs = 260;
+    fadeMs = 160;
     ufuk.finishReveal(false);
     showUi();
   };
@@ -1522,17 +1821,27 @@ function runLaunchSequence() {
   window.addEventListener("click", swallowRelease, true);
   window.addEventListener("keydown", onKeyDown, true);
 
-  const dur = s.calm ? 1.15 : 2.2;
-  ufuk.startReveal({ onRevealed: showUi, duration: dur, threshold: 0.62 });
+  const dur = s.calm ? 0.42 : 0.60;
+  ufuk.startReveal({ onRevealed: showUi, duration: dur, threshold: 0.52 });
+  revealNativeWindow(true, 160);
   safetyTimer = setTimeout(() => {
     ufuk.finishReveal(false);
     showUi();
-  }, 5200);
+  }, 1800);
 }
 
 async function boot() {
   bindChrome();
+  let receivedWindowEvent = false;
+  await listen("effects-paused", (paused) => {
+    receivedWindowEvent = true;
+    nativePaused = Boolean(paused);
+    syncEffectVisibility();
+  });
   const b = await invoke("get_bootstrap");
+  if (!receivedWindowEvent) nativePaused = Boolean(b.effects_paused);
+  pauseEffects(nativePaused || document.hidden);
+  state.platform = b.platform;
   state.version = b.version;
   state.bootMs = b.boot_ms;
   state.dataDir = b.data_dir;
@@ -1554,78 +1863,103 @@ async function boot() {
     }
   }
 
+  // Load ONLY the active startup page's chunk before first paint (Home needs 0 extra chunks!)
+  await ensureChunkForPage(state.activePage);
+
   applyLocale();
   applyTheme();
-  syncSidebarState(false);
+  syncSidebarState();
   renderPage(false);
   runLaunchSequence();
 
-  if (Array.isArray(b.initial_files) && b.initial_files.length) {
-    handleDroppedPaths(b.initial_files);
+  async function openAtHome(paths) {
+    if (!paths?.length) return;
+    restorePower();
+    await navigate("home");
+    await handleDroppedPaths(paths);
   }
-  await listen("open-files", (paths) => {
-    if (Array.isArray(paths) && paths.length) handleDroppedPaths(paths);
-  });
-  await listen("already-open", () => {
-    showToast(tOr("app.already_open", "Amara Suite is already running."));
-  });
+  const drainFiles = async () => openAtHome(await invoke("take_open_files"));
 
-  // Route live Rust job-progress & job-log events to owning slot + Task Drawer + Windows taskbar
   let lastTaskbarTs = 0;
-  await listen("job-progress", (p) => {
-    for (const [toolId, slot] of Object.entries(state.jobs)) {
-      if (!slot.running || slot.jobId !== p.job_id) continue;
-      slot.pct = p.pct;
-      slot.statusText = `${p.pass > 1 ? `Pass ${p.pass} · ` : ""}${p.pct.toFixed(0)}%${p.speed ? ` · ${p.speed}` : ""}${p.fps ? ` · ${p.fps}` : ""}`;
-      slot.etaText = p.eta_sec != null && p.eta_sec > 0.5 ? t("job.eta", { t: fmtDur(p.eta_sec) }) : "";
-      const fill = document.getElementById(`pfill-${toolId}`);
-      const st = document.getElementById(`pstatus-${toolId}`);
-      const eta = document.getElementById(`peta-${toolId}`);
-      if (fill) fill.style.width = `${slot.pct.toFixed(1)}%`;
-      if (st) st.textContent = slot.statusText;
-      if (eta) eta.textContent = slot.etaText;
-      const tk = state.tasks.find((x) => x.jobId === p.job_id);
-      if (tk) { tk.pct = p.pct; if (state.drawerOpen) renderTaskDrawer(); }
-      const now = performance.now();
-      if (now - lastTaskbarTs >= 300) { lastTaskbarTs = now; updateTaskIndicator(); }
-    }
-  });
+  await Promise.all([
+    listen("mini-restored", restorePower),
+    listen("mini-cancel-countdown", () => {
+      if (wdCountdownTimer) cancelWhenDoneCountdown();
+    }),
+    listen("files-ready", drainFiles),
+    listen("already-open", () => {
+      showToast(tOr("app.already_open", "Amara Suite is already running."));
+    }),
+    // Route live Rust job-progress & job-log events to owning slot + Task Drawer + Windows taskbar
+    listen("job-progress", (p) => {
+      for (const [toolId, slot] of Object.entries(state.jobs)) {
+        if (!slot.running || slot.jobId !== p.job_id) continue;
+        slot.pct = p.pct;
+        slot.statusText = `${p.pass > 1 ? `Pass ${p.pass} · ` : ""}${p.pct.toFixed(0)}%${p.speed ? ` · ${p.speed}` : ""}${p.fps ? ` · ${p.fps}` : ""}`;
+        slot.etaText = p.eta_sec != null && p.eta_sec > 0.5 ? t("job.eta", { t: fmtDur(p.eta_sec) }) : "";
+        const task = state.tasks.find(x => x.jobId === p.job_id);
+        if (task) task.pct = p.pct;
+        if (saving()) { updateCounter(slot); break; }
+        jobOverlay.progress(slot);
+        const fill = document.getElementById(`pfill-${toolId}`);
+        const st = document.getElementById(`pstatus-${toolId}`);
+        const eta = document.getElementById(`peta-${toolId}`);
+        if (fill) fill.style.width = `${slot.pct.toFixed(1)}%`;
+        const progress = st && state.settings.moon_halftone === false && /^(.*?)(\d+%)(.*)$/s.exec(slot.statusText);
+        if (progress) {
+          let percent = st.querySelector(".cv-percent");
+          if (!percent) {
+            percent = document.createElement("span");
+            percent.className = "cv-percent";
+            st.replaceChildren(document.createTextNode(""), percent, document.createTextNode(""));
+          }
+          const [, prefix, value, suffix] = progress;
+          st.firstChild.data = prefix;
+          st.lastChild.data = suffix;
+          rollNumber(percent, value);
+        } else if (st) st.textContent = slot.statusText;
+        if (eta) eta.textContent = slot.etaText;
 
-  await listen("job-log", (ev) => {
-    for (const [toolId, slot] of Object.entries(state.jobs)) {
-      if (slot.jobId !== ev.job_id) continue;
-      appendJobLog(toolId, ev.line);
-    }
-  });
-
-  await listen("clicker-state", (cs) => {
-    const prev = state.clicker.running;
-    state.clicker.running = Boolean(cs.running);
-    state.clicker.count = Number(cs.count || 0);
-    state.clicker.countdown = Number(cs.countdown || 0);
-    if (prev !== state.clicker.running) {
-      sounds.toggle(state.clicker.running);
-      if (state.activePage === "clicker") renderPage(false);
-    } else {
-      const big = document.getElementById("clk-big");
-      if (big) big.textContent = state.clicker.countdown > 0 ? String(state.clicker.countdown) : state.clicker.count.toLocaleString();
-      const el = document.getElementById("clk-status");
-      if (el) {
-        const hk = (state.clicker.hotkey || "f6").toUpperCase();
-        el.textContent = state.clicker.countdown > 0
-          ? `Starting in ${state.clicker.countdown}…`
-          : `Running · press ${hk} to stop`;
+        const now = performance.now();
+        if (now - lastTaskbarTs >= 300) { lastTaskbarTs = now; updateTaskIndicator(); }
       }
-    }
-  });
-
-  // Live system audio loopback stream (Windows WASAPI via Rust `audio_tap.rs`)
-  await listen("audio-viz", (frame) => {
-    ufuk.pushSystemAudio(frame);
-  });
-
-  // Live signed auto-updater progress & UI triggers
-  await listen("update-progress", (p) => renderUpdateProgress(p));
+    }),
+    listen("job-log", (ev) => {
+      for (const [toolId, slot] of Object.entries(state.jobs)) {
+        if (slot.jobId !== ev.job_id) continue;
+        appendJobLog(toolId, ev.line);
+      }
+    }),
+    listen("clicker-state", (cs) => {
+      const prev = state.clicker.running;
+      state.clicker.running = Boolean(cs.running);
+      state.clicker.count = Number(cs.count || 0);
+      state.clicker.countdown = Number(cs.countdown || 0);
+      if (prev !== state.clicker.running) {
+        scheduleTrayIdle();
+        sounds.toggle(state.clicker.running);
+        if (state.activePage === "clicker") renderPage(false);
+      } else {
+        const big = document.getElementById("clk-big");
+        if (big) big.textContent = state.clicker.countdown > 0 ? String(state.clicker.countdown) : state.clicker.count.toLocaleString();
+        const el = document.getElementById("clk-status");
+        if (el) {
+          const hk = (state.clicker.hotkey || "f6").toUpperCase();
+          el.textContent = state.clicker.countdown > 0
+            ? `Starting in ${state.clicker.countdown}…`
+            : `Running · press ${hk} to stop`;
+        }
+      }
+    }),
+    // Live system audio loopback stream (Windows WASAPI via Rust `audio_tap.rs`)
+    listen("audio-viz", (frame) => {
+      ufuk.pushSystemAudio(frame);
+    }),
+    // Live signed auto-updater progress & UI triggers
+    listen("update-progress", (p) => renderUpdateProgress(p)),
+  ]);
+  await openAtHome(b.initial_files);
+  if (isTauri()) await drainFiles();
   document.getElementById("update-pill")?.addEventListener("click", () => {
     sounds.click();
     openUpdateModal();
@@ -1649,14 +1983,11 @@ async function boot() {
       setTimeout(() => checkForUpdates(false), 3500);
     }
   }
-  document.addEventListener("visibilitychange", () => {
-    syncAudioTap();
-    if (!document.hidden && state.activePage === "settings") pollSettingsHw();
-  });
-  syncAudioTap();
+  document.addEventListener("visibilitychange", syncEffectVisibility);
+  syncEffectVisibility();
 
   // Zero-spawn hardware telemetry poller (only queries NVML + Win32 while Settings page is open)
-  setInterval(pollSettingsHw, 1600);
+
 
   // Native OS Drag-and-Drop -> drives liquid glass Droplet (`u_drop`) + pulsing window edge DragGlow!
   await winApi.onDragDrop((payload) => {
@@ -1793,6 +2124,7 @@ async function runSelectedUpdate() {
 }
 
 async function checkForUpdates(manual = false) {
+  if (!manual && state.settings.auto_update === false) return;
   if (updateState.checking) return;
   updateState.checking = true;
   if (manual && state.activePage === "settings") renderPage(false);

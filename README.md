@@ -45,7 +45,7 @@ I got tired of keeping 7 or 8 separate tools installed just to get everyday vide
 | **Vertical Video (9:16)** | Convert landscape clips for Shorts, Reels, and TikTok with smart subject tracking, scene-cut detection, manual framing, or blurred fit. |
 | **GIF Studio** | Looping preview, frame range handles, quick duration presets, Discord fit, and output size estimate. |
 | **FPS Booster (AI)** | Smooth 60 fps / 120 fps frame interpolation via `rife-ncnn-vulkan` (Vulkan GPU + streaming encode while frames generate, or FFmpeg CPU fallback). |
-| **AI Upscaler** | Real-ESRGAN up to 4x for photos and videos (`SRVGGNetCompact` and `RRDBNet` for general video, photo, and anime) with live before/after comparison. |
+| **AI Upscaler** | Real-ESRGAN and SPAN for photos and videos with before/after comparison. Select a multiplier or a target short side (1080p, 1440p, 4K). Fast mode hands the model a smaller picture (1080p for 1440p to 4K) and uses NVENC when supported. |
 | **AI Subtitles** | Offline speech-to-text via `whisper.cpp`, SRT/VTT/TXT or burned-in output, plus animated word-by-word Shorts-style captions with live preview. |
 
 ### Audio (3)
@@ -79,7 +79,7 @@ I got tired of keeping 7 or 8 separate tools installed just to get everyday vide
 </div>
 
 * **Pure Rust + Tauri 2 Core:** Rewritten from scratch with zero Python runtime bundled. Native multithreaded image/DSP/hashing/EXIF/LUT pipelines using `rayon`, `fast_image_resize`, `symphonia`, `ebur128`, `blake3`, and `img-parts`.
-* **No 2.5 GB PyTorch Install:** Real-ESRGAN `.pth` weights are parsed safely in pure Rust and converted to ONNX graphs in memory (`v4/src-tauri/src/onnx_upscale.rs`), then run through dynamically loaded **ONNX Runtime** (DirectML on Windows, CUDA/CPU on Linux).
+* **No 2.5 GB PyTorch Install:** Real-ESRGAN and SPAN `.pth` weights are parsed safely in pure Rust and converted to ONNX graphs in memory (`v4/src-tauri/src/onnx_upscale.rs`), then run through dynamically loaded **ONNX Runtime** (DirectML on Windows, CUDA/CPU on Linux).
 * **Nothing Downloads Behind Your Back:** FFmpeg, `yt-dlp`, Deno, RIFE, `whisper.cpp`, ONNX Runtime, and AI models only download when you need a tool and explicitly click confirm in the prompt showing exact or estimated size and destination folder. Large archives use HTTP Range requests to extract only the files needed, and downloads are verified with SHA-256.
 * **Custom WebGL2 Themes & Glass UI:** Frameless window, Horizon ("Ufuk") shader that reacts to cursor and audio, optional Earth and Moon space themes, optical glass refraction drop zones, smoked-glass cards, `Ctrl+K` quick search, per-tool saved presets, and system tray support.
 
@@ -91,13 +91,19 @@ Grab the latest release from **[GitHub Releases](https://github.com/AmarA032/Ama
 
 * **Windows 10 / 11 (64-bit):** Run `Amara.Suite.Setup.exe` (automatically replaces any previous v3 installation while keeping your settings and downloaded AI models, and supports signed in-app auto-updates) or grab the portable `.zip`.
 * **Linux (64-bit):**
-  * **Tarball:** Extract `Amara-Suite-4.0.1-linux-x64.tar.gz` and run `./install.sh` (supports signed in-app auto-updates and cleans up old v3 files automatically; `./uninstall.sh` removes cleanly).
-  * **Debian / Ubuntu:** Install `Amara-Suite-4.0.1-linux-x64.deb`.
-  * **Universal:** Run `Amara-Suite-4.0.1-linux-x64.AppImage`.
+  * **Tarball:** Extract `Amara-Suite-4.0.2-linux-x64.tar.gz` and run `./install.sh` (supports signed in-app auto-updates and cleans up old v3 files automatically; `./uninstall.sh` removes cleanly).
+  * **Debian / Ubuntu:** Install `Amara-Suite-4.0.2-linux-x64.deb`.
+  * **Universal:** Run `Amara-Suite-4.0.2-linux-x64.AppImage`.
   * Uses your system's `ffmpeg` (`sudo apt install ffmpeg`, `sudo pacman -S ffmpeg`, or `sudo dnf install ffmpeg`).
 * Every release includes Ed25519 signatures (`.sig`) and `SHA256SUMS.txt`.
 
 ---
+
+### Whisper acceleration on Windows x64
+
+In AI Subtitles, choose **Add NVIDIA acceleration** to install the CUDA engine. If the engine is already installed, Automatic mode checks for `cublas64_11.dll` and `cublasLt64_11.dll` before transcription. You can review the missing files, source, estimated download size and destination before approving the download. To skip the repair, uncheck cuBLAS and continue on CPU. CPU-only mode skips the CUDA prompt.
+
+Amara downloads the required DLLs directly from NVIDIA, verifies each file against its SHA-256 digest, and installs them alongside Whisper. If the server cannot deliver individual archive ranges, the full archive is about 401 MiB. An NVIDIA GPU and compatible driver are still required for acceleration.
 
 ## Build from Source
 
@@ -149,6 +155,6 @@ Third-party notices are in [`licenses/THIRD_PARTY_NOTICES.txt`](licenses/THIRD_P
 <details>
 <summary><b>Türkçe Özet</b></summary>
 
-**Amara Suite 4.0**, Windows ve Linux için tamamen **ücretsiz, açık kaynaklı (GPL-3.0)** ve **çevrimdışı** çalışan 30 araçlık bir medya ve yapay zekâ masaüstü stüdyosudur. v4.0 ile birlikte Python/PySide6 yerine sıfırdan **Rust + Tauri 2** ile yeniden yazıldı; çekirdek boyut ~151 MB'dan ~17 MB'a indi. Video indirme, dönüştürme, sıkıştırma, zaman çizelgeli kesme, 9:16 dikey video, GIF, FPS artırma (RIFE), AI Upscaler (Real-ESRGAN), AI Altyazı (Whisper + Shorts altyazısı), AI Ses Temizleyici (DeepFilterNet 3 + Yankı Silme), Magic Eraser (LaMa), vokal ayırma (MDX-Net), arka plan silme (RVM/BiRefNet), 3D LUT Stüdyo, kayıpsız EXIF temizleyici, Akıllı Kopya Bulucu ve daha fazlası tek pencerede, hesap/reklam/abonelik olmadan doğrudan kendi bilgisayarında çalışır.
+**Amara Suite 4.0**, Windows ve Linux için tamamen **ücretsiz, açık kaynaklı (GPL-3.0)** ve **çevrimdışı** çalışan 30 araçlık bir medya ve yapay zekâ masaüstü stüdyosudur. v4.0 ile birlikte Python/PySide6 yerine sıfırdan **Rust + Tauri 2** ile yeniden yazıldı; çekirdek boyut ~151 MB'dan ~17 MB'a indi. Video indirme, dönüştürme, sıkıştırma, zaman çizelgeli kesme, 9:16 dikey video, GIF, FPS artırma (RIFE), AI Upscaler (Real-ESRGAN ve SPAN), AI Altyazı (Whisper + Shorts altyazısı), AI Ses Temizleyici (DeepFilterNet 3 + Yankı Silme), Magic Eraser (LaMa), vokal ayırma (MDX-Net), arka plan silme (RVM/BiRefNet), 3D LUT Stüdyo, kayıpsız EXIF temizleyici, Akıllı Kopya Bulucu ve daha fazlası tek pencerede, hesap/reklam/abonelik olmadan doğrudan kendi bilgisayarında çalışır.
 
 </details>

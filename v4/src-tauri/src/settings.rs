@@ -78,11 +78,12 @@ pub fn ufuk_theme() -> ThemeDef {
     th("ufuk", true, "#000000", "#050506", "#111113", "#1a1a1d", "#2a2a2e", "#f5f5f7", "#8e8e93", "#f5f5f7", "#a1a1a6", "#000000", &[])
 }
 
-/// Photographic deep-space Special Themes (real public-domain NASA imagery + subtle parallax).
+/// Special backdrops with palettes independent of the standard theme.
 pub fn special_themes() -> Vec<ThemeDef> {
     vec![
         th("earth", true, "#000000", "#04060a", "#0d1118", "#141a24", "#222c3c", "#f2f6fb", "#8b98ab", "#60a5fa", "#fbbf64", "#030b16", &[]),
         th("moon", true, "#000000", "#050507", "#101114", "#181a1f", "#2a2d35", "#f4f6fa", "#9095a0", "#d6deec", "#8fa1be", "#07080b", &[]),
+        th("cloud", false, "#cee3f4", "#dcecf8", "#eef6fc", "#e1f0fa", "#adc8dd", "#203c54", "#435e76", "#326990", "#527fa0", "#ffffff", &[]),
     ]
 }
 
@@ -108,6 +109,9 @@ pub fn default_settings() -> Map<String, Value> {
     m.insert("glass".into(), Value::Bool(true));
     m.insert("live_bg".into(), Value::Bool(false));
     m.insert("visualizer".into(), Value::Bool(true));
+    m.insert("immersive_active_bar".into(), Value::Bool(true));
+    m.insert("active_bar_style".into(), Value::String("glass".into()));
+    m.insert("moon_halftone".into(), Value::Bool(true));
     m.insert("viz_sensitivity".into(), Value::from(70));
     m.insert("particles".into(), Value::Bool(false));
     m.insert("particle_style".into(), Value::String("stars".into()));
@@ -149,7 +153,7 @@ pub fn default_settings() -> Map<String, Value> {
 }
 
 pub struct SettingsStore {
-    path: PathBuf,
+    pub(crate) path: PathBuf,
     pub data: Map<String, Value>,
 }
 
@@ -240,6 +244,8 @@ mod tests {
     #[test]
     fn defaults_match_v3_contract() {
         let d = default_settings();
+        assert_eq!(d["active_bar_style"], "glass");
+        assert_eq!(d["moon_halftone"], true);
         assert_eq!(d.get("ufuk").and_then(Value::as_bool), Some(true));
         assert_eq!(d.get("ufuk_shape").and_then(Value::as_str), Some("sphere"));
         assert_eq!(d.get("glass_box").and_then(Value::as_bool), Some(true));
@@ -251,9 +257,11 @@ mod tests {
         assert_eq!(all_themes().len(), 15);
         assert_eq!(ufuk_theme().id, "ufuk");
         let sp = special_themes();
-        assert_eq!(sp.len(), 2);
+        assert_eq!(sp.len(), 3);
         assert_eq!(sp[0].id, "earth");
         assert_eq!(sp[1].id, "moon");
+        assert_eq!(sp[2].id, "cloud");
+        assert!(!sp[2].dark);
         assert_eq!(default_settings().get("special_theme").and_then(Value::as_str), Some("ufuk"));
     }
 }

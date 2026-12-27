@@ -14,7 +14,7 @@ use crate::compress::{unique_output_path, JobProgressEvent};
 use crate::ffmpeg::{clean_win_path, ext_lower, find_ffmpeg, probe_media, quiet_cmd};
 use crate::imaging::{fast_resize_luma, fast_resize_rgb};
 use crate::media_jobs::{emit_log, emit_progress, MediaJobResult};
-use crate::onnx_rt::{require_ort_dll, with_file_session};
+use crate::onnx_rt::{require_ort_dll, with_sized_file_session};
 use base64::Engine;
 use image::imageops::{self, FilterType};
 use image::{GrayImage, ImageBuffer, ImageFormat, Rgb, RgbImage, RgbaImage};
@@ -150,7 +150,7 @@ fn box_blur_f32(src: &[f32], w: usize, h: usize, c: usize, radius: usize) -> Vec
 /// 5×5 max-filter dilation matching `PIL.ImageFilter.MaxFilter(5)` (radius = 2).
 fn dilate_binary_5x5(mask: &[u8], w: usize, h: usize) -> Vec<u8> {
     let mut out = vec![0u8; w * h];
-    for y in 0..h {
+    out.par_chunks_exact_mut(w.max(1)).enumerate().for_each(|(y, line)| {
         let y0 = y.saturating_sub(2);
         let y1 = (y + 2).min(h - 1);
         for x in 0..w {
@@ -166,20 +166,20 @@ fn dilate_binary_5x5(mask: &[u8], w: usize, h: usize) -> Vec<u8> {
                     }
                 }
             }
-            out[y * w + x] = hit;
+            line[x] = hit;
         }
-    }
+    });
     out
 }
 
 /// Exact port of `amara/ai.py::decontaminate` — cleans bright/colored fringes on translucent hair edges.
 pub fn decontaminate_edges(rgb: &[u8], alpha: &[f32], w: usize, h: usize) -> Vec<f32> {
     let n = w * h;
-    let mut out: Vec<f32> = rgb.iter().map(|&b| b as f32).collect();
+    let mut out: Vec<f32> = rgb.par_iter().with_min_len(1 << 16).map(|&b| b as f32).collect();
     if w < 16 || h < 16 || alpha.len() != n || rgb.len() != n * 3 {
         return out;
     }
-    let has_edge = alpha.iter().any(|&a| a > 0.004 && a < 0.95);
+    let has_edge = alpha.par_chunks(w).any(|row| row.iter().any(|&a| a > 0.004 && a < 0.95));
     if !has_edge {
         return out;
     }
@@ -190,38 +190,30 @@ pub fn decontaminate_edges(rgb: &[u8], alpha: &[f32], w: usize, h: usize) -> Vec
     let mut wt = vec![0.0f32; sw * sh];
     let mut c_avg = vec![0.0f32; sw * sh * 3];
 
-    // Fast box downsample to 1/4 res
-    let mut counts = vec![0.0f32; sw * sh];
-    let mut a_sum = vec![0.0f32; sw * sh];
-    for y in 0..h {
-        let sy = (y * sh / h).min(sh - 1);
-        for x in 0..w {
-            let sx = (x * sw / w).min(sw - 1);
-            let si = sy * sw + sx;
-            let pi = y * w + x;
-            counts[si] += 1.0;
-            a_sum[si] += alpha[pi];
-            c_avg[si * 3] += rgb[pi * 3] as f32;
-            c_avg[si * 3 + 1] += rgb[pi * 3 + 1] as f32;
-            c_avg[si * 3 + 2] += rgb[pi * 3 + 2] as f32;
-        }
-    }
-    for i in 0..(sw * sh) {
-        let inv = 1.0 / counts[i].max(1.0);
-        let r = c_avg[i * 3] * inv;
-        let g = c_avg[i * 3 + 1] * inv;
-        let b = c_avg[i * 3 + 2] * inv;
-        c_avg[i * 3] = r;
-        c_avg[i * 3 + 1] = g;
-        c_avg[i * 3 + 2] = b;
-        let a = a_sum[i] * inv;
-        let wg = ((a - 0.6) / 0.35).clamp(0.0, 1.0);
-        let w2 = wg * wg;
-        wt[i] = w2;
-        cw[i * 3] = r * w2;
-        cw[i * 3 + 1] = g * w2;
-        cw[i * 3 + 2] = b * w2;
-    }
+    // Fast box downsample to 1/4 res, every small row from the full rows that fall into it
+    c_avg.par_chunks_exact_mut(sw * 3).zip(cw.par_chunks_exact_mut(sw * 3)).zip(wt.par_chunks_exact_mut(sw))
+        .enumerate().for_each(|(sy, ((avg, weighted), weight))| {
+            let mut counts = vec![0.0f32; sw];
+            let mut a_sum = vec![0.0f32; sw];
+            for y in (sy * h).div_ceil(sh)..((sy + 1) * h).div_ceil(sh) {
+                let row = &rgb[y * w * 3..(y + 1) * w * 3];
+                for (x, (px, &a)) in row.chunks_exact(3).zip(&alpha[y * w..(y + 1) * w]).enumerate() {
+                    let sx = x * sw / w;
+                    counts[sx] += 1.0;
+                    a_sum[sx] += a;
+                    for ch in 0..3 { avg[sx * 3 + ch] += px[ch] as f32; }
+                }
+            }
+            for sx in 0..sw {
+                let inv = 1.0 / counts[sx].max(1.0);
+                let wg = ((a_sum[sx] * inv - 0.6) / 0.35).clamp(0.0, 1.0);
+                weight[sx] = wg * wg;
+                for ch in sx * 3..sx * 3 + 3 {
+                    avg[ch] *= inv;
+                    weighted[ch] = avg[ch] * weight[sx];
+                }
+            }
+        });
 
     let rad = (sw.min(sh) / 60).max(2);
     let num = box_blur_f32(&box_blur_f32(&cw, sw, sh, 3, rad), sw, sh, 3, rad);
@@ -242,14 +234,13 @@ pub fn decontaminate_edges(rgb: &[u8], alpha: &[f32], w: usize, h: usize) -> Vec
 
     let sy_scale = sh as f32 / h as f32;
     let sx_scale = sw as f32 / w as f32;
-    for y in 0..h {
+    out.par_chunks_exact_mut(w * 3).enumerate().for_each(|(y, out)| {
         let fy = ((y as f32 + 0.5) * sy_scale - 0.5).clamp(0.0, (sh - 1) as f32);
         let y0 = fy as usize;
         let y1 = (y0 + 1).min(sh - 1);
         let wy = fy - y0 as f32;
         for x in 0..w {
-            let pi = y * w + x;
-            let a = alpha[pi];
+            let a = alpha[y * w + x];
             if a <= 0.004 || a >= 0.95 {
                 continue;
             }
@@ -266,11 +257,11 @@ pub fn decontaminate_edges(rgb: &[u8], alpha: &[f32], w: usize, h: usize) -> Vec
                 let top = est[i00 + ch] * (1.0 - wx) + est[i01 + ch] * wx;
                 let bot = est[i10 + ch] * (1.0 - wx) + est[i11 + ch] * wx;
                 let e = top * (1.0 - wy) + bot * wy;
-                let px = out[pi * 3 + ch];
-                out[pi * 3 + ch] = px + k * (e - px);
+                let px = out[x * 3 + ch];
+                out[x * 3 + ch] = px + k * (e - px);
             }
         }
-    }
+    });
     out
 }
 
@@ -336,23 +327,33 @@ pub fn chroma_key_frame(rgb: &[u8], key: [u8; 3], similarity: f32, blend: f32) -
     (alpha, fg)
 }
 
+/// The picture itself, strongly blurred. Worked out on a small copy: nothing finer survives the blur.
+fn blurred_backdrop(rgb: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let rad = (w.min(h) / 38).max(8);
+    let shrink = if rad >= 16 { 4 } else { 1 };
+    let (sw, sh) = (w.div_ceil(shrink), h.div_ceil(shrink));
+    let Some(full) = RgbImage::from_raw(w as u32, h as u32, rgb.to_vec()) else { return rgb.to_vec() };
+    let small: Vec<f32> = fast_resize_rgb(&full, sw as u32, sh as u32, false).into_raw().into_iter().map(f32::from).collect();
+    let once = box_blur_f32(&small, sw, sh, 3, rad / shrink);
+    let soft: Vec<u8> = box_blur_f32(&once, sw, sh, 3, rad / shrink).into_iter().map(|v| (v + 0.5) as u8).collect();
+    match RgbImage::from_raw(sw as u32, sh as u32, soft) {
+        Some(soft) => fast_resize_rgb(&soft, w as u32, h as u32, false).into_raw(),
+        None => rgb.to_vec(),
+    }
+}
+
 fn composite_rgb(fg: &[f32], orig: &[u8], alpha: &[f32], w: usize, h: usize, bg_mode: &str, bg_color: [u8; 3]) -> Vec<u8> {
     let n = w * h;
     let mut out = vec![0u8; n * 3];
     if bg_mode == "blur" {
-        let orig_f: Vec<f32> = orig.par_iter().map(|&b| b as f32).collect();
-        let rad = (w.min(h) / 38).max(8);
-        let b1 = box_blur_f32(&orig_f, w, h, 3, rad);
-        let bg = box_blur_f32(&b1, w, h, 3, rad);
+        let bg = blurred_backdrop(orig, w, h);
         out.par_chunks_exact_mut(3)
             .zip(fg.par_chunks_exact(3))
             .zip(bg.par_chunks_exact(3))
             .zip(alpha.par_iter())
             .for_each(|(((o, f), b), &a)| {
                 let ia = 1.0 - a;
-                o[0] = (f[0] * a + b[0] * ia).clamp(0.0, 255.0) as u8;
-                o[1] = (f[1] * a + b[1] * ia).clamp(0.0, 255.0) as u8;
-                o[2] = (f[2] * a + b[2] * ia).clamp(0.0, 255.0) as u8;
+                for ch in 0..3 { o[ch] = (f[ch] * a + b[ch] as f32 * ia).clamp(0.0, 255.0) as u8; }
             });
     } else {
         let bc = [bg_color[0] as f32, bg_color[1] as f32, bg_color[2] as f32];
@@ -385,6 +386,9 @@ fn composite_rgba(fg: &[f32], alpha: &[f32], w: usize, h: usize) -> Vec<u8> {
 }
 
 // ========================================================================= 1. MAGIC ERASER (LaMa)
+/// With this size left open the model takes 9 seconds to load instead of 2.
+pub const LAMA_DIMS: &[(&str, i64)] = &[("batch", 1)];
+
 /// Core pure-Rust LaMa inpainting callable both from Tauri commands and integration tests.
 pub fn inpaint_lama_sync(rgb: &RgbImage, mask: &GrayImage, sess: &mut Session) -> Result<RgbImage, String> {
     let (w, h) = (rgb.width() as usize, rgb.height() as usize);
@@ -529,13 +533,13 @@ pub async fn run_erase_native(
     let fmt_c = out_fmt.clone();
     let od_c = out_dir.clone();
     let (out_path, dev_lbl) = tokio::task::spawn_blocking(move || -> Result<(PathBuf, String), String> {
-        let img = image::open(&src_c).map_err(|e| format!("Failed to open image: {e}"))?.to_rgb8();
+        let img = crate::imaging::open_photo(&src_c)?.to_rgb8();
         let msk = image::load_from_memory(&mask_bytes)
             .map_err(|e| format!("Failed to decode mask PNG: {e}"))?
             .to_luma8();
 
         // LaMa always runs on CPU (`amara/ai.py` line 22: FFC fails with 0x80070057 on DirectML)
-        let (result_img, dev) = with_file_session(&dll, "lama:cpu", &model_p, false, |sess, dev| {
+        let (result_img, dev) = with_sized_file_session(&dll, "lama:cpu", &model_p, false, LAMA_DIMS, |sess, dev| {
             let r = inpaint_lama_sync(&img, &msk, sess)?;
             Ok((r, dev.to_string()))
         })?;
@@ -592,6 +596,22 @@ struct SegSpec {
     cpu_only: bool,
 }
 
+impl SegSpec {
+    fn input_size(&self, w: u32, h: u32) -> (u32, u32) {
+        if !self.is_modnet { return (self.side, self.side); }
+        let sc = self.side as f32 / w.min(h).max(1) as f32;
+        let fit = |v: u32| (((v as f32 * sc) / 32.0).round() as u32 * 32).max(32);
+        (fit(w), fit(h))
+    }
+
+    /// Free sizes of the model file. Known when it loads, it runs a third faster.
+    fn dims(&self, w: u32, h: u32) -> Vec<(&'static str, i64)> {
+        if !self.is_modnet { return Vec::new(); }
+        let (w, h) = self.input_size(w, h);
+        vec![("batch_size", 1), ("width", w as i64), ("height", h as i64)]
+    }
+}
+
 fn seg_spec(model_id: &str) -> SegSpec {
     match model_id {
         "birefnet" => SegSpec {
@@ -626,15 +646,16 @@ pub fn infer_image_mask_sync(
     video_mode: bool,
 ) -> Result<Vec<f32>, String> {
     let sp = seg_spec(model_id);
-    let (w, h) = (rgb.width(), rgb.height());
-    let (nw, nh) = if sp.is_modnet {
-        let sc = sp.side as f32 / w.min(h).max(1) as f32;
-        let rw = (((w as f32 * sc) / 32.0).round() as u32 * 32).max(32);
-        let rh = (((h as f32 * sc) / 32.0).round() as u32 * 32).max(32);
-        (rw, rh)
-    } else {
-        (sp.side, sp.side)
-    };
+    let input = prepare_mask_input(rgb, &sp, video_mode);
+    let raw = run_mask(sess, &input, model_id)?;
+    Ok(finish_mask(raw, &sp, rgb.width(), rgb.height(), video_mode))
+}
+
+/// Network input and output: width, height and values.
+type Plane = (usize, usize, Vec<f32>);
+
+fn prepare_mask_input(rgb: &RgbImage, sp: &SegSpec, video_mode: bool) -> Plane {
+    let (nw, nh) = sp.input_size(rgb.width(), rgb.height());
 
     let hq = !(sp.sigmoid || sp.is_modnet || video_mode);
     let resized = fast_resize_rgb(rgb, nw, nh, hq);
@@ -661,8 +682,12 @@ pub fn infer_image_mask_sync(
             *b_o = (px[2] as f32 * inv_div - sp.mean[2]) * inv_std[2];
         });
 
+    (nw as usize, nh as usize, x)
+}
+
+fn run_mask(sess: &mut Session, (nw, nh, x): &Plane, model_id: &str) -> Result<Plane, String> {
     let in_name = sess.inputs()[0].name().to_string();
-    let tensor = TensorRef::from_array_view(([1usize, 3, nh as usize, nw as usize], x.as_slice()))
+    let tensor = TensorRef::from_array_view(([1usize, 3, *nh, *nw], x.as_slice()))
         .map_err(|e| format!("Seg input tensor: {e}"))?;
     let outputs = sess
         .run(ort::inputs![in_name.as_str() => tensor])
@@ -671,12 +696,14 @@ pub fn infer_image_mask_sync(
         .try_extract_tensor::<f32>()
         .map_err(|e| format!("Seg output extract: {e}"))?;
 
-    let (oh, ow) = if oshape.len() >= 4 {
-        (oshape[2] as u32, oshape[3] as u32)
-    } else {
-        (nh, nw)
-    };
-    let o_len = (ow * oh) as usize;
+    let (oh, ow) = if oshape.len() >= 4 { (oshape[2] as usize, oshape[3] as usize) } else { (*nh, *nw) };
+    let values = pred.get(..ow * oh).ok_or("Seg output is smaller than its shape")?.to_vec();
+    Ok((ow, oh, values))
+}
+
+/// Mask `[w * h]` in `0.0..=1.0` from the raw network output.
+fn finish_mask((ow, oh, pred): Plane, sp: &SegSpec, w: u32, h: u32, video_mode: bool) -> Vec<f32> {
+    let o_len = ow * oh;
     let mut m_u8 = vec![0u8; o_len];
     if sp.sigmoid {
         for i in 0..o_len {
@@ -700,9 +727,9 @@ pub fn infer_image_mask_sync(
         }
     }
 
-    let mg: GrayImage = ImageBuffer::from_raw(ow, oh, m_u8).ok_or("Mask buffer")?;
+    let mg: GrayImage = ImageBuffer::from_raw(ow as u32, oh as u32, m_u8).expect("one byte per value");
     let up = fast_resize_luma(&mg, w, h, !video_mode);
-    Ok(up.as_raw().par_iter().map(|&v| v as f32 * (1.0 / 255.0)).collect())
+    up.as_raw().par_iter().map(|&v| v as f32 * (1.0 / 255.0)).collect()
 }
 
 #[derive(Clone)]
@@ -781,7 +808,7 @@ pub async fn run_bgremove_native(
         let od = params.out_dir.clone();
         let mdl_in = mdl_id.clone();
         let (out_p, dev_lbl) = tokio::task::spawn_blocking(move || -> Result<(PathBuf, String), String> {
-            let rgb = image::open(&src_c).map_err(|e| format!("Failed to open image: {e}"))?.to_rgb8();
+            let rgb = crate::imaging::open_photo(&src_c)?.to_rgb8();
             let (w, h) = (rgb.width() as usize, rgb.height() as usize);
 
             let (alpha, fg, dev) = if let Some(k) = key_rgb {
@@ -793,7 +820,7 @@ pub async fn run_bgremove_native(
                 let sp = seg_spec(&mdl_in);
                 let use_gpu = want_gpu && !sp.cpu_only;
                 let skey = format!("seg:{mdl_in}:{}", if use_gpu { "gpu" } else { "cpu" });
-                let (a, d) = with_file_session(&dll, &skey, &mp, use_gpu, |sess, d| {
+                let (a, d) = with_sized_file_session(&dll, &skey, &mp, use_gpu, &sp.dims(w as u32, h as u32), |sess, d| {
                     Ok((infer_image_mask_sync(&rgb, &mdl_in, sess, false)?, d.to_string()))
                 })?;
                 let f = decontaminate_edges(rgb.as_raw(), &a, w, h);
@@ -876,6 +903,8 @@ pub async fn run_bgremove_native(
     let cancel_c = cancel.clone();
     let mdl_c = mdl_id.clone();
     let has_audio = info.has_audio;
+    let to_rgb = format!("scale={}", info.to_frames_opts(false));
+    let to_yuv = format!("scale={}", info.from_frames_opts(false));
     let out_ext_s = out_ext.to_string();
 
     let dev_lbl = tokio::task::spawn_blocking(move || -> Result<String, String> {
@@ -883,7 +912,7 @@ pub async fn run_bgremove_native(
             .args([
                 "-hide_banner", "-loglevel", "error",
                 "-i", &clean_win_path(&src_c),
-                "-an", "-sn", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
+                "-an", "-sn", "-vf", &to_rgb, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
             ])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -902,12 +931,12 @@ pub async fn run_bgremove_native(
         } else {
             enc_args.extend(["-map".into(), "0:v:0".into()]);
         }
+        enc_args.extend(["-vf".into(), to_yuv]);
         match out_ext_s.as_str() {
             "mov" => enc_args.extend(["-c:v".into(), "prores_ks".into(), "-profile:v".into(), "4444".into(), "-pix_fmt".into(), "yuva444p10le".into(), "-c:a".into(), "aac".into(), "-b:a".into(), "192k".into()]),
             "webm" => enc_args.extend(["-c:v".into(), "libvpx-vp9".into(), "-pix_fmt".into(), "yuva420p".into(), "-crf".into(), "28".into(), "-b:v".into(), "0".into(), "-auto-alt-ref".into(), "0".into(), "-c:a".into(), "libopus".into(), "-b:a".into(), "160k".into()]),
             _ => enc_args.extend(["-c:v".into(), "libx264".into(), "-preset".into(), "medium".into(), "-crf".into(), "19".into(), "-pix_fmt".into(), "yuv420p".into(), "-c:a".into(), "aac".into(), "-b:a".into(), "192k".into(), "-movflags".into(), "+faststart".into()]),
         }
-        enc_args.push("-shortest".into());
         enc_args.push(clean_win_path(&out_c));
 
         let mut enc = quiet_cmd(&ff)
@@ -921,10 +950,11 @@ pub async fn run_bgremove_native(
         let stdout = dec.stdout.take().ok_or("No decoder stdout")?;
         let stdin = enc.stdin.take().ok_or("No encoder stdin")?;
 
-        /// 3-stage concurrent video pipeline (`FFmpeg decode` -> `DirectML GPU / AI` -> `Rayon composite + FFmpeg encode`).
-        /// Keeps bounded memory (`sync_channel(3)`) and strict single-thread DirectML session affinity!
+        /// 3-stage concurrent video pipeline: `prep` runs next to the decoder, `step` alone on this thread
+        /// (DirectML wants its session on one), `finish`, the composite and the encoder pipe on a third.
+        /// Bounded queues keep a few frames in memory.
         #[allow(clippy::too_many_arguments)]
-        fn stream_frames<F>(
+        fn stream_frames<P: Send + 'static, M: Send + 'static>(
             mut stdout: std::process::ChildStdout,
             mut stdin: std::process::ChildStdin,
             w: usize,
@@ -936,15 +966,15 @@ pub async fn run_bgremove_native(
             app: &AppHandle,
             job_id: &str,
             cancel: &Arc<AtomicBool>,
-            mut step_fn: F,
-        ) -> Result<(), String>
-        where
-            F: FnMut(&[u8]) -> Result<(Vec<f32>, Vec<f32>), String>,
-        {
+            prep: impl Fn(&[u8]) -> P + Send + 'static,
+            mut step: impl FnMut(P) -> Result<M, String>,
+            // Alpha and foreground colours of a frame.
+            mut finish: impl FnMut(&[u8], M) -> (Vec<f32>, Vec<f32>) + Send + 'static,
+        ) -> Result<(), String> {
             let frame_bytes = w * h * 3;
             let stop = Arc::new(AtomicBool::new(false));
-            let (tx_dec, rx_dec) = mpsc::sync_channel::<Result<Vec<u8>, String>>(3);
-            let (tx_enc, rx_enc) = mpsc::sync_channel::<(Vec<u8>, Vec<f32>, Vec<f32>)>(3);
+            let (tx_dec, rx_dec) = mpsc::sync_channel::<Result<(Vec<u8>, P), String>>(1);
+            let (tx_enc, rx_enc) = mpsc::sync_channel::<(Vec<u8>, M)>(3);
 
             // Stage 1: FFmpeg raw RGB24 reader thread
             let stop_dec = stop.clone();
@@ -974,7 +1004,8 @@ pub async fn run_bgremove_native(
                     if got < frame_bytes {
                         break;
                     }
-                    if tx_dec.send(Ok(buf)).is_err() {
+                    let ready = prep(&buf);
+                    if tx_dec.send(Ok((buf, ready))).is_err() {
                         break;
                     }
                 }
@@ -984,10 +1015,11 @@ pub async fn run_bgremove_native(
             let stop_enc = stop.clone();
             let bg_mode_s = bg_mode.to_string();
             let enc_handle = std::thread::spawn(move || -> Result<(), String> {
-                while let Ok((orig, alpha, fg)) = rx_enc.recv() {
+                while let Ok((orig, result)) = rx_enc.recv() {
                     if stop_enc.load(Ordering::Relaxed) {
                         break;
                     }
+                    let (alpha, fg) = finish(&orig, result);
                     let out_raw = if want_alpha {
                         composite_rgba(&fg, &alpha, w, h)
                     } else {
@@ -1012,16 +1044,16 @@ pub async fn run_bgremove_native(
                     mid_res = Err("CANCELLED".into());
                     break;
                 }
-                let buf = match pkt {
+                let (buf, ready) = match pkt {
                     Ok(b) => b,
                     Err(e) => {
                         mid_res = Err(e);
                         break;
                     }
                 };
-                match step_fn(&buf) {
-                    Ok((alpha, fg)) => {
-                        if tx_enc.send((buf, alpha, fg)).is_err() {
+                match step(ready) {
+                    Ok(result) => {
+                        if tx_enc.send((buf, result)).is_err() {
                             mid_res = Err("Encoder thread stopped early".into());
                             break;
                         }
@@ -1067,25 +1099,26 @@ pub async fn run_bgremove_native(
             stream_frames(
                 stdout, stdin, w, h, total_frames, want_alpha, &bg_mode, bg_rgb,
                 &app_c, &jid_c, &cancel_c,
-                |raw| Ok(chroma_key_frame(raw, k, sim, bld)),
-            )?;
-            Ok("Chroma key (3-stage SIMD)".into())
+                |_| (), Ok,
+                move |raw, ()| chroma_key_frame(raw, k, sim, bld),
+            ).map(|()| "Chroma key (3-stage SIMD)".into())
         } else {
             let dll = dll_opt.unwrap();
             let mp = model_opt.unwrap();
             let skey = format!("vseg:{mdl_c}:{}", if want_gpu { "gpu" } else { "cpu" });
-            with_file_session(&dll, &skey, &mp, want_gpu, |sess, dev| {
+            let dims = if mdl_c == "rvm" { Vec::new() } else { seg_spec(&mdl_c).dims(w as u32, h as u32) };
+            with_sized_file_session(&dll, &skey, &mp, want_gpu, &dims, |sess, dev| {
                 let dev_s = dev.to_string();
                 if mdl_c == "rvm" {
                     let mut r_shapes: [[usize; 4]; 4] = [[1, 1, 1, 1]; 4];
                     let mut r_data: [Vec<f32>; 4] = [vec![0.0], vec![0.0], vec![0.0], vec![0.0]];
                     let ratio = [(512.0f32 / w.max(h) as f32).min(1.0)];
                     let plane = w * h;
-                    let mut src_nchw = vec![0.0f32; 3 * plane];
                     stream_frames(
                         stdout, stdin, w, h, total_frames, want_alpha, &bg_mode, bg_rgb,
                         &app_c, &jid_c, &cancel_c,
-                        |raw| {
+                        move |raw| {
+                            let mut src_nchw = vec![0.0f32; 3 * plane];
                             {
                                 let (sr, rest) = src_nchw.split_at_mut(plane);
                                 let (sg, sb) = rest.split_at_mut(plane);
@@ -1099,6 +1132,9 @@ pub async fn run_bgremove_native(
                                         *bo = px[2] as f32 * (1.0 / 255.0);
                                     });
                             }
+                            src_nchw
+                        },
+                        |src_nchw| {
                             let t_src = TensorRef::from_array_view(([1usize, 3, h, w], src_nchw.as_slice())).map_err(|e| e.to_string())?;
                             let t_r1 = TensorRef::from_array_view((r_shapes[0], r_data[0].as_slice())).map_err(|e| e.to_string())?;
                             let t_r2 = TensorRef::from_array_view((r_shapes[1], r_data[1].as_slice())).map_err(|e| e.to_string())?;
@@ -1130,18 +1166,24 @@ pub async fn run_bgremove_native(
                                 });
                             Ok((alpha, fg))
                         },
+                        |_, result| result,
                     )?;
                 } else {
                     let mut prev_a: Option<Vec<f32>> = None;
                     let mut prev_g: Option<Vec<f32>> = None;
                     let gw = (w / 4).max(1);
                     let gh = (h / 4).max(1);
+                    let (mdl_prep, mdl_post) = (mdl_c.clone(), mdl_c.clone());
                     stream_frames(
                         stdout, stdin, w, h, total_frames, want_alpha, &bg_mode, bg_rgb,
                         &app_c, &jid_c, &cancel_c,
-                        |raw| {
-                            let im: RgbImage = ImageBuffer::from_raw(w as u32, h as u32, raw.to_vec()).ok_or("frame")?;
-                            let mut a = infer_image_mask_sync(&im, &mdl_c, sess, true)?;
+                        move |raw| {
+                            let im: RgbImage = ImageBuffer::from_raw(w as u32, h as u32, raw.to_vec()).expect("whole frames only");
+                            prepare_mask_input(&im, &seg_spec(&mdl_prep), true)
+                        },
+                        |input| run_mask(sess, &input, &mdl_c),
+                        move |raw, result| {
+                            let mut a = finish_mask(result, &seg_spec(&mdl_post), w as u32, h as u32, true);
                             let mut g = vec![0.0f32; gw * gh];
                             for y in 0..gh {
                                 let sy = (y * h / gh).min(h - 1);
@@ -1166,7 +1208,7 @@ pub async fn run_bgremove_native(
                             prev_a = Some(a.clone());
                             prev_g = Some(g);
                             let fg = decontaminate_edges(raw, &a, w, h);
-                            Ok((a, fg))
+                            (a, fg)
                         },
                     )?;
                 }
@@ -1232,6 +1274,50 @@ mod tests {
         for v in out {
             assert!((v - 0.42).abs() < 1e-4);
         }
+    }
+
+    #[test]
+    fn small_backdrop_looks_like_the_full_one() {
+        let img = image::open("../ui/assets/themes/moon.webp").unwrap().to_rgb8();
+        let img = fast_resize_rgb(&img, 1920, 1080, true);
+        let full: Vec<f32> = img.as_raw().iter().map(|&v| v as f32).collect();
+        let want = box_blur_f32(&box_blur_f32(&full, 1920, 1080, 3, 28), 1920, 1080, 3, 28);
+        let got = blurred_backdrop(img.as_raw(), 1920, 1080);
+        let worst = want.iter().zip(&got).map(|(a, &b)| (a - b as f32).abs()).fold(0.0, f32::max);
+        assert!(worst < 6.0, "{worst}");
+    }
+
+    /// Against the plain one-pixel-at-a-time version.
+    #[test]
+    fn edge_cleanup_is_the_same_on_all_cores() {
+        let (w, h) = (163usize, 97usize);
+        let rgb: Vec<u8> = (0..w * h * 3).map(|i| ((i * 2_654_435_761usize) >> 9) as u8).collect();
+        let alpha: Vec<f32> = (0..w * h).map(|i| ((i % w) as f32 / w as f32 * 1.6 - 0.3).clamp(0.0, 1.0)).collect();
+        let out = decontaminate_edges(&rgb, &alpha, w, h);
+        let (sw, sh) = (w / 4, h / 4);
+        let mut cells = vec![(0.0f32, 0.0f32, [0.0f32; 3]); sw * sh];
+        for y in 0..h { for x in 0..w {
+            let c = &mut cells[(y * sh / h) * sw + x * sw / w];
+            c.0 += 1.0;
+            c.1 += alpha[y * w + x];
+            for ch in 0..3 { c.2[ch] += rgb[(y * w + x) * 3 + ch] as f32; }
+        } }
+        let weight: Vec<f32> = cells.iter().map(|c| ((c.1 / c.0 - 0.6) / 0.35).clamp(0.0, 1.0).powi(2)).collect();
+        let sum: Vec<f32> = cells.iter().zip(&weight).flat_map(|(c, w)| c.2.map(|v| v / c.0 * w)).collect();
+        let blur = |v: &[f32], c| box_blur_f32(&box_blur_f32(v, sw, sh, c, 2), sw, sh, c, 2);
+        let (num, den) = (blur(&sum, 3), blur(&weight, 1));
+        let est: Vec<f32> = (0..sw * sh * 3).map(|i| if den[i / 3] > 0.02 { num[i] / den[i / 3] } else { cells[i / 3].2[i % 3] / cells[i / 3].0 }).collect();
+        for y in 0..h { for x in 0..w { for ch in 0..3 {
+            let (a, px) = (alpha[y * w + x], rgb[(y * w + x) * 3 + ch] as f32);
+            let at = |v: usize, small: usize, full: usize| ((v as f32 + 0.5) * small as f32 / full as f32 - 0.5).clamp(0.0, (small - 1) as f32);
+            let (fx, fy) = (at(x, sw, w), at(y, sh, h));
+            let (x0, y0) = (fx as usize, fy as usize);
+            let e = |x: usize, y: usize| est[(y.min(sh - 1) * sw + x.min(sw - 1)) * 3 + ch];
+            let mix = |a: f32, b: f32, t: f32| a * (1.0 - t) + b * t;
+            let e = mix(mix(e(x0, y0), e(x0 + 1, y0), fx.fract()), mix(e(x0, y0 + 1), e(x0 + 1, y0 + 1), fx.fract()), fy.fract());
+            let want = if a <= 0.004 || a >= 0.95 { px } else { px + ((0.95 - a) / 0.3).clamp(0.0, 1.0) * (e - px) };
+            assert!((out[(y * w + x) * 3 + ch] - want).abs() < 0.05, "{x},{y},{ch}: {} {want}", out[(y * w + x) * 3 + ch]);
+        } } }
     }
 
     #[test]

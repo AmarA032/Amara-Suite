@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+ xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+ xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+ xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+ xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
+ xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+ IgnorableNamespaces="uap com desktop4 desktop5 rescap">
+ <Identity Name="AmaraSuite.ExplorerPreview" ProcessorArchitecture="x64" Version="4.0.1.1"
+ Publisher="CN=AmaraSuite, OID.2.25.311729368913984317654407730594956997722=1"/>
+ <Properties>
+   <DisplayName>Amara Suite</DisplayName>
+   <PublisherDisplayName>AmarA032</PublisherDisplayName>
+   <Logo>Logo.png</Logo>
+ </Properties>
+ <Resources><Resource Language="tr-TR"/><Resource Language="en-US"/></Resources>
+ <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0"/></Dependencies>
+ <Applications>
+  <Application Id="AmaraSuite" Executable="amara-suite.exe" EntryPoint="Windows.FullTrustApplication">
+   <uap:VisualElements DisplayName="Amara Suite" Description="Amara Suite" BackgroundColor="transparent"
+       Square150x150Logo="Logo.png" Square44x44Logo="Small.png"/>
+   <Extensions>
+    <com:Extension Category="windows.comServer">
+     <com:ComServer>
+      <com:SurrogateServer DisplayName="Amara Suite">
+       <com:Class Id="884F05D8-38A1-4B9D-BDBF-3E81BE65AA97" Path="AmaraExplorer.dll" ThreadingModel="STA"/>
+      </com:SurrogateServer>
+     </com:ComServer>
+    </com:Extension>
+    <desktop4:Extension Category="windows.fileExplorerContextMenus">
+     <desktop4:FileExplorerContextMenus>
+      <desktop5:ItemType Type="*">
+       <desktop5:Verb Id="SendToAmara" Clsid="884F05D8-38A1-4B9D-BDBF-3E81BE65AA97"/>
+      </desktop5:ItemType>
+     </desktop4:FileExplorerContextMenus>
+    </desktop4:Extension>
+   </Extensions>
+  </Application>
+ </Applications>
+ <Capabilities><rescap:Capability Name="runFullTrust"/></Capabilities>
+</Package>

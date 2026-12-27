@@ -1,6 +1,6 @@
 [package]
 name = "amara-suite"
-version = "4.0.1"
+version = "4.0.2"
 description = "Amara Suite — Offline Media & AI Desktop Studio (Rust + Tauri 2)"
 authors = ["AmarA032"]
 license = "GPL-3.0-or-later"
@@ -11,9 +11,12 @@ name = "amara_suite_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
+cc = "1"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+ndarray = "0.17"
+tempfile = "3"
 tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
@@ -42,6 +45,9 @@ img-parts = "0.3"
 jwalk = "0.8"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+windows-core = "0.62"
+webview2-com = "0.39"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_System_LibraryLoader"] }
 ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "api-24", "load-dynamic", "directml"] }
 
 [target.'cfg(not(target_os = "windows"))'.dependencies]

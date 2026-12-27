@@ -44,6 +44,7 @@ Optional components downloaded on explicit user consent (not bundled in the app)
 - whisper.cpp / ggml & Whisper models (OpenAI, converted by ggml-org) - MIT - https://github.com/ggml-org/whisper.cpp
 - Vocal Splitter models: Kim_Vocal_2, UVR-MDX-NET-Inst_HQ_3, kuielab_a_drums, kuielab_a_bass - MIT - https://github.com/TRvlvr/model_repo
 - Background Remover models: IS-Net general use (Apache-2.0), Silueta (MIT / Apache-2.0), BiRefNet lite (MIT), MODNet (Apache-2.0), Robust Video Matting RVM MobileNetV3 (GPL-3.0)
-- AI Upscaler models: Real-ESRGAN (realesr-general-x4v3, realesr-animevideov3, RealESRGAN_x4plus, RealESRGAN_x4plus_anime_6B) - BSD-3-Clause - https://github.com/xinntao/Real-ESRGAN
+- AI Upscaler models: Real-ESRGAN (realesr-general-x4v3, realesr-animevideov3, RealESRGAN_x2plus, RealESRGAN_x4plus, RealESRGAN_x4plus_anime_6B) - BSD-3-Clause - https://github.com/xinntao/Real-ESRGAN
+- SPAN (architecture, Apache-2.0) - https://github.com/hongyuanyu/SPAN - spanx2_ch48.pth downloaded separately from the authors’ archive.
 - Magic Eraser model: LaMa (Large Mask Inpainting) - Apache-2.0 - https://github.com/advimman/lama
 - AI Voice Enhance: DeepFilterNet 3 (MIT / Apache-2.0, https://github.com/Rikorose/DeepFilterNet) and Reverb_HQ_By_FoxJoy (MIT, https://github.com/TRvlvr/model_repo)

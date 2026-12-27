@@ -12,9 +12,10 @@ use crate::ai_engine::require_model_file;
 use crate::compress::{unique_output_path, JobProgressEvent};
 use crate::ffmpeg::{clean_win_path, find_ffmpeg, probe_media, quiet_cmd};
 use crate::media_jobs::{emit_log, emit_progress, MediaJobResult};
-use crate::onnx_rt::{require_ort_dll, with_file_session};
+use crate::onnx_rt::{require_ort_dll, with_sized_file_session};
 use ort::session::Session;
 use ort::value::TensorRef;
+use rayon::prelude::*;
 use rustfft::num_complex::Complex;
 use rustfft::{Fft, FftPlanner};
 use std::f32::consts::PI;
@@ -86,16 +87,17 @@ fn reflect_sample(i: isize, len: usize) -> usize {
 }
 
 /// Reusable STFT / iSTFT engine using `rustfft` (exact match to `numpy.fft.rfft` / `irfft`).
+/// Both channels share one transform (left as the real part, right as the imaginary part, taken apart
+/// by symmetry), and the frames are spread over all cores.
 pub struct StftEngine {
     pub n_fft: usize,
     pub win: Vec<f32>,
     pub win2: Vec<f32>,
     fwd: Arc<dyn Fft<f32>>,
     inv: Arc<dyn Fft<f32>>,
-    scratch_fwd: Vec<Complex<f32>>,
-    scratch_inv: Vec<Complex<f32>>,
-    buf: Vec<Complex<f32>>,
 }
+
+const ZERO: Complex<f32> = Complex { re: 0.0, im: 0.0 };
 
 impl StftEngine {
     pub fn new(n_fft: usize) -> Self {
@@ -104,93 +106,97 @@ impl StftEngine {
         let mut planner = FftPlanner::<f32>::new();
         let fwd = planner.plan_fft_forward(n_fft);
         let inv = planner.plan_fft_inverse(n_fft);
-        let scratch_fwd = vec![Complex::new(0.0, 0.0); fwd.get_inplace_scratch_len()];
-        let scratch_inv = vec![Complex::new(0.0, 0.0); inv.get_inplace_scratch_len()];
-        let buf = vec![Complex::new(0.0, 0.0); n_fft];
-        Self { n_fft, win, win2, fwd, inv, scratch_fwd, scratch_inv, buf }
+        Self { n_fft, win, win2, fwd, inv }
     }
 
     /// Compute truncated complex STFT for stereo `[L, R]` (`len = chunk`) directly into MDX-Net
     /// `[1, 4, dim_f, n_frames]` layout: ch0=L.re, ch1=L.im, ch2=R.re, ch3=R.im.
-    pub fn stft_mdx(&mut self, left: &[f32], right: &[f32], dim_f: usize) -> (usize, Vec<f32>) {
-        let len = left.len();
-        let pad = self.n_fft / 2;
+    pub fn stft_mdx(&self, left: &[f32], right: &[f32], dim_f: usize) -> (usize, Vec<f32>) {
+        let (n, len) = (self.n_fft, left.len());
+        let pad = n / 2;
         let padded_len = len + 2 * pad;
-        let n_frames = 1 + (padded_len - self.n_fft) / HOP;
-        let plane = dim_f * n_frames;
-        let mut out = vec![0.0f32; 4 * plane];
+        let n_frames = 1 + (padded_len - n) / HOP;
+        let both: Vec<Complex<f32>> = (0..padded_len).map(|i| {
+            let i = reflect_sample(i as isize - pad as isize, len);
+            Complex::new(left[i], right[i])
+        }).collect();
 
-        for (ch, sig) in [left, right].iter().enumerate() {
-            let re_base = (ch * 2) * plane;
-            let im_base = (ch * 2 + 1) * plane;
-            for t in 0..n_frames {
-                let start = (t * HOP) as isize - pad as isize;
-                for i in 0..self.n_fft {
-                    let s = sig[reflect_sample(start + i as isize, len)];
-                    self.buf[i] = Complex::new(s * self.win[i], 0.0);
-                }
-                self.fwd.process_with_scratch(&mut self.buf, &mut self.scratch_fwd);
+        // Per frame: `dim_f` bins of the left channel, then of the right one.
+        let mut spec = vec![ZERO; n_frames * dim_f * 2];
+        spec.par_chunks_exact_mut(dim_f * 2).enumerate().for_each_init(
+            || (vec![ZERO; n], vec![ZERO; self.fwd.get_inplace_scratch_len()]),
+            |(buf, scratch), (t, bins)| {
+                for ((b, &v), &w) in buf.iter_mut().zip(&both[t * HOP..]).zip(&self.win) { *b = v * w; }
+                self.fwd.process_with_scratch(buf, scratch);
+                let (l, r) = bins.split_at_mut(dim_f);
                 for f in 0..dim_f {
-                    let c = self.buf[f];
-                    out[re_base + f * n_frames + t] = c.re;
-                    out[im_base + f * n_frames + t] = c.im;
+                    let (a, b) = (buf[f], buf[(n - f) % n].conj());
+                    l[f] = (a + b) * 0.5;
+                    let d = (a - b) * 0.5;
+                    r[f] = Complex::new(d.im, -d.re);
                 }
-            }
+            },
+        );
+
+        const ROWS: usize = 16;
+        let mut out = vec![0.0f32; 4 * dim_f * n_frames];
+        for (part, plane) in out.chunks_exact_mut(dim_f * n_frames).enumerate() {
+            plane.par_chunks_mut(ROWS * n_frames).enumerate().for_each(|(block, rows)| {
+                let first = part / 2 * dim_f + block * ROWS;
+                for t in 0..n_frames {
+                    let bins = &spec[t * dim_f * 2 + first..];
+                    for (row, c) in rows.chunks_exact_mut(n_frames).zip(bins) {
+                        row[t] = if part % 2 == 0 { c.re } else { c.im };
+                    }
+                }
+            });
         }
         (n_frames, out)
     }
 
     /// Invert MDX-Net `[4, dim_f, n_frames]` spectrum back into stereo `(L, R)` of exact `length`
     /// using Hermitian symmetry so full-size complex IFFT reproduces `numpy.fft.irfft` identically.
-    pub fn istft_mdx(&mut self, y: &[f32], dim_f: usize, n_frames: usize, length: usize) -> (Vec<f32>, Vec<f32>) {
-        let total = self.n_fft + HOP * n_frames.saturating_sub(1);
+    pub fn istft_mdx(&self, y: &[f32], dim_f: usize, n_frames: usize, length: usize) -> (Vec<f32>, Vec<f32>) {
+        const BATCH: usize = 64; // Frames kept in memory at a time.
+        let n = self.n_fft;
+        let total = n + HOP * n_frames.saturating_sub(1);
         let plane = dim_f * n_frames;
-        let inv_n = 1.0 / self.n_fft as f32;
-        let half = self.n_fft / 2;
+        let inv_n = 1.0 / n as f32;
+        let half = n / 2;
         let mut norm = vec![0.0f32; total];
-        for t in 0..n_frames {
-            let off = t * HOP;
-            for i in 0..self.n_fft {
-                norm[off + i] += self.win2[i];
-            }
-        }
-        let mut out_l = vec![0.0f32; total];
-        let mut out_r = vec![0.0f32; total];
-
-        for (ch, dst) in [&mut out_l, &mut out_r].into_iter().enumerate() {
-            let re_base = (ch * 2) * plane;
-            let im_base = (ch * 2 + 1) * plane;
-            for t in 0..n_frames {
-                self.buf.fill(Complex::new(0.0, 0.0));
-                for f in 0..dim_f.min(half + 1) {
-                    let re = y[re_base + f * n_frames + t];
-                    let im = y[im_base + f * n_frames + t];
-                    self.buf[f] = Complex::new(re, im);
-                    if f > 0 && f < half {
-                        self.buf[self.n_fft - f] = Complex::new(re, -im);
+        let mut sum = vec![ZERO; total];
+        let mut frames = vec![ZERO; BATCH.min(n_frames) * n];
+        for first in (0..n_frames).step_by(BATCH) {
+            let count = BATCH.min(n_frames - first);
+            frames[..count * n].par_chunks_exact_mut(n).enumerate().for_each_init(
+                || vec![ZERO; self.inv.get_inplace_scratch_len()],
+                |scratch, (i, buf)| {
+                    let t = first + i;
+                    buf.fill(ZERO);
+                    for f in 0..dim_f.min(half + 1) {
+                        let at = |part: usize| y[part * plane + f * n_frames + t];
+                        let (l, r) = if f == 0 || f == half {
+                            (Complex::new(at(0), 0.0), Complex::new(at(2), 0.0))
+                        } else {
+                            (Complex::new(at(0), at(1)), Complex::new(at(2), at(3)))
+                        };
+                        buf[f] = Complex::new(l.re - r.im, l.im + r.re);
+                        if f > 0 && f < half { buf[n - f] = Complex::new(l.re + r.im, r.re - l.im); }
                     }
-                }
-                self.buf[0].im = 0.0;
-                if half < self.n_fft {
-                    self.buf[half].im = 0.0;
-                }
-                self.inv.process_with_scratch(&mut self.buf, &mut self.scratch_inv);
-                let off = t * HOP;
-                for i in 0..self.n_fft {
-                    dst[off + i] += (self.buf[i].re * inv_n) * self.win[i];
-                }
+                    self.inv.process_with_scratch(buf, scratch);
+                    for (b, &w) in buf.iter_mut().zip(&self.win) { *b *= inv_n * w; }
+                },
+            );
+            for (i, frame) in frames[..count * n].chunks_exact(n).enumerate() {
+                let off = (first + i) * HOP;
+                for (d, &v) in sum[off..].iter_mut().zip(frame) { *d += v; }
+                for (d, &v) in norm[off..].iter_mut().zip(&self.win2) { *d += v; }
             }
         }
-
-        let pad = self.n_fft / 2;
-        let mut l = vec![0.0f32; length];
-        let mut r = vec![0.0f32; length];
-        for i in 0..length {
-            let d = norm[pad + i].max(1e-8);
-            l[i] = out_l[pad + i] / d;
-            r[i] = out_r[pad + i] / d;
-        }
-        (l, r)
+        sum[half..half + length].iter().zip(&norm[half..]).map(|(v, &d)| {
+            let d = d.max(1e-8);
+            (v.re / d, v.im / d)
+        }).unzip()
     }
 }
 
@@ -355,7 +361,7 @@ fn stream_single_mdx_blocking(
     cancel: &Arc<AtomicBool>,
 ) -> Result<String, String> {
     let skey = format!("mdx:{model_id}:{}", if use_gpu { "gpu" } else { "cpu" });
-    with_file_session(dll, &skey, model_path, use_gpu, |sess, dev| {
+    with_sized_file_session(dll, &skey, model_path, use_gpu, &[("batch_size", 1)], |sess, dev| {
         let dev_lbl = dev.to_string();
         let in_name = sess.inputs()[0].name().to_string();
         let mut dec = quiet_cmd(ff)
@@ -586,8 +592,8 @@ pub async fn run_vocals_native(
         }
         fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
 
-        let tmp = std::env::temp_dir().join(format!("amara_v4_stems_{}", params.job_id));
-        let _ = fs::create_dir_all(&tmp);
+        let scratch = tempfile::Builder::new().prefix("amara_v4_stems_").tempdir().map_err(|e| e.to_string())?;
+        let tmp = scratch.path().to_path_buf();
         let rem1 = tmp.join("no_vocals.wav");
         let rem2 = tmp.join("no_voc_drums.wav");
         let out_voc = folder.join(format!("vocals.{ext}"));
@@ -722,7 +728,7 @@ pub async fn run_vocals_native(
                 "-i", &clean_win_path(&out_inst),
                 "-map", "0:v:0", "-map", "1:a:0",
                 "-c:v", "copy", "-c:a", "aac", "-b:a", "256k",
-                "-movflags", "+faststart", "-shortest",
+                "-movflags", "+faststart",
                 &clean_win_path(&k_path),
             ])
             .status();
@@ -755,12 +761,71 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stft_matches_a_plain_fourier_sum() {
+        let (n_fft, dim_f, len) = (6144usize, 3072usize, HOP * 9);
+        let left: Vec<f32> = (0..len).map(|i| ((i * i) as f32 * 0.0007).sin()).collect();
+        let right: Vec<f32> = (0..len).map(|i| ((i * 7919) % 997) as f32 / 997.0 - 0.5).collect();
+        let (n_frames, x) = StftEngine::new(n_fft).stft_mdx(&left, &right, dim_f);
+        assert_eq!(n_frames, 10);
+        for (ch, sig) in [&left, &right].into_iter().enumerate() {
+            for (f, t) in [(0, 0), (1, 3), (17, 9), (3071, 5), (1500, 0)] {
+                let (mut re, mut im) = (0.0f64, 0.0f64);
+                for i in 0..n_fft {
+                    let s = sig[reflect_sample((t * HOP + i) as isize - 3072, len)] as f64;
+                    let w = 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / n_fft as f64).cos();
+                    let a = -2.0 * std::f64::consts::PI * ((f * i) % n_fft) as f64 / n_fft as f64;
+                    re += s * w * a.cos();
+                    im += s * w * a.sin();
+                }
+                let at = |part: usize| x[(ch * 2 + part) * dim_f * n_frames + f * n_frames + t] as f64;
+                assert!((at(0) - re).abs() < 2e-3 && (at(1) - im).abs() < 2e-3, "ch={ch} f={f} t={t}: {} {re} {} {im}", at(0), at(1));
+            }
+        }
+    }
+
+    /// One minute of sound through a stem model, with the time spent outside the network.
+    #[test]
+    #[ignore = "GPU benchmark, requires local weights and ORT"]
+    fn bench_stems() {
+        let dll = require_ort_dll().unwrap();
+        let mut seed = 1u32;
+        let song: Vec<f32> = (0..SR as usize * 60).map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as f32 / 65536.0 - 0.5
+        }).collect();
+        for id in ["vocals", "drums"] {
+            let Ok(path) = require_model_file(id) else { continue };
+            with_sized_file_session(&dll, &format!("bench:{id}"), &path, true, &[("batch_size", 1)], |sess, dev| {
+                let name = sess.inputs()[0].name().to_string();
+                for round in 0..2 {
+                    let mut stream = MdxStream::new(id, name.clone(), false);
+                    let mut out = 0usize;
+                    let t = std::time::Instant::now();
+                    stream.feed(&song, &song, sess, |pl, _, _, _| { out += pl.len(); Ok(()) })?;
+                    stream.flush(sess, |pl, _, _, _| { out += pl.len(); Ok(()) })?;
+                    let all = t.elapsed();
+                    let engine = &stream.stft;
+                    let (l, dim_f) = (&song[..stream.chunk], stream.spec.dim_f);
+                    let t = std::time::Instant::now();
+                    let (n, x) = engine.stft_mdx(l, l, dim_f);
+                    let fwd = t.elapsed();
+                    let t = std::time::Instant::now();
+                    engine.istft_mdx(&x, dim_f, n, l.len());
+                    println!("{id} {dev} round={round} 60 s of audio in {all:.2?} · per chunk: stft {fwd:.1?} istft {:.1?}", t.elapsed());
+                    assert_eq!(out, song.len());
+                }
+                Ok(())
+            }).unwrap();
+        }
+    }
+
+    #[test]
     fn stft_istft_roundtrips_stereo_sine_wave() {
         let n_fft = 4096;
         let len = HOP * 15;
         let left: Vec<f32> = (0..len).map(|i| (2.0 * PI * 440.0 * i as f32 / SR as f32).sin() * 0.6).collect();
         let right: Vec<f32> = (0..len).map(|i| (2.0 * PI * 660.0 * i as f32 / SR as f32).cos() * 0.4).collect();
-        let mut eng = StftEngine::new(n_fft);
+        let eng = StftEngine::new(n_fft);
         let (nf, spec) = eng.stft_mdx(&left, &right, n_fft / 2 + 1);
         let (rl, rr) = eng.istft_mdx(&spec, n_fft / 2 + 1, nf, len);
         let mut max_err = 0.0f32;

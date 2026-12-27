@@ -88,7 +88,10 @@ export function renderClicker(ws) {
           <span class="muted-text mono" id="clk-jitv" style="font-size:0.9037rem;min-width:44px;text-align:right">${c.jitterMs} ms</span>
         </div>
 
+        <div style="display:flex;gap:16px 32px;flex-wrap:wrap">
+        ${state.platform === "windows" ? toggleRowHtml("clk-arm", t("clk.hotkey", { key: hk }), Boolean(c.armed)) : ""}
         ${toggleRowHtml("clk-d3", tOr("clk.delay", "Wait 3 seconds before starting"), c.delay3s)}
+        </div>
       </div>
 
       <div class="v3-big-num" id="clk-big">${c.countdown > 0 ? c.countdown : c.count.toLocaleString()}</div>
@@ -98,7 +101,7 @@ export function renderClicker(ws) {
             ? c.countdown > 0
               ? tOr("clk.starting", "Starting in {n}…", { n: c.countdown })
               : tOr("clk.running", "Running · press {key} to stop", { key: hk })
-            : tOr("clk.hotkey", "Global hotkey: {key} to start / stop (even when the app is in the background)", { key: hk })
+            : t(c.armed ? "clk.hotkey" : "clk.unarmed", { key: hk })
         )}
       </p>
 
@@ -114,7 +117,7 @@ export function renderClicker(ws) {
 
       <details class="v3-details log-details">
         <summary><span>${esc(t("log.title"))}</span>${iconSpan("chevron-down", "xs det-chev")}</summary>
-        <pre class="log-box">${esc(tOr("clk.ready", "Ready · Native Win32 SendInput + {key} global hotkey active.", { key: hk }))}</pre>
+        <pre class="log-box">${esc(t(c.armed ? "clk.hotkey" : "clk.unarmed", { key: hk }))}</pre>
       </details>
     </div>
   `;
@@ -130,6 +133,16 @@ export function renderClicker(ws) {
     c.jitterMs = Number(e.target.value);
     document.getElementById("clk-jitv").textContent = `${c.jitterMs} ms`;
     sync();
+  });
+  document.getElementById("clk-arm")?.addEventListener("click", async event => {
+    const enabled = !c.armed;
+    event.currentTarget.disabled = true;
+    try {
+      if (enabled) await invoke("clicker_update", { cfg: clickerCfg(c) });
+      await invoke("clicker_shortcut", { enabled });
+      c.armed = enabled;
+    } catch (err) { showToast(String(err)); }
+    hooks.renderPage();
   });
   document.getElementById("clk-d3").addEventListener("click", () => { c.delay3s = !c.delay3s; sounds.toggle(c.delay3s); sync(); hooks.renderPage(); });
   document.getElementById("clk-go").addEventListener("click", () => {

@@ -54,7 +54,8 @@ pub struct ClickerController {
     running: Arc<AtomicBool>,
     count: Arc<AtomicU64>,
     config: Arc<Mutex<ClickerConfig>>,
-    watcher_started: AtomicBool,
+    // (explicit start permission, watcher alive). A manual run only needs stop.
+    watcher: Arc<Mutex<(bool, bool)>>,
 }
 
 impl ClickerController {
@@ -67,29 +68,39 @@ impl ClickerController {
             running: Arc::new(AtomicBool::new(false)),
             count: Arc::new(AtomicU64::new(0)),
             config: Arc::new(Mutex::new(cfg)),
-            watcher_started: AtomicBool::new(false),
+            watcher: Arc::new(Mutex::new((false, false))),
         }
     }
 
-    pub fn ensure_hotkey_watcher(&self, app: AppHandle) {
-        if self.watcher_started.swap(true, Ordering::SeqCst) {
-            return;
-        }
+    pub fn set_shortcut(&self, app: AppHandle, enabled: bool) {
+        self.watcher.lock().unwrap().0 = enabled;
+        if enabled { self.ensure_hotkey_watcher(app); }
+    }
+
+    fn ensure_hotkey_watcher(&self, app: AppHandle) {
+        let mut guard = self.watcher.lock().unwrap();
+        if guard.1 { return; }
+        guard.1 = true;
+        let watcher = self.watcher.clone();
         let running = self.running.clone();
         let count = self.count.clone();
         let config = self.config.clone();
-
         thread::spawn(move || {
-            let mut was_down = false;
+            // Ignore keys already held when arming.
+            let mut was_down = true;
             loop {
                 thread::sleep(Duration::from_millis(45));
+                let mut guard = watcher.lock().unwrap();
+                if !guard.0 && !running.load(Ordering::SeqCst) {
+                    guard.1 = false;
+                    return;
+                }
                 let hk = config.lock().unwrap().hotkey.clone();
                 let down = is_key_pressed(&hk);
                 if down && !was_down {
-                    if running.load(Ordering::SeqCst) {
-                        running.store(false, Ordering::SeqCst);
+                    if running.swap(false, Ordering::SeqCst) {
                         emit_state(&app, false, count.load(Ordering::Relaxed), 0, &hk);
-                    } else {
+                    } else if guard.0 {
                         let cfg = config.lock().unwrap().clone();
                         spawn_click_loop(app.clone(), running.clone(), count.clone(), cfg);
                     }
@@ -108,7 +119,8 @@ impl ClickerController {
         if self.running.load(Ordering::SeqCst) {
             return;
         }
-        spawn_click_loop(app, self.running.clone(), self.count.clone(), cfg);
+        spawn_click_loop(app.clone(), self.running.clone(), self.count.clone(), cfg);
+        self.ensure_hotkey_watcher(app);
     }
 
     pub fn stop(&self, app: &AppHandle) {

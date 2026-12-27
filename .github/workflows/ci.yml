@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "release/**"]
   pull_request:
     branches: [main]
 
@@ -40,13 +40,15 @@ jobs:
           const jsDirs = [path.join("v4", "ui", "js"), path.join("site", "js")];
           let checked = 0;
           for (const dir of jsDirs) {
-            for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".js"))) {
+            for (const f of fs.readdirSync(dir, { recursive: true }).filter((x) => x.endsWith(".js"))) {
               execFileSync(process.execPath, ["--check", path.join(dir, f)], { stdio: "inherit" });
               checked++;
             }
           }
           console.log(`JS syntax OK: ${checked} files`);
           JS
+      - name: Interface tests
+        run: node --test v4/tests/*.mjs
 
   rust-test:
     needs: locales-and-frontend
@@ -73,7 +75,9 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev \
             patchelf \
-            libasound2-dev
+            libasound2-dev \
+            ffmpeg \
+            xvfb
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -83,3 +87,16 @@ jobs:
 
       - name: Run Rust unit tests
         run: cargo test --manifest-path v4/src-tauri/Cargo.toml --lib
+
+      - name: Run the real tools on small files (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python3 v4/tests/tools_smoke.py
+
+      - name: Open the app once (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --manifest-path v4/src-tauri/Cargo.toml
+          code=0
+          xvfb-run -a timeout 20 v4/src-tauri/target/debug/amara-suite || code=$?
+          echo "exit code $code (124 means it was still running)"
+          test "$code" = 124

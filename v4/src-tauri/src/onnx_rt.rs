@@ -19,10 +19,10 @@ use ort::ep::CUDA;
 use ort::ep::DirectML;
 use ort::ep::CPU;
 use ort::logging::LogLevel;
-use ort::session::Session;
+use ort::session::{builder::SessionBuilder, Session};
 use std::env;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 #[allow(dead_code)]
 pub const ORT_NUGET_VER: &str = "1.24.4";
@@ -163,12 +163,12 @@ pub fn init_runtime(dll_path: &Path) -> Result<(), String> {
     res.as_ref().map(|_| ()).map_err(Clone::clone)
 }
 
-fn build_file_session(path: &Path, use_gpu: bool) -> Result<(Session, String), String> {
+fn build_file_session(path: &Path, use_gpu: bool, dims: &[(&str, i64)]) -> Result<(Session, String), String> {
     if use_gpu {
         #[cfg(target_os = "windows")]
         {
             let gpu_try = (|| -> ort::Result<Session> {
-                Session::builder()?
+                fix_dims(Session::builder()?, dims)?
                     .with_log_level(LogLevel::Error)?
                     .with_memory_pattern(false)?
                     .with_parallel_execution(false)?
@@ -182,7 +182,7 @@ fn build_file_session(path: &Path, use_gpu: bool) -> Result<(Session, String), S
         #[cfg(not(target_os = "windows"))]
         {
             let gpu_try = (|| -> ort::Result<Session> {
-                Session::builder()?
+                fix_dims(Session::builder()?, dims)?
                     .with_log_level(LogLevel::Error)?
                     .with_execution_providers([CUDA::default().build().error_on_failure()])?
                     .commit_from_file(path)
@@ -194,6 +194,7 @@ fn build_file_session(path: &Path, use_gpu: bool) -> Result<(Session, String), S
     }
 
     let sess = Session::builder()
+        .and_then(|b| fix_dims(b, dims).map_err(Into::into))
         .map_err(|e| format!("ORT session builder: {e}"))?
         .with_log_level(LogLevel::Error)
         .map_err(|e| format!("ORT log level: {e}"))?
@@ -204,12 +205,18 @@ fn build_file_session(path: &Path, use_gpu: bool) -> Result<(Session, String), S
     Ok((sess, "CPU".into()))
 }
 
-fn build_memory_session(bytes: &[u8], use_gpu: bool) -> Result<(Session, String), String> {
+/// Fixes free sizes of a graph, by their names in the model, so the GPU driver can plan for them.
+fn fix_dims(mut b: SessionBuilder, dims: &[(&str, i64)]) -> ort::Result<SessionBuilder> {
+    for &(name, size) in dims { b = b.with_dimension_override(name, size)?; }
+    Ok(b)
+}
+
+fn build_memory_session(bytes: &[u8], use_gpu: bool, dims: &[(&str, i64)]) -> Result<(Session, String), String> {
     if use_gpu {
         #[cfg(target_os = "windows")]
         {
             let gpu_try = (|| -> ort::Result<Session> {
-                Session::builder()?
+                fix_dims(Session::builder()?, dims)?
                     .with_log_level(LogLevel::Error)?
                     .with_memory_pattern(false)?
                     .with_parallel_execution(false)?
@@ -223,7 +230,7 @@ fn build_memory_session(bytes: &[u8], use_gpu: bool) -> Result<(Session, String)
         #[cfg(not(target_os = "windows"))]
         {
             let gpu_try = (|| -> ort::Result<Session> {
-                Session::builder()?
+                fix_dims(Session::builder()?, dims)?
                     .with_log_level(LogLevel::Error)?
                     .with_execution_providers([CUDA::default().build().error_on_failure()])?
                     .commit_from_memory(bytes)
@@ -235,6 +242,7 @@ fn build_memory_session(bytes: &[u8], use_gpu: bool) -> Result<(Session, String)
     }
 
     let sess = Session::builder()
+        .and_then(|b| fix_dims(b, dims).map_err(Into::into))
         .map_err(|e| format!("ORT session builder: {e}"))?
         .with_log_level(LogLevel::Error)
         .map_err(|e| format!("ORT log level: {e}"))?
@@ -247,6 +255,7 @@ fn build_memory_session(bytes: &[u8], use_gpu: bool) -> Result<(Session, String)
 
 /// Acquire exclusive access to the single global ONNX session loaded from `model_path`.
 /// Safely drops any previous different session BEFORE creating the new one.
+#[cfg(test)]
 pub fn with_file_session<R, F>(
     dll_path: &Path,
     key: &str,
@@ -257,13 +266,29 @@ pub fn with_file_session<R, F>(
 where
     F: FnOnce(&mut Session, &str) -> Result<R, String>,
 {
+    with_sized_file_session(dll_path, key, model_path, use_gpu, &[], f)
+}
+
+/// `with_file_session` for a model with free sizes that are known now.
+pub fn with_sized_file_session<R, F>(
+    dll_path: &Path,
+    key: &str,
+    model_path: &Path,
+    use_gpu: bool,
+    dims: &[(&str, i64)],
+    f: F,
+) -> Result<R, String>
+where
+    F: FnOnce(&mut Session, &str) -> Result<R, String>,
+{
+    let key = dims.iter().fold(key.to_string(), |k, (_, size)| format!("{k}:{size}"));
     init_runtime(dll_path)?;
     let mut guard = holder().lock().map_err(|_| "ONNX session lock poisoned".to_string())?;
     let need_build = guard.as_ref().map(|c| c.key != key).unwrap_or(true);
     if need_build {
         // Drop previous session FIRST (DirectML 1.24.4 requirement!)
         *guard = None;
-        let (session, device_label) = build_file_session(model_path, use_gpu)?;
+        let (session, device_label) = build_file_session(model_path, use_gpu, dims)?;
         *guard = Some(CachedSession {
             key: key.to_string(),
             device_label,
@@ -275,34 +300,46 @@ where
     f(&mut cached.session, &dev)
 }
 
-/// Acquire exclusive access to the single global ONNX session built from in-memory protobuf bytes.
-pub fn with_memory_session<R, B, F>(
-    dll_path: &Path,
-    key: &str,
-    use_gpu: bool,
-    build_bytes: B,
-    f: F,
-) -> Result<R, String>
-where
-    B: FnOnce() -> Result<Vec<u8>, String>,
-    F: FnOnce(&mut Session, &str) -> Result<R, String>,
-{
-    init_runtime(dll_path)?;
-    let mut guard = holder().lock().map_err(|_| "ONNX session lock poisoned".to_string())?;
-    let need_build = guard.as_ref().map(|c| c.key != key).unwrap_or(true);
-    if need_build {
-        *guard = None;
-        let bytes = build_bytes()?;
-        let (session, device_label) = build_memory_session(&bytes, use_gpu)?;
-        *guard = Some(CachedSession {
-            key: key.to_string(),
-            device_label,
-            session,
-        });
+/// Exclusive use of the single global session, held for a whole job. The model can be reopened
+/// for another input size without letting another job in between.
+pub struct HeldSession(MutexGuard<'static, Option<CachedSession>>);
+
+impl HeldSession {
+    pub fn lock(dll_path: &Path) -> Result<Self, String> {
+        init_runtime(dll_path)?;
+        Ok(Self(holder().lock().map_err(|_| "ONNX session lock poisoned".to_string())?))
     }
-    let cached = guard.as_mut().unwrap();
-    let dev = cached.device_label.clone();
-    f(&mut cached.session, &dev)
+
+    /// Opens a model from in-memory protobuf bytes, or keeps the current one when `key` and `size`
+    /// (`w`, `h`) match. Drops the old session BEFORE creating the new one. Returns the device label.
+    pub fn open(
+        &mut self,
+        key: &str,
+        use_gpu: bool,
+        size: Option<(usize, usize)>,
+        build_bytes: impl FnOnce() -> Result<Vec<u8>, String>,
+    ) -> Result<String, String> {
+        let key = size.map_or(key.to_string(), |(w, h)| format!("{key}:{w}x{h}"));
+        if self.0.as_ref().is_none_or(|c| c.key != key) {
+            *self.0 = None;
+            let dims = size.map_or(Vec::new(), |(w, h)| vec![("w", w as i64), ("h", h as i64)]);
+            let (session, device_label) = build_memory_session(&build_bytes()?, use_gpu, &dims)?;
+            *self.0 = Some(CachedSession { key, device_label, session });
+        }
+        Ok(self.0.as_ref().unwrap().device_label.clone())
+    }
+
+    /// Whether the model of this key is loaded, in any size.
+    pub fn has(&self, key: &str) -> bool {
+        self.0.as_ref().is_some_and(|c| c.key.strip_prefix(key).is_some_and(|rest| rest.is_empty() || rest.starts_with(':')))
+    }
+
+    pub fn close(&mut self) { *self.0 = None; }
+
+    /// The session of the last successful `open`.
+    pub fn session(&mut self) -> Result<&mut Session, String> {
+        self.0.as_mut().map(|c| &mut c.session).ok_or_else(|| "No ONNX session is open".into())
+    }
 }
 
 /// Explicitly close any cached ONNX session (e.g., before deleting a model file on Windows).

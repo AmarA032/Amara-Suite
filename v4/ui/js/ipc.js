@@ -155,6 +155,7 @@ const MOCK_THEMES = [
 ];
 const MOCK_UFUK = { id: "ufuk", dark: true, bg: "#000000", side: "#050506", surface: "#111113", surface2: "#1a1a1d", border: "#2a2a2e", text: "#f5f5f7", muted: "#8e8e93", accent: "#f5f5f7", accent2: "#a1a1a6", on_accent: "#000000", glow: [] };
 const MOCK_SPECIAL_THEMES = [
+  { id: "cloud", dark: false, bg: "#cee3f4", side: "#dcecf8", surface: "#eef6fc", surface2: "#e1f0fa", border: "#adc8dd", text: "#203c54", muted: "#435e76", accent: "#326990", accent2: "#527fa0", on_accent: "#ffffff", glow: [] },
   { id: "earth", dark: true, bg: "#000000", side: "#04060a", surface: "#0d1118", surface2: "#141a24", border: "#222c3c", text: "#f2f6fb", muted: "#8b98ab", accent: "#60a5fa", accent2: "#fbbf64", on_accent: "#030b16", glow: [] },
   { id: "moon", dark: true, bg: "#000000", side: "#050507", surface: "#101114", surface2: "#181a1f", border: "#2a2d35", text: "#f4f6fa", muted: "#9095a0", accent: "#d6deec", accent2: "#8fa1be", on_accent: "#07080b", glow: [] },
 ];
@@ -185,6 +186,9 @@ const mockSettings = {
   particle_style: "stars",
   uwu: false,
   animations: true,
+  immersive_active_bar: true,
+  active_bar_style: "glass",
+  moon_halftone: true,
   morph: true,
   morph_ms: 540,
   font_size: 10,
@@ -222,7 +226,7 @@ async function fetchMockLocale(code) {
 async function mockInvoke(cmd, args) {
   if (cmd === "get_bootstrap") {
     return {
-      version: "4.0.1",
+      version: "4.0.2",
       boot_ms: 4,
       platform: "windows",
       data_dir: "C:\\Users\\Demo\\AppData\\Roaming\\AmaraSuite",
@@ -238,12 +242,12 @@ async function mockInvoke(cmd, args) {
   if (cmd === "get_locale") return fetchMockLocale(args.lang || "en");
   if (cmd === "save_settings") { Object.assign(mockSettings, args.patch || {}); return { ...mockSettings }; }
   if (cmd === "cmd_set_autostart") { mockSettings.autostart = Boolean(args.enabled); return mockSettings.autostart; }
-  if (cmd === "cmd_power_action" || cmd === "cmd_notify") return null;
+  if (cmd === "cmd_cancel_countdown" || cmd === "cmd_power_action" || cmd === "cmd_notify" || cmd === "cmd_window_ready") return null;
   if (cmd === "cmd_check_update") {
     return {
       available: false,
-      current_version: "4.0.1",
-      latest_version: "4.0.1",
+      current_version: "4.0.2",
+      latest_version: "4.0.2",
       notes: "",
       page_url: "https://github.com/AmarA032/Amara-Suite/releases/latest",
       asset_name: "",
@@ -300,6 +304,7 @@ async function mockInvoke(cmd, args) {
   if (cmd === "set_taskbar_progress") return null;
   if (cmd === "clicker_status") return { running: false, count: 0, countdown: 0, hotkey: mockSettings.clicker_hotkey };
   if (cmd === "validate_url") return /^https?:\/\/\S+\.\S+/.test((args.raw || "").trim());
+  if (cmd === "clear_history") return null;
   if (cmd === "get_history") return [];
   if (cmd === "cmd_preview_encode") {
     const o = args.opts || {};
@@ -318,7 +323,7 @@ async function mockInvoke(cmd, args) {
       images_fingerprinted: 412,
       elapsed_ms: 84,
       threads: 16,
-      total_wasted_bytes: 18420000,
+      total_wasted_bytes: 14200000,
       exact_groups: [
         {
           kind: "exact",
@@ -331,7 +336,7 @@ async function mockInvoke(cmd, args) {
           ],
         },
       ],
-      similar_groups: [
+      similar_groups: !args.req.include_similar ? [] : [
         {
           kind: "similar",
           signature: "8f3c1e9a4b207d11",
@@ -345,7 +350,7 @@ async function mockInvoke(cmd, args) {
       ],
     };
   }
-  if (cmd === "cmd_trash_files") return { moved: (args.paths || []).length, failed: 0, freed_bytes: 14200000 };
+  if (cmd === "cmd_trash_files") return { moved: (args.copies || []).length, failed: 0, freed_bytes: 14200000 };
   if (cmd === "cmd_inspect_exif") {
     return {
       path: args.path, name: String(args.path || "").split(/[\\/]/).pop(), format: "JPEG", size_bytes: 4280000,

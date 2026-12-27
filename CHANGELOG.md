@@ -4,6 +4,36 @@ All notable changes to **Amara Suite** are documented in this file.
 
 ---
 
+## [4.0.2] - Faster engines, sturdier files, a bit of winter
+
+### Fixed
+- **EXIF Cleaner:** transparent and animated WebP files no longer break when cleaned. If you cleaned WebP files in place with 4.0.0 or 4.0.1, please check them. Metadata inside WebP is now found, and phone photos stay upright after cleaning.
+- **Photo tools:** portrait phone photos no longer come out lying on their side.
+- **Video Downloader:** downloading a video as MP3 can no longer replace a video with the same name. Asking for the same video in another quality really downloads it, next to the first one.
+- **AI Upscaler, Background Remover, FPS Booster:** videos whose sound ends before the picture no longer fail. Films with TrueHD or WMA sound work too, also in 3D LUT Studio and with burned-in subtitles.
+- **AI Upscaler:** all audio tracks of a film are kept, not only the first one. Colours no longer shift.
+- **Converter:** AV1 works again.
+- **File Compressor:** photos never get bigger, and WebP gets properly smaller.
+- **Audio Normalize:** WMV and FLV files work.
+- **Auto Clicker:** the keyboard shortcut only works after you switch it on, so it cannot start by accident in a game.
+- Upright phone videos keep their shape in the AI tools.
+
+### Faster
+- Cutting pieces out of long videos, the film strip, speed changes, loudness levelling, video background removal and the duplicate finder take much less time.
+- The upscaler skips black bars and parts of the picture that did not change.
+- **Fast** in the AI Upscaler now uses the General model on a slightly smaller picture. Much sharper than before, at about half the time of Best quality.
+- The app starts faster and rests while it is minimised or in the tray.
+
+### Added
+- New layout, a Cloud theme and smoother controls.
+- Battery saver modes, and a mini progress bar on Windows.
+- Drag a finished file straight out of the app (Windows).
+- Missing NVIDIA files for AI Subtitles can be installed with one click, after asking you.
+- Image Tools: pick a whole folder, choose the PNG compression level, keep EXIF data.
+- Snow until 7 January, with a small tree in the corner. The snowflake button at the top turns it off.
+
+---
+
 ## [4.0.1] - Signed Auto-Updater & Seamless v3 Upgrade
 
 ### Added

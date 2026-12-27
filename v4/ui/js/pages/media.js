@@ -9,6 +9,7 @@
  *  - GIF Studio (`08_gif.png`)
  *  - Audio Normalize (`12_normalize.png`)
  */
+import { motionEnabled, setSwitchChecked } from "../convert-motion.js";
 import { asBytes, fileToUrl, invoke, isTauri, openExternal, pickFile, pickFiles } from "../ipc.js";
 import { audioCardSlotHtml, mountAudioCard } from "../waveform.js";
 import {
@@ -32,6 +33,7 @@ import {
   VIDEO_EXTS,
   advDetailsHtml,
   bindJobFooter,
+  bindJobInput,
   bindPresetMenu,
   dropZoneHtml,
   ensureDepsOrPrompt,
@@ -259,7 +261,10 @@ export function renderDownload(ws) {
             ${
               yt
                 ? yt.found
-                  ? `<span class="muted-text mono" style="font-size:0.8296rem">yt-dlp ${esc(yt.version)}</span>`
+                  ? `<div class="row-inline" style="gap:8px">
+                       <span class="muted-text mono" style="font-size:0.8296rem">yt-dlp ${esc(yt.version)}</span>
+                       <button type="button" class="btn-ghost" id="dl-upd-yt" style="font-size:0.8296rem;padding:4px 8px">${iconSpan("refresh-cw", "xs")}<span>${esc(tOr("dl.update_yt", "Update yt-dlp"))}</span></button>
+                     </div>`
                   : `<button type="button" class="btn-ghost" id="dl-get-yt" style="color:var(--warning);font-size:0.8889rem">${iconSpan("download", "xs")}<span>${esc(t("dep.yt_btn"))}</span></button>`
                 : `<span class="muted-text" style="font-size:0.8296rem">${esc(tOr("dl.checking_yt", "Checking yt-dlp…"))}</span>`
             }
@@ -271,6 +276,11 @@ export function renderDownload(ws) {
       <div class="page-primary-row" data-morph="primary">
         <button type="button" class="btn-primary" id="dl-go" ${slot.running ? "disabled" : ""}>${esc(primaryLabel(tOr("dl.start", "Start download")))}</button>
         ${slot.running ? `<button type="button" class="btn-danger" id="cancel-download">${esc(t("job.cancel"))}</button>` : ""}
+        ${
+          slot.state === "err" && /yt-dlp|challenge|ejs|403|sign in|unable to extract|report this issue|nsig|player/i.test(`${slot.error || ""} ${(slot.logs || []).slice(-12).join(" ")}`)
+            ? `<button type="button" class="btn-outline" id="dl-err-upd-yt" title="${esc(tOr("dl.update_hint", "YouTube may need a newer yt-dlp release."))}" style="font-size:0.8593rem">${iconSpan("refresh-cw", "xs")}<span>${esc(tOr("dl.update_yt", "Update yt-dlp"))}</span></button>`
+            : ""
+        }
       </div>
 
       ${renderJobFooterHtml("download")}
@@ -369,6 +379,15 @@ export function renderDownload(ws) {
   document.getElementById("dl-get-yt")?.addEventListener("click", async () => {
     await ensureDepsOrPrompt({ tool: "ytdlp" }, { toastIfReady: true });
   });
+  const doUpdateYtdlp = async () => {
+    const ok = await ensureDepsOrPrompt({ tool: "ytdlp", force: true }, { force: true, forceToast: true });
+    if (ok) {
+      state.ytdlp = await invoke("get_ytdlp_status").catch(() => state.ytdlp);
+      if (state.activePage === "download") hooks.renderPage();
+    }
+  };
+  document.getElementById("dl-upd-yt")?.addEventListener("click", doUpdateYtdlp);
+  document.getElementById("dl-err-upd-yt")?.addEventListener("click", doUpdateYtdlp);
 
   document.getElementById("dl-go").addEventListener("click", async () => {
     const raw = d.url.trim();
@@ -552,7 +571,7 @@ export function renderConvert(ws) {
       sounds.click();
       hooks.renderPage();
       const nc = ws.querySelector(".card");
-      if (nc && oldH > 20 && !document.body.classList.contains("no-anim") && typeof nc.animate === "function") {
+      if (nc && oldH > 20 && motionEnabled() && typeof nc.animate === "function") {
         const newH = nc.offsetHeight;
         nc.style.overflow = "hidden";
         const a = nc.animate(
@@ -568,7 +587,7 @@ export function renderConvert(ws) {
     const info = await pickSingleMedia([...VIDEO_EXTS, ...AUDIO_EXTS]);
     if (info) { c.file = info; sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("conv-clr")?.addEventListener("click", () => { c.file = null; hooks.renderPage(); });
+  bindJobInput("convert", "conv-clr", c, () => { c.file = null; });
   if (c.uiMode === "advanced") {
     bindEncodePanel(ws, "ep-conv", c, CONVERT_PRESET_GROUPS, f, () => hooks.renderPage(), "convert");
   } else {
@@ -759,7 +778,7 @@ export function renderCompress(ws) {
       sounds.click();
       hooks.renderPage();
       const nc = ws.querySelector(".card");
-      if (nc && oldH > 20 && !document.body.classList.contains("no-anim") && typeof nc.animate === "function") {
+      if (nc && oldH > 20 && motionEnabled() && typeof nc.animate === "function") {
         const newH = nc.offsetHeight;
         nc.style.overflow = "hidden";
         const a = nc.animate(
@@ -775,7 +794,7 @@ export function renderCompress(ws) {
     const info = await pickSingleMedia([...VIDEO_EXTS, ...IMG_EXTS]);
     if (info) { c.file = info; sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("comp-clr")?.addEventListener("click", () => { c.file = null; hooks.renderPage(); });
+  bindJobInput("compress", "comp-clr", c, () => { c.file = null; });
   if (c.uiMode === "advanced" && !isImg) {
     bindEncodePanel(ws, "ep-comp", c, COMPRESS_PRESET_GROUPS, f, () => hooks.renderPage(), "compress");
   } else if (c.uiMode === "advanced" && isImg) {
@@ -1050,7 +1069,7 @@ export function renderCut(ws) {
     const info = await pickSingleMedia([...VIDEO_EXTS, ...AUDIO_EXTS]);
     if (info) { logFileLoaded("cut", info); sounds.drop(); loadFileIntoCut(info); }
   });
-  document.getElementById("cut-clr")?.addEventListener("click", () => { c.file = null; c.segments = []; c.thumbs = []; hooks.renderPage(); });
+  bindJobInput("cut", "cut-clr", c, () => { c.file = null; c.segments = []; c.thumbs = []; });
 
   if (f) {
     const player = document.getElementById("cut-player");
@@ -1193,9 +1212,9 @@ export function renderCut(ws) {
       const swL = document.getElementById("cut-lossless");
       const swF = document.getElementById("cut-fade");
       const swM = document.getElementById("cut-mute");
-      if (swL) swL.setAttribute("aria-checked", String(Boolean(c.lossless)));
-      if (swF) swF.setAttribute("aria-checked", String(Boolean(c.fade)));
-      if (swM) swM.setAttribute("aria-checked", String(Boolean(c.mute)));
+      setSwitchChecked(swL, c.lossless);
+      setSwitchChecked(swF, c.fade);
+      setSwitchChecked(swM, c.mute);
       drawTimeline();
     };
 
@@ -1424,7 +1443,7 @@ export function renderSpeed(ws) {
     const info = await pickSingleMedia([...VIDEO_EXTS, ...AUDIO_EXTS]);
     if (info) { s.file = info; sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("spd-clr")?.addEventListener("click", () => { s.file = null; hooks.renderPage(); });
+  bindJobInput("speed", "spd-clr", s, () => { s.file = null; });
   ws.querySelectorAll("[data-sp]").forEach((b) => b.addEventListener("click", () => { s.speed = Number(b.dataset.sp); sounds.click(); hooks.renderPage(); }));
   ws.querySelectorAll("[data-sd]").forEach((b) => b.addEventListener("click", () => { s.direction = b.dataset.sd; sounds.click(); hooks.renderPage(); }));
   ws.querySelectorAll("[data-sl]").forEach((b) => b.addEventListener("click", () => { s.loops = Number(b.dataset.sl); sounds.click(); hooks.renderPage(); }));
@@ -1585,7 +1604,7 @@ export function renderVertical(ws) {
     const info = await pickSingleMedia(VIDEO_EXTS);
     if (info) { v.file = info; v._pvImg = null; v._pvPath = ""; logFileLoaded("vertical", info); sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("vt-clr")?.addEventListener("click", () => { v.file = null; v._pvImg = null; v._pvPath = ""; hooks.renderPage(); });
+  bindJobInput("vertical", "vt-clr", v, () => { v.file = null; v._pvImg = null; v._pvPath = ""; });
   ws.querySelectorAll("[data-vm]").forEach((b) => b.addEventListener("click", () => { v.mode = b.dataset.vm; sounds.click(); hooks.renderPage(); }));
   document.getElementById("vt-pan")?.addEventListener("input", (e) => {
     v.pan = Number(e.target.value) / 100;
@@ -1875,7 +1894,7 @@ export function renderGif(ws) {
     sounds.drop();
     hooks.renderPage();
   });
-  document.getElementById("gif-clr")?.addEventListener("click", () => { g.file = null; g.photos = []; g._strip = []; g._stripPath = ""; hooks.renderPage(); });
+  bindJobInput("gif", "gif-clr", g, () => { g.file = null; g.photos = []; g._strip = []; g._stripPath = ""; });
   ws.querySelectorAll("[data-gdur]").forEach((b) => b.addEventListener("click", () => {
     const len = Number(b.dataset.gdur);
     g.end = Number(Math.min(dur || (g.start + len), (g.start || 0) + len).toFixed(1));
@@ -1985,7 +2004,7 @@ export function renderNormalize(ws) {
     const info = await pickSingleMedia([...VIDEO_EXTS, ...AUDIO_EXTS]);
     if (info) { n.file = info; sounds.drop(); hooks.renderPage(); }
   });
-  document.getElementById("nm-clr")?.addEventListener("click", () => { n.file = null; hooks.renderPage(); });
+  bindJobInput("normalize", "nm-clr", n, () => { n.file = null; });
   ws.querySelectorAll("[data-np]").forEach((b) => b.addEventListener("click", () => { n.preset = b.dataset.np; sounds.click(); hooks.renderPage(); }));
 
   document.getElementById("nm-go").addEventListener("click", async () => {

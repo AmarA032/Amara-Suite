@@ -17,36 +17,40 @@
   src: url("../assets/fonts/Montserrat-Light.ttf") format("truetype");
   font-weight: 300;
   font-style: normal;
+  font-display: swap;
 }
 @font-face {
   font-family: "Montserrat";
   src: url("../assets/fonts/Montserrat-Regular.ttf") format("truetype");
   font-weight: 400;
   font-style: normal;
+  font-display: swap;
 }
 @font-face {
   font-family: "Montserrat";
   src: url("../assets/fonts/Montserrat-Medium.ttf") format("truetype");
   font-weight: 500;
   font-style: normal;
+  font-display: swap;
 }
 @font-face {
   font-family: "Montserrat";
   src: url("../assets/fonts/Montserrat-SemiBold.ttf") format("truetype");
   font-weight: 600;
   font-style: normal;
+  font-display: swap;
 }
 @font-face {
   font-family: "Montserrat";
   src: url("../assets/fonts/Montserrat-Bold.ttf") format("truetype");
   font-weight: 700;
   font-style: normal;
+  font-display: swap;
 }
 
 :root {
   --bg: #000000;
   --side: #050506;
-  --side-bg: linear-gradient(180deg, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0.36) 55%, rgba(0, 0, 0, 0.22) 100%);
   --side-line: rgba(245, 245, 247, 0.06);
   --surface: #111113;
   --surface2: #1a1a1d;
@@ -234,6 +238,43 @@ button:disabled {
   color: var(--text);
 }
 
+@media (max-width: 1100px) {
+  .win-controls .win-btn { width: 32px; }
+}
+#win-snow[hidden] { display: none; }
+#win-snow svg { width: 17px; height: 17px; stroke-width: 1.65; }
+#win-snow[aria-pressed="true"] { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
+#win-snow[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--text) 14%, transparent); }
+#snowfall {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 29;
+  pointer-events: none;
+}
+
+#winter-tree {
+  position: absolute;
+  inset-inline-end: 6px;
+  bottom: -3px;
+  z-index: 3;
+  width: 90px;
+  height: 116px;
+  pointer-events: none;
+}
+#winter-tree canvas { position: absolute; left: -18px; top: 0; width: 126px; height: 100%; }
+/* Only the fir itself takes clicks, not the empty corners around it. */
+#winter-tree button {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  pointer-events: auto;
+  clip-path: polygon(50% 6%, 88% 96%, 12% 96%);
+}
 .win-btn.close:hover {
   background: #c42b1c;
   color: #ffffff;
@@ -251,13 +292,13 @@ button:disabled {
    Left Sidebar — exact 1:1 proportions from 01_home.webp & sidebar.py
    -------------------------------------------------------------------------- */
 .sidebar {
+  --selection-fill: color-mix(in srgb, var(--text) 17%, transparent);
   width: var(--sidebar-w);
   flex: 0 0 var(--sidebar-w);
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--side-bg);
-  border-inline-end: 1px solid var(--side-line);
+  background: transparent;
   padding: 18px 12px 12px;
   position: relative;
   z-index: 20;
@@ -266,7 +307,7 @@ button:disabled {
 .brand-mark {
   padding: 2px 6px 14px;
   cursor: pointer;
-  border-bottom: 1px solid var(--side-line);
+  border-bottom: 1px solid transparent;
   margin-bottom: 14px;
   -webkit-app-region: drag;
 }
@@ -339,20 +380,6 @@ button:disabled {
   padding-inline-end: 2px;
 }
 
-/* Spring GlowBar active indicator matching sidebar.py BAR_W=3 */
-.glow-bar {
-  position: absolute;
-  inset-inline-start: 4px;
-  width: 3px;
-  height: 18px;
-  border-radius: 2px;
-  background: var(--accent);
-  pointer-events: none;
-  opacity: 0;
-  transition: transform 0.28s cubic-bezier(0.22, 1.25, 0.36, 1), opacity 0.18s ease;
-  z-index: 3;
-}
-
 .nav-item {
   width: 100%;
   height: 35px;
@@ -381,16 +408,6 @@ button:disabled {
 .nav-item:hover {
   background: rgba(255, 255, 255, 0.04);
   color: var(--text);
-}
-
-.nav-item.is-active {
-  background: rgba(255, 255, 255, 0.075);
-  color: var(--text);
-  font-weight: 500;
-}
-
-.nav-item.is-active .svg-icon {
-  color: var(--accent);
 }
 
 .nav-item .nav-text {
@@ -441,6 +458,124 @@ button:disabled {
   color: var(--text);
 }
 
+.sidebar .nav-item.is-active,
+.sidebar .cat-btn.is-current-group {
+  background: var(--selection-fill);
+  transition-property: color;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.sidebar[data-focus="glass"] :is(.nav-item, .cat-btn) {
+  position: relative;
+  isolation: isolate;
+  --glass-ink: var(--text);
+}
+.sidebar[data-focus="glass"] :is(.nav-item, .cat-btn)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(.94, .78);
+  border-radius: 10px;
+  background:
+    linear-gradient(109deg, transparent 38%, color-mix(in srgb, var(--glass-ink) 7%, transparent) 48%, transparent 60%) 0 0 / 300% 100%,
+    linear-gradient(154deg, color-mix(in srgb, var(--glass-ink) 14%, transparent),
+      color-mix(in srgb, var(--glass-ink) 5%, transparent) 64%,
+      color-mix(in srgb, var(--glass-ink) 11%, transparent)),
+    color-mix(in srgb, var(--bg) 58%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--glass-ink) 10%, transparent),
+    inset 0 1px 1px color-mix(in srgb, var(--glass-ink) 12%, transparent);
+}
+.sidebar[data-focus="glass"] :is(.nav-item.is-active, .cat-btn.is-current-group) {
+  background: transparent;
+}
+.sidebar[data-focus="glass"] :is(.nav-item.is-active, .cat-btn.is-current-group)::before {
+  opacity: 1;
+  transform: none;
+  backdrop-filter: blur(10px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.effects-paused) body:not(.no-anim) .sidebar[data-focus="glass"] :is(.nav-item, .cat-btn)::before {
+    transition: opacity .24s ease-out, transform .28s ease-out;
+  }
+  html:not(.effects-paused) body:not(.no-anim) .sidebar[data-focus="glass"] :is(.nav-item.is-active, .cat-btn.is-current-group)::before {
+    transition: opacity .3s ease, transform .43s cubic-bezier(.22,.82,.26,1.24);
+    animation: focus-sweep .72s ease-out;
+  }
+}
+@keyframes focus-sweep { from { background-position: 100% 0, 0 0; } to { background-position: 0 0, 0 0; } }
+.sidebar[data-focus="silk"] {
+  --silk-fill: linear-gradient(164deg, color-mix(in srgb, var(--text) 21%, transparent),
+    color-mix(in srgb, var(--text) 10%, transparent) 83%);
+}
+.sidebar[data-focus="silk"]:not(.is-flowing) :is(.nav-item.is-active, .cat-btn.is-current-group) {
+  background: var(--silk-fill);
+}
+.sidebar .selection-flow {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(118deg, transparent 38%, color-mix(in srgb, var(--text) 10%, transparent) 48%, transparent 60%) 100% 0 / 300% 100%, var(--silk-fill);
+  transform-origin: top left;
+}
+
+.sidebar.is-flowing :is(.nav-item, .cat-btn) {
+  transition-property: color;
+}
+
+.sidebar.has-active-bar :is(.nav-item.is-active, .cat-btn.is-current-group),
+.sidebar.is-flowing :is(.nav-item.is-active, .cat-btn.is-current-group) {
+  background: transparent;
+}
+
+.sidebar.has-active-bar .nav-item.is-active > .nav-text,
+.sidebar.has-active-bar .cat-btn.is-current-group > .cat-label {
+  text-shadow: 0 1px 1px rgb(0 0 0 / 65%);
+}
+
+.theme-light .sidebar.has-active-bar :is(.nav-item.is-active > .nav-text, .cat-btn.is-current-group > .cat-label) {
+  text-shadow: 0 1px 1px rgb(0 0 0 / 18%);
+}
+
+.sidebar .active-bar {
+  position: absolute;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.effects-paused) body:not(.no-anim) .sidebar :is(.nav-item, .cat-btn) .svg-icon:not(.chev) {
+    transition: color 0.16s ease;
+  }
+}
+
+.sidebar .nav-item.is-active .svg-icon,
+.sidebar .cat-btn.is-current-group .svg-icon:not(.chev) {
+  color: var(--accent);
+}
+
+body.no-anim :is(.nav-item, .cat-btn),
+html.effects-paused :is(.nav-item, .cat-btn) {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar :is(.nav-item, .cat-btn, .cat-tray) { transition: none; }
+}
+
+html.effects-paused *,
+html.effects-paused *::before,
+html.effects-paused *::after {
+  animation-play-state: paused !important;
+}
+
 .cat-btn .cat-label {
   flex: 1;
 }
@@ -474,7 +609,7 @@ button:disabled {
 }
 
 .side-footer {
-  border-top: 1px solid var(--side-line);
+  border-top: 1px solid transparent;
   padding-top: 10px;
   margin-top: 8px;
   display: flex;
@@ -565,7 +700,7 @@ button:disabled {
 
 .page-wrap.home-wrap {
   max-width: 1020px;
-  min-height: calc(100vh - 104px);
+  min-height: 0;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
@@ -597,7 +732,6 @@ button:disabled {
   .wf-bar.is-loading {
     animation: none !important;
   }
-  .glow-bar,
   .cat-tray,
   .seg-ink,
   .switch,
@@ -615,6 +749,9 @@ button:disabled {
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
 }
 ::-webkit-scrollbar-track {
   background: transparent;

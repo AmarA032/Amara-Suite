@@ -1,3 +1,4 @@
+import { requestEffectFrame } from "./effect-frames.js";
 /**
  * Amara Suite v4.0 — Real-Time WebGL2 Optical Glass Refraction Engine
  * Mounts an in-element WebGL2 optical glass slab canvas inside every file drop box
@@ -25,7 +26,9 @@ uniform vec2 u_size;        // canvas physical px (w, h)
 uniform vec2 u_win;         // viewport CSS px (W, H)
 uniform vec4 u_rect;        // element CSS rect (left, top, width, height)
 uniform float u_dpr;
-uniform float u_radius;     // corner radius in physical px
+uniform vec3 u_radius;      // top left, top right, bottom in physical px
+uniform vec4 u_moonRect;    // CSS image rectangle, zero width for other themes
+uniform float u_moonOpacity;
 uniform float u_time;
 uniform vec2 u_mouse;       // smoothed pointer in local physical px (origin bottom-left)
 uniform float u_mouseNear;  // 0..1 proximity / hover energy
@@ -117,6 +120,10 @@ vec2 toScreenCss(vec2 localPx) {
 
 // Sample real object-fit:cover background photo (Moon / Earth) at CSS screen point
 vec3 sampleCelestial(vec2 sc) {
+  if (u_moonRect.z > 0.0) {
+    vec2 moonUV = (sc - u_moonRect.xy) / u_moonRect.zw;
+    return texture(u_bgTex, clamp(moonUV, 0.002, 0.998)).rgb * u_moonOpacity;
+  }
   vec2 vw = max(u_win, vec2(1.0));
   vec2 img = max(u_imgSize, vec2(1.0));
   float sRatio = vw.x / vw.y;
@@ -205,7 +212,8 @@ void main() {
   vec2 p = gl_FragCoord.xy;
   vec2 halfSize = u_size * 0.5;
   vec2 rel = p - halfSize;
-  float rad = min(u_radius, min(halfSize.x, halfSize.y) - 1.0);
+  float corner = rel.y > 0.0 ? (rel.x < 0.0 ? u_radius.x : u_radius.y) : u_radius.z;
+  float rad = min(corner, min(halfSize.x, halfSize.y) - 1.0);
   vec2 q = abs(rel) - (halfSize - vec2(rad));
   float sd = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - rad;
 
@@ -228,6 +236,13 @@ void main() {
   );
   // Outward unit normal = -normalize(gradIn)
   vec2 n2 = length(gradIn) > 1e-4 ? -normalize(gradIn) : vec2(0.0, 1.0);
+  // Follow the enlarged arc with the optical bevel as well as the outer mask.
+  if (rad > u_radius.z && max(q.x, q.y) > 0.0) {
+    vec2 arc = max(q, vec2(0.0));
+    float weight = smoothstep(0.0, rad * 0.35, length(arc));
+    dSmooth = mix(dSmooth, dIn, weight);
+    n2 = mix(n2, sign(rel) * normalize(arc), weight);
+  }
 
   // Side-edge emphasis: lush thick curved crystal walls on left & right + smooth inward optical lens
   float sideWeight = n2.x * n2.x;
@@ -424,6 +439,8 @@ function compileShader(gl, type, src) {
 }
 
 const instances = new Set();
+const slabPool = [];
+const MAX_POOL_SLABS = 2;
 let rafId = 0;
 let lastTs = 0;
 let ufukRef = null;
@@ -458,6 +475,7 @@ function ensureCelestialImg(kind) {
 function bindGlobalPointer() {
   if (globalBound) return;
   globalBound = true;
+  window.addEventListener("resize", startLoop, { passive: true });
   window.addEventListener(
     "pointermove",
     (e) => {
@@ -516,7 +534,7 @@ class GlassSlab {
       depth: false,
       stencil: false,
       premultipliedAlpha: false,
-      powerPreference: "low-power",
+      powerPreference: "high-performance",
     });
 
     this.mx = 0;
@@ -586,7 +604,7 @@ class GlassSlab {
     this.imgH = 1;
 
     const names = [
-      "u_size", "u_win", "u_rect", "u_dpr", "u_radius", "u_time",
+      "u_size", "u_win", "u_rect", "u_dpr", "u_radius", "u_moonRect", "u_moonOpacity", "u_time",
       "u_mouse", "u_mouseNear", "u_hover", "u_drag", "u_mode",
       "u_isLight", "u_live", "u_accent", "u_bg", "u_glow1", "u_glow2",
       "u_bgTex", "u_imgSize", "u_imgFlip", "u_ufukGeo", "u_ufukDyn",
@@ -662,7 +680,7 @@ class GlassSlab {
     this.hover += (targetHover - this.hover) * (animOn ? 1 - Math.exp(-dt * 8.0) : 1.0);
     this.drag += (isDrag - this.drag) * (animOn ? 1 - Math.exp(-dt * 12.0) : 1.0);
 
-    const radiusCss = this.host.classList.contains("glass-stage") ? 16 : 14;
+    const style = getComputedStyle(this.host);
     const th = this.theme;
     const uf = th.mode === 2 && ufukRef?.getOpticalState ? ufukRef.getOpticalState() : null;
 
@@ -681,7 +699,14 @@ class GlassSlab {
     gl.uniform2f(this.u.u_win, Math.max(1, window.innerWidth), Math.max(1, window.innerHeight));
     gl.uniform4f(this.u.u_rect, rect.left, rect.top, rect.width, rect.height);
     gl.uniform1f(this.u.u_dpr, dpr);
-    gl.uniform1f(this.u.u_radius, radiusCss * dpr);
+    gl.uniform3f(this.u.u_radius, parseFloat(style.borderTopLeftRadius) * dpr,
+      parseFloat(style.borderTopRightRadius) * dpr, parseFloat(style.borderBottomLeftRadius) * dpr);
+    const moon = th.celestialKind === "moon" && document.getElementById("celestial-img");
+    if (moon) {
+      const photo = moon.getBoundingClientRect();
+      gl.uniform4f(this.u.u_moonRect, photo.left, photo.top, photo.width, photo.height);
+      gl.uniform1f(this.u.u_moonOpacity, Number(getComputedStyle(moon).opacity));
+    } else gl.uniform4f(this.u.u_moonRect, 0, 0, 0, 0);
     gl.uniform1f(this.u.u_time, this.time);
     gl.uniform2f(this.u.u_mouse, this.mx, this.my);
     gl.uniform1f(this.u.u_mouseNear, this.mouseNear);
@@ -707,6 +732,22 @@ class GlassSlab {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
+  attach(host) {
+    this.host = host;
+    this.hover = 0;
+    this.drag = 0;
+    if (this.canvas.parentElement !== host) {
+      host.prepend(this.canvas);
+    }
+  }
+
+  detach() {
+    this.host = null;
+    if (this.canvas && this.canvas.parentElement) {
+      this.canvas.remove();
+    }
+  }
+
   destroy() {
     if (this.gl) {
       try {
@@ -718,8 +759,31 @@ class GlassSlab {
       } catch {}
       this.gl = null;
     }
+    this.host = null;
     this.canvas?.remove();
   }
+}
+
+function recycleSlab(inst) {
+  instances.delete(inst);
+  if (inst.gl && !inst.gl.isContextLost() && slabPool.length < MAX_POOL_SLABS) {
+    inst.detach();
+    slabPool.push(inst);
+  } else {
+    inst.destroy();
+  }
+}
+
+function acquireSlab(host) {
+  while (slabPool.length > 0) {
+    const warm = slabPool.pop();
+    if (warm.gl && !warm.gl.isContextLost()) {
+      warm.attach(host);
+      return warm;
+    }
+    warm.destroy();
+  }
+  return new GlassSlab(host);
 }
 
 function tickAll(now) {
@@ -728,28 +792,27 @@ function tickAll(now) {
   lastTs = now;
 
   for (const inst of Array.from(instances)) {
-    if (!inst.host.isConnected) {
-      inst.destroy();
-      instances.delete(inst);
+    if (!inst.host || !inst.host.isConnected) {
+      recycleSlab(inst);
       continue;
     }
     inst.render(dt);
   }
 
   if (instances.size > 0 && !document.hidden && state.settings.animations !== false) {
-    rafId = requestAnimationFrame(tickAll);
+    rafId = requestEffectFrame(tickAll);
   }
 }
 
 function startLoop() {
   if (rafId || instances.size === 0) return;
   lastTs = performance.now();
-  rafId = requestAnimationFrame(tickAll);
+  rafId = requestEffectFrame(tickAll);
 }
 
 function requestStaticRedraw() {
   for (const inst of instances) {
-    if (inst.host.isConnected) inst.render(0.016);
+    if (inst.host && inst.host.isConnected) inst.render(0.016);
   }
 }
 
@@ -757,21 +820,32 @@ export function attachUfukSource(ufukEngine) {
   ufukRef = ufukEngine || null;
 }
 
+/** Detach live WebGL2 glass slabs into the warm pool BEFORE `ws.innerHTML` wipes the DOM (0ms re-attach!). */
+export function releaseGlassDropZones(root) {
+  for (const inst of Array.from(instances)) {
+    if (!root || !inst.host || !inst.host.isConnected || root.contains(inst.host)) {
+      recycleSlab(inst);
+    }
+  }
+}
+
 export function mountGlassDropZones(root) {
   bindGlobalPointer();
   for (const inst of Array.from(instances)) {
-    if (!inst.host.isConnected) {
-      inst.destroy();
-      instances.delete(inst);
+    if (!inst.host || !inst.host.isConnected) {
+      recycleSlab(inst);
     }
   }
   const hosts = (root || document).querySelectorAll(".glass-stage[data-glass-box='1'], .drop-zone.is-glass-drop[data-glass-box='1']");
+  if (!hosts.length) return;
   const theme = readThemeState();
   hosts.forEach((host) => {
     if (host.querySelector(":scope > .glass-refract-cv")) return;
-    const slab = new GlassSlab(host);
+    const slab = acquireSlab(host);
     if (slab.gl) {
+      const modeChanged = slab.theme.mode !== theme.mode || slab.theme.celestialKind !== theme.celestialKind;
       slab.theme = theme;
+      if (modeChanged) slab.dirtyTex = true;
       instances.add(slab);
       slab.render(0.016);
     }
@@ -782,14 +856,17 @@ export function mountGlassDropZones(root) {
 export function refreshGlassTheme() {
   const theme = readThemeState();
   for (const inst of Array.from(instances)) {
-    if (!inst.host.isConnected) {
-      inst.destroy();
-      instances.delete(inst);
+    if (!inst.host || !inst.host.isConnected) {
+      recycleSlab(inst);
       continue;
     }
     inst.theme = theme;
     inst.dirtyTex = true;
     inst.render(0.016);
+  }
+  for (const pooled of slabPool) {
+    pooled.theme = theme;
+    pooled.dirtyTex = true;
   }
   if (instances.size > 0 && state.settings.animations !== false) startLoop();
 }

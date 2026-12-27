@@ -77,13 +77,26 @@ export class CelestialBackdrop {
     }
   }
 
-  reveal() {
+  reveal(instant = false) {
     if (!this.root || !this.mode) return;
+    if (instant) {
+      this.root.classList.add("is-vis");
+      return;
+    }
     this.root.classList.remove("is-vis");
     void this.root.offsetWidth;
     requestAnimationFrame(() => {
       if (this.mode) this.root.classList.add("is-vis");
     });
+  }
+
+  /** Wait briefly for the active NASA space image to decode so first window paint never pops in. */
+  waitReady(timeoutMs = 120) {
+    if (!this.mode || !this.img || (this.img.complete && this.img.naturalWidth > 0)) {
+      return Promise.resolve();
+    }
+    const dec = typeof this.img.decode === "function" ? this.img.decode().catch(() => {}) : Promise.resolve();
+    return Promise.race([dec, new Promise((r) => setTimeout(r, timeoutMs))]);
   }
 
   _resize() {
