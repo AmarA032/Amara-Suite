@@ -1,5 +1,5 @@
 use crate::compress::{unique_output_path, JobLogEvent, JobProgressEvent};
-use crate::ffmpeg::{clean_win_path, ext_lower, find_ffmpeg, probe_media, quiet_cmd, use_available_av1, MediaInfo};
+use crate::ffmpeg::{clean_win_path, ext_lower, find_ffmpeg, frame_timing_option, probe_media, quiet_cmd, use_available_av1, MediaInfo};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
@@ -88,13 +88,14 @@ pub async fn run_ffmpeg_progress(
     app: &AppHandle,
     job_id: &str,
     ffmpeg_bin: &Path,
-    args: Vec<String>,
+    mut args: Vec<String>,
     duration: f64,
     pass_idx: u8,
     total_passes: u8,
     cancel: Arc<AtomicBool>,
 ) -> Result<String, String> {
     let pass_started = Instant::now();
+    for a in args.iter_mut().filter(|a| *a == "-fps_mode") { *a = frame_timing_option(ffmpeg_bin).into(); }
     let pass_tag = if total_passes > 1 {
         format!("[Pass {pass_idx}/{total_passes}] ")
     } else {
@@ -1490,7 +1491,7 @@ pub fn grab_filmstrip_data_urls(path_str: &str, count: u32, thumb_w: u32, custom
             for (input, i) in (first..n).step_by(PROCESSES as usize).enumerate() {
                 cmd.args(["-map", &format!("{input}:v:0"), "-frames:v", "1", "-vf", &format!("scale={tw}:-2:flags=fast_bilinear"),
                     // Its time is before the point asked for. Without passthrough FFmpeg would drop it for that.
-                    "-fps_mode", "passthrough", "-q:v", "7", "-update", "1", &clean_win_path(&picture(i + 1))]);
+                    frame_timing_option(&ff), "passthrough", "-q:v", "7", "-update", "1", &clean_win_path(&picture(i + 1))]);
             }
             scope.spawn(move || cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status());
         });
@@ -1600,7 +1601,7 @@ pub async fn run_normalize(
         "-progress".into(), "pipe:1".into(), "-nostats".into(),
         "-i".into(), src_str.clone(),
         "-vn".into(),
-        "-af".into(), "ebur128=peak=true:framelog=quiet".into(),
+        "-af".into(), "ebur128=peak=true:framelog=verbose".into(),
         "-f".into(), "null".into(), null_sink.into(),
     ];
     let metered = run_ffmpeg_progress(&app, &req.job_id, &ff, meter, info.duration, 1, 3, cancel.clone()).await?;

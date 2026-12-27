@@ -377,6 +377,27 @@ fn has_encoder(ff: &Path, name: &str) -> bool {
     lists.iter().any(|(p, text)| p == ff && text.split_whitespace().any(|w| w == name))
 }
 
+/// "ffmpeg version 4.4.2-0ubuntu0.22.04.1 Copyright ..." -> (4, 4). Builds named after a commit or a day
+/// have no number and are taken for new ones.
+fn release_number(text: &str) -> Option<(u32, u32)> {
+    let word = text.split_whitespace().nth(2)?.trim_start_matches('n');
+    let mut parts = word.split(|c: char| !c.is_ascii_digit());
+    let (major, minor) = (parts.next()?.parse().ok()?, parts.next().and_then(|p| p.parse().ok()).unwrap_or(0));
+    (major < 100 && word.contains('.')).then_some((major, minor))
+}
+
+/// On Linux the app uses the FFmpeg of the system, and Ubuntu 22.04 still ships 4.4. The option for frame
+/// timing got its present name in 5.1.
+pub fn frame_timing_option(ff: &Path) -> &'static str {
+    static KNOWN: Mutex<Vec<(PathBuf, bool)>> = Mutex::new(Vec::new());
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if !known.iter().any(|(p, _)| p == ff) {
+        let text = quiet_cmd(ff).arg("-version").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        known.push((ff.to_path_buf(), release_number(&text).is_some_and(|v| v < (5, 1))));
+    }
+    if known.iter().any(|(p, old)| p == ff && *old) { "-vsync" } else { "-fps_mode" }
+}
+
 /// The FFmpeg build this app installs has no SVT-AV1. Turns such arguments into libaom ones, which it
 /// does have. Returns whether anything changed.
 pub fn use_available_av1(ff: &Path, args: &mut Vec<String>) -> bool {
@@ -593,6 +614,17 @@ mod tests {
             hdr: false, color_space: color_space.into(), color_primaries: String::new(), color_transfer: String::new(),
             pixel_aspect: String::new(), picture_end: 0.0, has_video: true, has_audio: false, audio_tracks: Vec::new(), sub_tracks: Vec::new(), chapters: 0,
             image_compressible: false,
+        }
+    }
+
+    #[test]
+    fn ffmpeg_release_numbers() {
+        assert_eq!(release_number("ffmpeg version 4.4.2-0ubuntu0.22.04.1 Copyright (c) 2000-2021"), Some((4, 4)));
+        assert_eq!(release_number("ffmpeg version 8.0.1-essentials_build-www.gyan.dev Copyright"), Some((8, 0)));
+        assert_eq!(release_number("ffmpeg version n7.1 Copyright"), Some((7, 1)));
+        assert_eq!(release_number("ffmpeg version 5.1.6-0+deb12u1 Copyright"), Some((5, 1)));
+        for new in ["ffmpeg version N-118193-g5f38c82 Copyright", "ffmpeg version 2026-11-02-git-1234567 Copyright", ""] {
+            assert_eq!(release_number(new), None);
         }
     }
 

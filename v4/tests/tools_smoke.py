@@ -16,6 +16,14 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.stdout.reconfigure(encoding="utf-8")
 
 
+def problem(title, text):
+    """On GitHub these lines also show up next to the run, not only in the log."""
+    if os.environ.get("GITHUB_ACTIONS"):
+        print(f"::error title={title}::" + text.replace("%", "%25").replace("\n", "%0A"))
+    else:
+        print(title, text)
+
+
 def main():
     ffmpeg = os.environ.get("AMARA_FFMPEG") or shutil.which("ffmpeg")
     if not ffmpeg:
@@ -82,8 +90,13 @@ def main():
     listing = work / "jobs.json"
     listing.write_text(json.dumps([dict(tool=tool, req=req) for tool, req in jobs]), encoding="utf-8")
     env = dict(os.environ, AMARA_JOBS=str(listing), AMARA_OUT=str(out))
+    print(subprocess.run([ffmpeg, "-version"], capture_output=True, text=True).stdout.splitlines()[0])
     done = subprocess.run(["cargo", "test", "--manifest-path", str(ROOT / "v4/src-tauri/Cargo.toml"), "--lib",
-                           "run_jobs", "--", "--ignored", "--nocapture"], env=env)
+                           "run_jobs", "--", "--ignored", "--nocapture"], env=env, stdout=subprocess.PIPE,
+                          text=True, encoding="utf-8", errors="replace")
+    print(done.stdout)
+    if done.returncode:
+        problem("run_jobs", "\n".join([l for l in done.stdout.splitlines() if "ERROR" in l] or done.stdout.splitlines()[-15:]))
 
     # Every finished file has to play or open from start to end.
     broken = 0
@@ -95,7 +108,7 @@ def main():
         check = subprocess.run([ffmpeg, "-v", "error", "-i", str(path), "-f", "null", "-"], capture_output=True, text=True, errors="replace")
         if check.returncode:
             broken += 1
-            print("BROKEN", path.name, check.stderr.strip()[:200])
+            problem("broken file", f"{path.name}: {check.stderr.strip()[:200]}")
     print(f"{len(jobs)} jobs, {len(files)} files, {broken} broken")
     shutil.rmtree(work, ignore_errors=True)
     sys.exit(done.returncode or bool(broken) or not files)
