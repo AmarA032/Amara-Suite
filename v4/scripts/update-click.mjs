@@ -4,6 +4,9 @@
 // page:    the app must find the update, but offer the download page instead of installing it.
 import { spawn } from "node:child_process";
 
+// GitHub shows "::error::" lines on the page of the run.
+process.on("uncaughtException", (e) => { console.log(`::error::${e.message}`); process.exit(1); });
+
 const [exe, api, want] = process.argv.slice(2);
 const PORT = 9333;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));

@@ -165,15 +165,15 @@ jobs:
           Start-Sleep 8
           if (Test-Path (Join-Path $dir 'amara-suite.exe')) { throw 'The uninstaller left the app behind' }
 
-      - name: Update from the published 4.0.1 the way the app does it (Windows)
+      - name: Install over the newest published version and keep the settings (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $old = Join-Path $env:RUNNER_TEMP 'old-setup.exe'
-          Invoke-WebRequest 'https://github.com/AmarA032/Amara-Suite/releases/download/v4.0.1/Amara.Suite.Setup.exe' -OutFile $old
+          Invoke-WebRequest 'https://github.com/AmarA032/Amara-Suite/releases/latest/download/Amara.Suite.Setup.exe' -OutFile $old
           Start-Process $old -ArgumentList '/S' -Wait
           $exe = Join-Path $env:LOCALAPPDATA 'Amara Suite/amara-suite.exe'
-          if ((Get-Item $exe).VersionInfo.ProductVersion -ne '4.0.1') { throw 'The old version is not installed' }
+          Write-Host "Published version: $((Get-Item $exe).VersionInfo.ProductVersion)"
           $folder = Join-Path $env:APPDATA 'AmaraSuite'
           New-Item -ItemType Directory -Force $folder | Out-Null
           $settings = Join-Path $folder 'settings_v4.json'
@@ -202,10 +202,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          trap { Write-Host "::error::$($_.Exception.Message)"; exit 1 }
+          # The runner is an administrator, and WebView2 then only accepts a debugging port from this policy.
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $policy -Force | Out-Null
+          New-ItemProperty $policy -Name 'amara-suite.exe' -Value '--remote-debugging-port=9333' -Force | Out-Null
+
           $exe = Join-Path $env:LOCALAPPDATA 'Amara Suite/amara-suite.exe'
           $data = Join-Path $env:APPDATA 'AmaraSuite'
-          $release = Invoke-RestMethod 'https://api.github.com/repos/AmarA032/Amara-Suite/releases/tags/v4.0.2' -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $release = Invoke-RestMethod 'https://api.github.com/repos/AmarA032/Amara-Suite/releases/latest' -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $published = $release.tag_name.TrimStart('v')
           $release.tag_name = 'v99.0.0'
+          $marker = Join-Path $env:LOCALAPPDATA 'Amara Suite/.amara_install'
           function Press($release, $want) {
             Get-Process amara-suite -ErrorAction SilentlyContinue | Stop-Process -Force
             Start-Sleep 3
@@ -217,23 +225,25 @@ jobs:
           }
 
           # This build installs a published, signed package by itself and comes back.
-          Write-Host "Installed: $((Get-Item $exe).VersionInfo.ProductVersion)"
+          Write-Host "Installed: $((Get-Item $exe).VersionInfo.ProductVersion), published: $published"
+          # The two can have the same number, so the installer has to write this file anew.
+          'before the update' | Set-Content $marker
           Press $release 'install'
           $end = (Get-Date).AddSeconds(120)
           do {
             Start-Sleep 2
-            $now = (Get-Item $exe -ErrorAction SilentlyContinue).VersionInfo.ProductVersion
+            $now = "$(Get-Content $marker -ErrorAction SilentlyContinue)".Trim()
             $open = Get-Process amara-suite -ErrorAction SilentlyContinue
-          } until (($now -eq '4.0.2' -and $open) -or (Get-Date) -gt $end)
-          if ($now -ne '4.0.2') { throw "The update was not installed, still $now" }
+          } until (($now -eq $published -and $open) -or (Get-Date) -gt $end)
+          if ($now -ne $published) { throw "The update was not installed, the version file says: $now" }
           if (-not $open) { throw 'The app did not come back after the update' }
           Start-Sleep 5
           $left = Get-ChildItem (Join-Path $data 'temp/update') -ErrorAction SilentlyContinue
           if ($left) { throw "The update left files behind: $($left.Name)" }
           Write-Host 'Installed by itself and opened again'
 
-          # The published 4.0.2 cannot do that. With the new name of the signature it opens the download page.
-          foreach ($file in $release.assets) { if ($file.name -like '*.exe.sig') { $file.name = $file.name -replace 'sig$', 'ed25519' } }
+          # Without a signature the app must open the download page and install nothing.
+          $release.assets = @($release.assets | Where-Object { $_.name -notlike '*.exe.*' })
           Press $release 'page'
           Get-Process amara-suite -ErrorAction SilentlyContinue | Stop-Process -Force
 
