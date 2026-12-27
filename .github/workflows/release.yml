@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v4.0.2)"
+        description: "Release tag (e.g. v4.0.3)"
         required: true
-        default: "v4.0.2"
+        default: "v4.0.3"
 
 permissions:
   contents: write
@@ -325,7 +325,9 @@ jobs:
               msg = DOMAIN + digest
               sig = sign(secret, msg)
               assert len(sig) == 64 and verify(pub_bytes, msg, sig), f"Self-verify failed for {target.name}"
-              sig_path = target.with_name(target.name + ".sig")
+              # 4.0.1 and 4.0.2 only look for ".sig", and on Windows they download an update without installing it.
+              # Under this name they do not find it and open the download page instead.
+              sig_path = target.with_name(target.name + (".ed25519" if target.name.endswith(".exe") else ".sig"))
               sig_path.write_bytes(sig)
               print(f"SIGNED & VERIFIED: {sig_path.name} ({len(sig)} bytes, sha256={digest.hex()[:16]}...)")
           PY
@@ -346,6 +348,11 @@ jobs:
           files: release-assets/*
           body: |
             Amara Suite is a free, open source set of 30 offline tools for video, audio and photos.
+
+            ### On Windows with 4.0.1 or 4.0.2: please install this one by hand
+            Those two versions download an update and close, but never install it. Get `Amara.Suite.Setup.exe` below and run it once. Your settings and downloaded AI models stay, and later updates install by themselves again.
+
+            Everything below came with 4.0.2.
 
             ### Please update if you use the EXIF Cleaner
             Versions 4.0.0 and 4.0.1 could break transparent and animated WebP files while cleaning them. That is fixed. If you cleaned WebP files in place, please check them.
@@ -368,6 +375,6 @@ jobs:
             The full list is in [CHANGELOG.md](https://github.com/AmarA032/Amara-Suite/blob/main/CHANGELOG.md).
 
             ### Downloads
-            - **Windows (64-bit):** `Amara.Suite.Setup.exe` (installer, auto-replaces v3 & supports silent updates) or `Amara-Suite-4.0.2-windows-x64-portable.zip`
-            - **Linux (64-bit):** `Amara-Suite-4.0.2-linux-x64.tar.gz` (extract and run `./install.sh`, supports in-app updates), `Amara-Suite-4.0.2-linux-x64.deb`, or `Amara-Suite-4.0.2-linux-x64.AppImage`
-            - **Verification:** Ed25519 signatures (`.sig`) and `SHA256SUMS.txt` are included with every release.
+            - **Windows (64-bit):** `Amara.Suite.Setup.exe` (installer, auto-replaces v3 & supports silent updates) or `Amara-Suite-4.0.3-windows-x64-portable.zip`
+            - **Linux (64-bit):** `Amara-Suite-4.0.3-linux-x64.tar.gz` (extract and run `./install.sh`, supports in-app updates), `Amara-Suite-4.0.3-linux-x64.deb`, or `Amara-Suite-4.0.3-linux-x64.AppImage`
+            - **Verification:** Ed25519 signatures (`.ed25519` for Windows, `.sig` for Linux) and `SHA256SUMS.txt` are included with every release.

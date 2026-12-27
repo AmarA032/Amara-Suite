@@ -195,6 +195,48 @@ jobs:
           $kept = Get-Content $settings -Raw | ConvertFrom-Json
           if ($kept.language -ne 'tr' -or $kept.special_theme -ne 'moon') { throw 'The update lost the settings' }
 
+      - name: Press the update button of the installed app (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $exe = Join-Path $env:LOCALAPPDATA 'Amara Suite/amara-suite.exe'
+          $data = Join-Path $env:APPDATA 'AmaraSuite'
+          $release = Invoke-RestMethod 'https://api.github.com/repos/AmarA032/Amara-Suite/releases/tags/v4.0.2' -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $release.tag_name = 'v99.0.0'
+          function Press($release, $want) {
+            Get-Process amara-suite -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep 3
+            '{"update_checked":0,"auto_update":true}' | Set-Content (Join-Path $data 'settings_v4.json') -Encoding utf8NoBOM
+            $info = Join-Path $env:RUNNER_TEMP 'release.json'
+            $release | ConvertTo-Json -Depth 20 | Set-Content $info -Encoding utf8NoBOM
+            node --experimental-websocket v4/scripts/update-click.mjs $exe ([Uri]$info).AbsoluteUri $want
+            if ($LASTEXITCODE) { throw "The update button did not do what it should ($want)" }
+          }
+
+          # This build installs a published, signed package by itself and comes back.
+          Write-Host "Installed: $((Get-Item $exe).VersionInfo.ProductVersion)"
+          Press $release 'install'
+          $end = (Get-Date).AddSeconds(120)
+          do {
+            Start-Sleep 2
+            $now = (Get-Item $exe -ErrorAction SilentlyContinue).VersionInfo.ProductVersion
+            $open = Get-Process amara-suite -ErrorAction SilentlyContinue
+          } until (($now -eq '4.0.2' -and $open) -or (Get-Date) -gt $end)
+          if ($now -ne '4.0.2') { throw "The update was not installed, still $now" }
+          if (-not $open) { throw 'The app did not come back after the update' }
+          Start-Sleep 5
+          $left = Get-ChildItem (Join-Path $data 'temp/update') -ErrorAction SilentlyContinue
+          if ($left) { throw "The update left files behind: $($left.Name)" }
+          Write-Host 'Installed by itself and opened again'
+
+          # The published 4.0.2 cannot do that. With the new name of the signature it opens the download page.
+          foreach ($file in $release.assets) { if ($file.name -like '*.exe.sig') { $file.name = $file.name -replace 'sig$', 'ed25519' } }
+          Press $release 'page'
+          Get-Process amara-suite -ErrorAction SilentlyContinue | Stop-Process -Force
+
       - name: Install and start the package (Linux)
         if: runner.os == 'Linux'
         run: |

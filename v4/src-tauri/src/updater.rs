@@ -5,7 +5,7 @@
 //! - Every downloaded package is verified against:
 //!   1. Exact byte size (when reported by GitHub Releases),
 //!   2. SHA-256 digest (when reported by GitHub Releases),
-//!   3. Strict RFC 8032 Ed25519 signature over `b"AMARA-SUITE/UPDATE/v1" || sha256(file)` (`.sig`).
+//!   3. Strict RFC 8032 Ed25519 signature over `b"AMARA-SUITE/UPDATE/v1" || sha256(file)` (`.ed25519` or `.sig`).
 //! - Unsigned or tampered packages are deleted immediately and NEVER executed.
 
 use crate::ffmpeg::clean_win_path;
@@ -31,6 +31,8 @@ use tokio::process::Command as AsyncCommand;
 use crate::ffmpeg::CREATE_NO_WINDOW;
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
+#[cfg(not(target_os = "windows"))]
+use std::os::unix::process::CommandExt;
 
 pub const UPDATE_REPO: &str = "AmarA032/Amara-Suite";
 pub const PUBLIC_KEY_HEX: &str =
@@ -203,6 +205,11 @@ pub fn can_self_update() -> bool {
     }
 }
 
+/// What a signature file is called: the package's name plus one of these.
+/// Versions 4.0.1 and 4.0.2 only know ".sig", and on Windows they download an update without ever installing it.
+/// Windows packages are therefore signed as ".ed25519": those versions then offer the download page instead.
+const SIGNATURE_ENDINGS: [&str; 2] = [".ed25519", ".sig"];
+
 #[derive(Debug, Clone)]
 struct AssetPick {
     name: String,
@@ -234,10 +241,10 @@ fn pick_release_asset(assets: &[Value], version: &str, for_windows: bool) -> Opt
     }
 
     let find_sig = |asset_name: &str| -> String {
-        let want = norm_name(&format!("{asset_name}.sig"));
-        by_norm
+        SIGNATURE_ENDINGS
             .iter()
-            .find(|(n, _, _, _, _)| *n == want)
+            .map(|ending| norm_name(&format!("{asset_name}{ending}")))
+            .find_map(|want| by_norm.iter().find(|(n, _, _, _, _)| *n == want))
             .map(|(_, _, u, _, _)| u.clone())
             .unwrap_or_default()
     };
@@ -584,7 +591,9 @@ pub async fn download_and_apply_update(
     );
 
     #[cfg(target_os = "windows")]
-    spawn_windows_silent_update(&dest_path, &upd_dir)?;
+    tokio::task::spawn_blocking(move || spawn_windows_silent_update(&dest_path, &upd_dir))
+        .await
+        .map_err(|e| e.to_string())??;
 
     #[cfg(not(target_os = "windows"))]
     spawn_linux_atomic_update(&dest_path, &info.latest_version)?;
@@ -617,6 +626,8 @@ fn spawn_windows_silent_update(setup_path: &Path, upd_dir: &Path) -> Result<(), 
 
     let script = r#"param([int]$WaitPid, [string]$SetupPath, [string]$AppExe)
 $ErrorActionPreference = 'SilentlyContinue'
+$started = [IO.Path]::ChangeExtension($MyInvocation.MyCommand.Path, 'started')
+Set-Content -LiteralPath $started -Value $PID
 try { Wait-Process -Id $WaitPid -Timeout 30 -ErrorAction SilentlyContinue } catch {}
 Start-Sleep -Milliseconds 400
 Start-Process -FilePath $SetupPath -ArgumentList '/S' -Wait
@@ -630,15 +641,35 @@ if ($AppExe -and (Test-Path -LiteralPath $AppExe)) {
 if ($target) {
     Start-Process -FilePath $target
 }
+Remove-Item -LiteralPath $started -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $SetupPath -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
 "#;
     fs::write(&script_path, script).map_err(|e| e.to_string())?;
 
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    start_helper(
+        &script_path,
+        &[
+            "-WaitPid",
+            &pid.to_string(),
+            "-SetupPath",
+            &clean_win_path(setup_path),
+            "-AppExe",
+            &clean_win_path(&cur_exe),
+        ],
+    )
+}
+
+/// Runs a script that outlives this app. It has to create `<script name>.started` first; without that file
+/// the app must stay open, or it would close and nothing would ever install the update.
+#[cfg(target_os = "windows")]
+fn start_helper(script: &Path, args: &[&str]) -> Result<(), String> {
+    // Never add DETACHED_PROCESS: powershell.exe then ends at once without running the script, and reports success.
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
-    StdCommand::new("powershell.exe")
+    let started = script.with_extension("started");
+    let _ = fs::remove_file(&started);
+    let mut child = StdCommand::new("powershell.exe")
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -647,21 +678,28 @@ Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction Silent
             "-ExecutionPolicy",
             "Bypass",
             "-File",
-            &clean_win_path(&script_path),
-            "-WaitPid",
-            &pid.to_string(),
-            "-SetupPath",
-            &clean_win_path(setup_path),
-            "-AppExe",
-            &clean_win_path(&cur_exe),
+            &clean_win_path(script),
         ])
-        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("Failed to start silent installer helper: {e}"))?;
-    Ok(())
+
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        let ended = !matches!(child.try_wait(), Ok(None));
+        if started.is_file() {
+            return Ok(());
+        }
+        if ended || Instant::now() > until {
+            let _ = child.kill();
+            return Err("The installer could not be started, nothing was changed. Please download the new version from GitHub Releases.".into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -672,6 +710,12 @@ fn sh_quote(s: &str) -> String {
 #[cfg(not(target_os = "windows"))]
 fn spawn_linux_atomic_update(tar_path: &Path, new_ver: &str) -> Result<(), String> {
     let cur_exe = env::current_exe().map_err(|e| e.to_string())?;
+    swap_linux_install(tar_path, new_ver, &cur_exe, std::process::id())
+}
+
+/// Unpacks the archive next to the installed folder and swaps the two once process `pid` has ended.
+#[cfg(not(target_os = "windows"))]
+fn swap_linux_install(tar_path: &Path, new_ver: &str, cur_exe: &Path, pid: u32) -> Result<(), String> {
     let dest = cur_exe
         .parent()
         .ok_or("Cannot resolve install folder")?
@@ -720,7 +764,6 @@ fn spawn_linux_atomic_update(tar_path: &Path, new_ver: &str) -> Result<(), Strin
     crate::installer::make_executable(&new_dir.join(bin_name));
     let _ = fs::write(new_dir.join(".amara_install"), new_ver);
 
-    let pid = std::process::id();
     let script_path = stage.join("swap.sh");
     let q_old = sh_quote(&old.to_string_lossy());
     let q_dest = sh_quote(&dest.to_string_lossy());
@@ -747,6 +790,8 @@ fn spawn_linux_atomic_update(tar_path: &Path, new_ver: &str) -> Result<(), Strin
 
     StdCommand::new("/bin/sh")
         .arg(&script_path)
+        // Its own group: closing the terminal the app was started from must not stop the swap halfway.
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -808,6 +853,92 @@ mod tests {
         let mut bad_sig = sig;
         bad_sig[63] ^= 1;
         assert!(!verify_ed25519_digest(&digest, &bad_sig, &pub_hex).unwrap());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn update_helper_really_runs_its_script() {
+        let dir = env::temp_dir().join(format!("amara helper test {}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("helper.ps1");
+        fs::write(
+            &script,
+            "param([int]$WaitPid, [string]$SetupPath)\r\n\
+             Set-Content -LiteralPath ([IO.Path]::ChangeExtension($MyInvocation.MyCommand.Path, 'started')) -Value \"$WaitPid $SetupPath\"\r\n",
+        )
+        .unwrap();
+        let result = start_helper(&script, &["-WaitPid", "7", "-SetupPath", "C:\\a b\\Setup.exe"]);
+        let mut said = String::new();
+        for _ in 0..40 {
+            said = fs::read_to_string(dir.join("helper.started")).unwrap_or_default();
+            if said.contains("Setup.exe") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        // A script that cannot run must be reported, so the app stays open.
+        fs::write(&script, "exit 1\r\n").unwrap();
+        let refused = start_helper(&script, &[]);
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(result, Ok(()));
+        assert_eq!(said.trim(), "7 C:\\a b\\Setup.exe");
+        assert!(refused.is_err());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn linux_update_swaps_the_folder_and_starts_the_new_app() {
+        let root = env::temp_dir().join(format!("amara swap test {}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let installed = root.join("amara-suite");
+        let packed = root.join("pack").join("Amara-Suite-9.9.9");
+        fs::create_dir_all(&installed).unwrap();
+        fs::create_dir_all(&packed).unwrap();
+        fs::write(installed.join("amara-suite"), "#!/bin/sh\n").unwrap();
+        fs::write(installed.join("only-in-the-old-one"), "").unwrap();
+        fs::write(packed.join("amara-suite"), "#!/bin/sh\necho new > started\n").unwrap();
+        let tar = root.join("update.tar.gz");
+        let packing = StdCommand::new("tar")
+            .arg("-czf")
+            .arg(&tar)
+            .arg("-C")
+            .arg(root.join("pack"))
+            .arg("Amara-Suite-9.9.9")
+            .status()
+            .unwrap();
+        assert!(packing.success());
+
+        let mut old_app = StdCommand::new("sleep").arg("1").spawn().unwrap();
+        swap_linux_install(&tar, "9.9.9", &installed.join("amara-suite"), old_app.id()).unwrap();
+        let waited_for_the_old_app = installed.join("only-in-the-old-one").is_file();
+        old_app.wait().unwrap();
+        for _ in 0..200 {
+            if installed.join("started").is_file() && !root.join(".amara-suite-update").exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let started = fs::read_to_string(installed.join("started")).unwrap_or_default();
+        let version = fs::read_to_string(installed.join(".amara_install")).unwrap_or_default();
+        let old_file_left = installed.join("only-in-the-old-one").exists();
+        let leftovers = root.join(".amara-suite-update").exists() || root.join(".amara-suite-old").exists();
+        let _ = fs::remove_dir_all(&root);
+
+        assert!(waited_for_the_old_app);
+        assert_eq!(started.trim(), "new");
+        assert_eq!(version, "9.9.9");
+        assert!(!old_file_left && !leftovers);
+    }
+
+    #[test]
+    fn windows_signature_is_found_under_its_new_name() {
+        let asset = |name: &str| serde_json::json!({ "name": name, "browser_download_url": format!("https://example.com/{name}"), "size": 64 });
+        let assets = [asset("Amara.Suite.Setup.exe"), asset("Amara.Suite.Setup.exe.ed25519")];
+        let w = pick_release_asset(&assets, "4.0.3", true).expect("win asset");
+        assert_eq!(w.name, "Amara.Suite.Setup.exe");
+        assert_eq!(w.sig_url, "https://example.com/Amara.Suite.Setup.exe.ed25519");
     }
 
     #[test]

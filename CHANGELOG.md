@@ -4,6 +4,14 @@ All notable changes to **Amara Suite** are documented in this file.
 
 ---
 
+## [4.0.3] - Updates install again
+
+### Fixed
+- **Updating on Windows:** 4.0.1 and 4.0.2 downloaded an update, closed, and never installed it. If you have one of these two, please install this version once by hand. Your settings and downloaded AI models stay, and later updates install by themselves again.
+- If the installer cannot start, the app now stays open and tells you, instead of just closing.
+
+---
+
 ## [4.0.2] - Faster engines, sturdier files, a bit of winter
 
 ### Fixed

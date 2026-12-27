@@ -91,11 +91,11 @@ Grab the latest release from **[GitHub Releases](https://github.com/AmarA032/Ama
 
 * **Windows 10 / 11 (64-bit):** Run `Amara.Suite.Setup.exe` (automatically replaces any previous v3 installation while keeping your settings and downloaded AI models, and supports signed in-app auto-updates) or grab the portable `.zip`.
 * **Linux (64-bit):**
-  * **Tarball:** Extract `Amara-Suite-4.0.2-linux-x64.tar.gz` and run `./install.sh` (supports signed in-app auto-updates and cleans up old v3 files automatically; `./uninstall.sh` removes cleanly).
-  * **Debian / Ubuntu:** Install `Amara-Suite-4.0.2-linux-x64.deb`.
-  * **Universal:** Run `Amara-Suite-4.0.2-linux-x64.AppImage`.
+  * **Tarball:** Extract `Amara-Suite-4.0.3-linux-x64.tar.gz` and run `./install.sh` (supports signed in-app auto-updates and cleans up old v3 files automatically; `./uninstall.sh` removes cleanly).
+  * **Debian / Ubuntu:** Install `Amara-Suite-4.0.3-linux-x64.deb`.
+  * **Universal:** Run `Amara-Suite-4.0.3-linux-x64.AppImage`.
   * Uses your system's `ffmpeg` (`sudo apt install ffmpeg`, `sudo pacman -S ffmpeg`, or `sudo dnf install ffmpeg`).
-* Every release includes Ed25519 signatures (`.sig`) and `SHA256SUMS.txt`.
+* Every release includes Ed25519 signatures (`.ed25519` for Windows, `.sig` for Linux) and `SHA256SUMS.txt`.
 
 ---
 

@@ -56,7 +56,7 @@
   Push $R1
   FileOpen $R1 "$INSTDIR\.amara_install" w
   ${If} $R1 != ""
-    FileWrite $R1 "4.0.2"
+    FileWrite $R1 "4.0.3"
     FileClose $R1
   ${EndIf}
   Pop $R1
