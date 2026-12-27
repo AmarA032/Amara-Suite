@@ -1,0 +1,47 @@
+name: Retire old releases
+
+# For versions people should no longer install: puts a note on top and takes the downloads away.
+# The release pages, their notes and the source code stay.
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/old-releases.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  retire:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Point 4.0.1 and 4.0.2 to the newest version
+        run: |
+          newest="$(gh release view --json tagName --jq .tagName)"
+          case "$newest" in v4.0.1|v4.0.2|"") echo "::error::There is no newer version yet"; exit 1;; esac
+          gh release view "$newest" --json assets --jq '.assets[].name' | grep -qx "Amara.Suite.Setup.exe"
+          link="https://github.com/$GH_REPO/releases/latest"
+          for tag in v4.0.1 v4.0.2; do
+            gh release view "$tag" --json body --jq .body > old.md
+            if grep -q "Please use the newest version" old.md; then echo "$tag already has the note"; continue; fi
+            {
+              echo "### Please use the newest version instead"
+              echo "[Go to the newest version]($link). On Windows, the update button in this one downloads updates but never installs them."
+              echo
+              echo "---"
+              echo
+              cat old.md
+            } > new.md
+            gh release edit "$tag" --notes-file new.md
+          done
+
+      - name: Take the downloads of 4.0.1 and 4.0.2 away
+        run: |
+          for tag in v4.0.1 v4.0.2; do
+            gh release view "$tag" --json assets --jq '.assets[].name' | while read -r file; do
+              gh release delete-asset "$tag" "$file" --yes
+            done
+            echo "$tag: $(gh release view "$tag" --json assets --jq '.assets | length') files left"
+          done
