@@ -100,3 +100,79 @@ jobs:
           xvfb-run -a timeout 20 v4/src-tauri/target/debug/amara-suite || code=$?
           echo "exit code $code (124 means it was still running)"
           test "$code" = 124
+
+  # The same packages as in release.yml, only to see that they can be built. Nothing is published.
+  installers:
+    if: startsWith(github.ref, 'refs/heads/release/')
+    needs: locales-and-frontend
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            bundles: nsis
+          - os: ubuntu-22.04
+            bundles: deb,appimage
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux Tauri & AppImage dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev librsvg2-dev patchelf libasound2-dev xdg-utils squashfs-tools
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: v4/src-tauri -> target
+
+      - name: Install Tauri CLI
+        working-directory: v4
+        run: npm install
+
+      - name: Build the installers
+        working-directory: v4
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: npx tauri build --bundles ${{ matrix.bundles }}
+
+      - name: Install, start and remove the app (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem v4/src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $dir = Join-Path $env:LOCALAPPDATA 'Amara Suite'
+          Get-ChildItem $dir | Select-Object Name, Length
+          $marker = Get-Content (Join-Path $dir '.amara_install')
+          $version = (Get-Content v4/package.json | ConvertFrom-Json).version
+          if ($marker -ne $version) { throw "The installer writes $marker, expected $version" }
+          $app = Start-Process (Join-Path $dir 'amara-suite.exe') -PassThru
+          Start-Sleep 15
+          if ($app.HasExited) { throw "The app closed by itself, code $($app.ExitCode)" }
+          $run = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          if ($run.AmaraSuiteV4) { throw 'A new install must not start with Windows by itself' }
+          Stop-Process -Id $app.Id -Force
+          Start-Sleep 2
+          Start-Process (Join-Path $dir 'uninstall.exe') -ArgumentList '/S' -Wait
+          Start-Sleep 8
+          if (Test-Path (Join-Path $dir 'amara-suite.exe')) { throw 'The uninstaller left the app behind' }
+
+      - name: Install and start the package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y xvfb ./v4/src-tauri/target/release/bundle/deb/*.deb
+          ls -lh v4/src-tauri/target/release/bundle/deb/*.deb v4/src-tauri/target/release/bundle/appimage/*.AppImage
+          for app in amara-suite v4/src-tauri/target/release/bundle/appimage/*.AppImage; do
+            code=0
+            APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a timeout 25 "$app" || code=$?
+            echo "$app: exit code $code (124 means it was still running)"
+            test "$code" = 124
+          done
