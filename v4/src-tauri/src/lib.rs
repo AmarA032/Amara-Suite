@@ -968,15 +968,7 @@ pub fn run() {
     let init_files = system::extract_cli_files(&raw_args);
     let start_hidden = init_files.is_empty() && raw_args.iter().any(|a| a == "--tray");
 
-    let mut store = SettingsStore::load();
-    // Register once on first Windows launch. Respect prior preferences and OS overrides.
-    #[cfg(windows)]
-    if !store.path.exists() && !store.path.with_file_name("settings.json").exists() && !start_hidden {
-        if let Ok(active) = system::set_autostart(true, true) {
-            store.data.insert("autostart".into(), Value::Bool(active));
-            let _ = store.save();
-        }
-    }
+    let store = SettingsStore::load();
     let want_auto = store.data.get("autostart").and_then(Value::as_bool).unwrap_or(false);
     let _ = system::sync_autostart_if_enabled(want_auto, true);
     let hk = store.get_str("clicker_hotkey");
