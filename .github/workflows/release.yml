@@ -381,3 +381,13 @@ jobs:
             - **Windows (64-bit):** `Amara.Suite.Setup.exe` (installer, auto-replaces v3 & supports silent updates) or `Amara-Suite-4.0.3-windows-x64-portable.zip`
             - **Linux (64-bit):** `Amara-Suite-4.0.3-linux-x64.tar.gz` (extract and run `./install.sh`, supports in-app updates), `Amara-Suite-4.0.3-linux-x64.deb`, or `Amara-Suite-4.0.3-linux-x64.AppImage`
             - **Verification:** Ed25519 signatures (`.ed25519` for Windows, `.sig` for Linux) and `SHA256SUMS.txt` are included with every release.
+
+      # The page shows this text instead of the file name. The app still finds the file by its name.
+      - name: Say which files are only for the updater
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ startsWith(github.ref_name, 'v') && github.ref_name || inputs.tag }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[] | select(.name | test("[.](sig|ed25519)$")) | .id' | while read -r id; do
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$id" -f label="Used by the app when it updates itself, you do not need this file" --jq .label
+          done
