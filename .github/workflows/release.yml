@@ -347,12 +347,15 @@ jobs:
           prerelease: false
           files: release-assets/*
           body: |
-            Amara Suite is a free, open source set of 30 offline tools for video, audio and photos.
+            ### On Windows with 4.0.1 or 4.0.2? One last time by hand
+            1. [Download Amara.Suite.Setup.exe](https://github.com/AmarA032/Amara-Suite/releases/download/v4.0.3/Amara.Suite.Setup.exe)
+            2. Open it. Your settings and downloaded AI models stay.
 
-            ### On Windows with 4.0.1 or 4.0.2: please install this one by hand
-            Those two versions download an update and close, but never install it. Get `Amara.Suite.Setup.exe` below and run it once. Your settings and downloaded AI models stay, and later updates install by themselves again.
+            The update button in those two versions was broken, sorry about that. From this version on, updates install by themselves again.
 
-            Everything below came with 4.0.2.
+            ---
+
+            Amara Suite is a free, open source set of 30 offline tools for video, audio and photos. Everything below came with 4.0.2.
 
             ### Please update if you use the EXIF Cleaner
             Versions 4.0.0 and 4.0.1 could break transparent and animated WebP files while cleaning them. That is fixed. If you cleaned WebP files in place, please check them.
