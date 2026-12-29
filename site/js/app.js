@@ -322,10 +322,10 @@ document.fonts.load('500 100px "Zalando Sans Expanded"', "\u011f").catch(() => {
 if (field.value) writeName();
 
 /* ---------- Downloads ---------- */
-const BASE = "https://github.com/AmarA032/Amara-Suite/releases/download/v4.0.3/";
+const BASE = "https://github.com/AmarA032/Amara-Suite/releases/download/v4.0.4/";
 let files = {
-  setup: [BASE + "Amara.Suite.Setup.exe", 5859599], portable: [BASE + "Amara-Suite-4.0.3-windows-x64-portable.zip", 7373943], targz: [BASE + "Amara-Suite-4.0.3-linux-x64.tar.gz", 8578130],
-  deb: [BASE + "Amara-Suite-4.0.3-linux-x64.deb", 8899598], appimage: [BASE + "Amara-Suite-4.0.3-linux-x64.AppImage", 86997496],
+  setup: [BASE + "Amara.Suite.Setup.exe", 6278471], portable: [BASE + "Amara-Suite-4.0.4-windows-x64-portable.zip", 7698309], targz: [BASE + "Amara-Suite-4.0.4-linux-x64.tar.gz", 8806361],
+  deb: [BASE + "Amara-Suite-4.0.4-linux-x64.deb", 9135894], appimage: [BASE + "Amara-Suite-4.0.4-linux-x64.AppImage", 87202296],
 };
 const KIND = { setup: /setup\.exe$/i, portable: /portable\.zip$/i, targz: /\.tar\.gz$/i, deb: /\.deb$/i, appimage: /\.appimage$/i };
 const ua = navigator.userAgent.toLowerCase();
