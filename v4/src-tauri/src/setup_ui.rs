@@ -182,10 +182,22 @@ fn wait_until(limit: Duration, ready: impl Fn() -> bool) -> bool {
     true
 }
 
+/// The screens say beforehand that Amara will be closed. NSIS would ask it politely through Windows, and since Amara may
+/// only go to the tray, that took up to a minute and sometimes failed.
+fn close_app(folder: &Path) {
+    let exe = folder.join(EXE);
+    if is_running(&exe) {
+        // With everything it has started, like FFmpeg.
+        let _ = Command::new("taskkill.exe").args(["/F", "/T", "/IM", EXE]).creation_flags(crate::ffmpeg::CREATE_NO_WINDOW).status();
+        wait_until(Duration::from_secs(10), || !is_running(&exe));
+    }
+}
+
 fn install(setup: &Path, folder: &Path, shortcut: bool) -> Result<(), String> {
     if !can_install(folder) {
         return Err(format!("No access to {}", folder.display()));
     }
+    close_app(folder);
     let link = desktop_shortcut();
     // Somebody who deleted the shortcut does not want it back with every new version.
     let keep_link = if installed_version(folder).is_some() { link.as_ref().is_some_and(|l| l.exists()) } else { shortcut };
@@ -212,6 +224,7 @@ fn install(setup: &Path, folder: &Path, shortcut: bool) -> Result<(), String> {
 }
 
 fn remove(folder: &Path, data: bool) -> Result<(), String> {
+    close_app(folder);
     let uninstaller = folder.join("uninstall.exe");
     let mut command = Command::new(&uninstaller);
     command.raw_arg("/S");
@@ -220,7 +233,7 @@ fn remove(folder: &Path, data: bool) -> Result<(), String> {
     }
     command.current_dir(std::env::temp_dir()).spawn().map_err(|e| e.to_string())?;
     // It goes on in a copy of itself, so its own end says nothing. The files are gone when it is done.
-    if !wait_until(Duration::from_secs(60), || !uninstaller.exists() && !folder.join(EXE).exists()) {
+    if !wait_until(Duration::from_secs(90), || !uninstaller.exists() && !folder.join(EXE).exists()) {
         return Err("The app is still there".into());
     }
     if let (true, Some(own)) = (data, data_folder()) {

@@ -208,7 +208,7 @@ jobs:
 
       - name: Install and remove with the buttons of the new screens (Windows)
         if: runner.os == 'Windows'
-        timeout-minutes: 10
+        timeout-minutes: 15
         shell: pwsh
         run: |
           trap { Write-Host "::error::$($_.Exception.Message)"; exit 1 }
@@ -249,6 +249,18 @@ jobs:
           Click (Join-Path $dir 'uninstall.exe') 'data'
           Wait-Gone 'The remover' 'amara-setup', 'amara-suite', 'Un'
           if ((Test-Path $dir) -or (Test-Path $data)) { throw 'Something is left behind after removing everything' }
+
+          # Installing again while Amara is open and sits in the tray.
+          Start-Process $setup -ArgumentList '/S' -Wait
+          '{"close_to_tray":true}' | Set-Content (New-Item -Force (Join-Path $data 'settings_v4.json')) -Encoding utf8NoBOM
+          Start-Process (Join-Path $dir 'amara-suite.exe')
+          Start-Sleep 8
+          Click $setup 'open'
+          Wait-Gone 'The setup' 'amara-setup', ([IO.Path]::GetFileNameWithoutExtension($setup))
+          Start-Sleep 6
+          Click (Join-Path $dir 'uninstall.exe') 'close'
+          Wait-Gone 'The remover' 'amara-setup', 'amara-suite', 'Un'
+          if (Test-Path $dir) { throw "Left behind the second time: $((Get-ChildItem $dir -Force).Name)" }
 
           # The plain pages have to follow when our screen gives up.
           Click $setup 'plain'

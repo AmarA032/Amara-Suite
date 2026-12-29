@@ -48,9 +48,13 @@ if (want === "plain") {
   await run(`document.getElementById("go").click()`);
   await sleep(1100);
   await picture(`${want}-2`);
+  const began = Date.now();
   await until("the end of the work", 120, async () => { const now = await button(); return now && now !== first; });
   console.log(await words());
   await picture(`${want}-3`);
+  const took = Math.round((Date.now() - began) / 1000);
+  console.log(`${took} s`);
+  if (took > 40) throw new Error(`It took ${took} s, something was waiting for the app to close`);
   if (await run(`document.getElementById("title").textContent`) === "That didn't work") throw new Error("The screen says that it did not work");
   run(`document.getElementById("go").click()`);
 }
