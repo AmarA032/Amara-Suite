@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v4.0.3)"
+        description: "Release tag (e.g. v4.0.4)"
         required: true
-        default: "v4.0.3"
+        default: "v4.0.4"
 
 permissions:
   contents: write
@@ -18,9 +18,9 @@ jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "20"
       - uses: Swatinem/rust-cache@v2
@@ -59,7 +59,7 @@ jobs:
           Compress-Archive -Path "$portDir/*" -DestinationPath "release-assets/Amara-Suite-$ver-windows-x64-portable.zip" -Force
           Get-ChildItem release-assets | Select-Object Name, Length
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-assets
           path: release-assets/*
@@ -67,7 +67,7 @@ jobs:
   build-linux:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Linux Tauri & AppImage dependencies
         run: |
@@ -88,7 +88,7 @@ jobs:
             squashfs-tools
 
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "20"
       - uses: Swatinem/rust-cache@v2
@@ -201,7 +201,7 @@ jobs:
           tar -C linux_stage -czf "release-assets/Amara-Suite-${VER}-linux-x64.tar.gz" "Amara-Suite-${VER}"
           ls -lh release-assets/
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-assets
           path: release-assets/*
@@ -210,12 +210,12 @@ jobs:
     needs: [build-windows, build-linux]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: windows-assets
           path: release-assets
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: linux-assets
           path: release-assets
@@ -339,47 +339,37 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ startsWith(github.ref_name, 'v') && github.ref_name || inputs.tag }}
           name: "Amara Suite ${{ startsWith(github.ref_name, 'v') && github.ref_name || inputs.tag }}"
           draft: false
-          prerelease: false
+          # Nobody is offered it yet, see the next two jobs.
+          prerelease: true
+          make_latest: "false"
           files: release-assets/*
           body: |
-            ### On Windows with 4.0.1 or 4.0.2? One last time by hand
-            1. [Download Amara.Suite.Setup.exe](https://github.com/AmarA032/Amara-Suite/releases/download/v4.0.3/Amara.Suite.Setup.exe)
-            2. Open it. Your settings and downloaded AI models stay.
-
-            The update button in those two versions was broken, sorry about that. From this version on, updates install by themselves again.
-
-            ---
-
-            Amara Suite is a free, open source set of 30 offline tools for video, audio and photos. Everything below came with 4.0.2.
-
-            ### Please update if you use the EXIF Cleaner
-            Versions 4.0.0 and 4.0.1 could break transparent and animated WebP files while cleaning them. That is fixed. If you cleaned WebP files in place, please check them.
+            ### New
+            - **A setup that looks like Amara:** one screen, one button, in ten languages. Setup and uninstaller have their own icons.
+            - **AVIF and HEIC in every photo tool.** iPhone photos open now, and you can save as AVIF.
+            - **HDR videos keep their colors.** They used to come out gray, iPhone videos too.
 
             ### Fixed
-            - Portrait phone photos no longer come out lying on their side.
-            - Downloading a video as MP3 can no longer replace a video with the same name.
-            - Videos whose sound ends early, and films with TrueHD or WMA sound, no longer fail in the AI tools.
-            - AV1 works again in the Converter, and photos never get bigger in the File Compressor.
-            - The Auto Clicker shortcut only works after you switch it on.
-
-            ### Faster
-            - Cutting, speed changes, loudness levelling, background removal and the duplicate finder take much less time.
-            - Fast in the AI Upscaler is much sharper now, at about half the time of Best quality.
-
-            ### New
-            - New layout, a Cloud theme, battery saver modes, and dragging finished files out of the app on Windows.
-            - Snow until 7 January, with a small tree in the corner. The snowflake button at the top turns it off.
+            - Every format on the lists was tried with real files. TGA, PPM and some icons did not open at all, and MTS and 3GP did not work in the AI tools.
+            - Videos with an uneven frame rate no longer get longer than their sound in the AI tools.
+            - FLAC, OGG and OPUS can be cut, and videos with an odd size work everywhere.
+            - Subtitles and extra sound tracks survive the Converter and lossless cuts.
+            - Transparent pictures stay transparent in the AI Upscaler and Magic Eraser.
+            - A file with a wrong ending is recognized by its content, and a damaged one says what is wrong with it.
 
             The full list is in [CHANGELOG.md](https://github.com/AmarA032/Amara-Suite/blob/main/CHANGELOG.md).
 
+            ### On Windows with 4.0.1 or 4.0.2? One last time by hand
+            The update button in those two versions is broken, sorry about that. Download [Amara.Suite.Setup.exe](https://github.com/AmarA032/Amara-Suite/releases/download/v4.0.4/Amara.Suite.Setup.exe) and open it. Your settings and downloaded AI models stay. From 4.0.3 on, the button works.
+
             ### Downloads
-            - **Windows (64-bit):** `Amara.Suite.Setup.exe` (installer, auto-replaces v3 & supports silent updates) or `Amara-Suite-4.0.3-windows-x64-portable.zip`
-            - **Linux (64-bit):** `Amara-Suite-4.0.3-linux-x64.tar.gz` (extract and run `./install.sh`, supports in-app updates), `Amara-Suite-4.0.3-linux-x64.deb`, or `Amara-Suite-4.0.3-linux-x64.AppImage`
+            - **Windows (64-bit):** `Amara.Suite.Setup.exe` (installer, updates itself) or `Amara-Suite-4.0.4-windows-x64-portable.zip`
+            - **Linux (64-bit):** `Amara-Suite-4.0.4-linux-x64.tar.gz` (extract and run `./install.sh`, updates itself), `Amara-Suite-4.0.4-linux-x64.deb`, or `Amara-Suite-4.0.4-linux-x64.AppImage`
             - **Verification:** Ed25519 signatures (`.ed25519` for Windows, `.sig` for Linux) and `SHA256SUMS.txt` are included with every release.
 
       # The page shows this text instead of the file name. The app still finds the file by its name.
@@ -391,3 +381,66 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[] | select(.name | test("[.](sig|ed25519)$")) | .id' | while read -r id; do
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$id" -f label="Used by the app when it updates itself, you do not need this file" --jq .label
           done
+
+  # The version people have now, its real update button, and the new files. Only when that works, everybody gets it.
+  try-the-update:
+    needs: publish-release
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ startsWith(github.ref_name, 'v') && github.ref_name || inputs.tag }}
+    outputs:
+      old: ${{ steps.old.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+      - name: Install the newest version people have
+        id: old
+        shell: pwsh
+        run: |
+          $old = gh release view --json tagName --jq .tagName
+          if (-not $old -or $old -eq $env:TAG) { throw "There is no older version to update from ($old)" }
+          gh release download $old --pattern Amara.Suite.Setup.exe --dir old
+          Start-Process old/Amara.Suite.Setup.exe -ArgumentList '/S' -Wait
+          "tag=$old" | Out-File $env:GITHUB_OUTPUT -Append
+      - name: Update it with its own button
+        shell: pwsh
+        run: |
+          $info = Join-Path $env:RUNNER_TEMP 'release.json'
+          gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:TAG" | Set-Content $info -Encoding utf8NoBOM
+          ./v4/scripts/update-test.ps1 -Release $info -Version $env:TAG.TrimStart('v')
+
+  give-it-to-everybody:
+    needs: try-the-update
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ startsWith(github.ref_name, 'v') && github.ref_name || inputs.tag }}
+    steps:
+      - run: gh release edit "$TAG" --prerelease=false --latest
+
+  # Once more the way everybody does it now, without telling the app where to look. GitHub may refuse the question from a
+  # shared address, so a failure here is a reason to look, and does not take the release back.
+  try-it-for-real:
+    needs: [try-the-update, give-it-to-everybody]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ startsWith(github.ref_name, 'v') && github.ref_name || inputs.tag }}
+      OLD: ${{ needs.try-the-update.outputs.old }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+      - shell: pwsh
+        run: |
+          gh release download $env:OLD --pattern Amara.Suite.Setup.exe --dir old
+          Start-Process old/Amara.Suite.Setup.exe -ArgumentList '/S' -Wait
+          ./v4/scripts/update-test.ps1 -Version $env:TAG.TrimStart('v')
