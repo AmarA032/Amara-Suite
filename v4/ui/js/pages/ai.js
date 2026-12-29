@@ -436,7 +436,7 @@ export function renderUpscale(ws) {
     <div class="${pageWrapClass("wide-wrap")}">
       ${pageHeaderHtml("upscale", { presets: true })}
 
-      ${dropZoneHtml({ id: "up-drop", demo: "upscale", multiple: true, exts: "MP4, MKV, MOV, WEBM, AVI +16", slim: Boolean(f) })}
+      ${dropZoneHtml({ id: "up-drop", demo: "upscale", exts: "MP4, MKV, MOV, WEBM, AVI +16", slim: Boolean(f) })}
       ${f ? fileChipHtml(f, "up-clr", slot.running) : ""}
 
       <div class="card">
@@ -1267,7 +1267,7 @@ export function renderBgRemove(ws) {
     <div class="${pageWrapClass()}">
       ${pageHeaderHtml("bgremove", { presets: true })}
 
-      ${dropZoneHtml({ id: "bg-drop", demo: "bgremove", multiple: true, exts: "MP4, MKV, MOV, WEBM, AVI +16", slim: Boolean(f) })}
+      ${dropZoneHtml({ id: "bg-drop", demo: "bgremove", exts: "MP4, MKV, MOV, WEBM, AVI +16", slim: Boolean(f) })}
       ${f ? fileChipHtml(f, "bg-clr", slot.running) : ""}
 
       <div class="card">
