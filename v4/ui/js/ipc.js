@@ -226,7 +226,7 @@ async function fetchMockLocale(code) {
 async function mockInvoke(cmd, args) {
   if (cmd === "get_bootstrap") {
     return {
-      version: "4.0.3",
+      version: "4.0.4",
       boot_ms: 4,
       platform: "windows",
       data_dir: "C:\\Users\\Demo\\AppData\\Roaming\\AmaraSuite",
@@ -246,8 +246,8 @@ async function mockInvoke(cmd, args) {
   if (cmd === "cmd_check_update") {
     return {
       available: false,
-      current_version: "4.0.3",
-      latest_version: "4.0.3",
+      current_version: "4.0.4",
+      latest_version: "4.0.4",
       notes: "",
       page_url: "https://github.com/AmarA032/Amara-Suite/releases/latest",
       asset_name: "",

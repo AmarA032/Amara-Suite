@@ -4,6 +4,18 @@ All notable changes to **Amara Suite** are documented in this file.
 
 ---
 
+## [4.0.4] - A setup that looks like Amara
+
+### New
+- **New setup and remove screens on Windows:** one screen, one button, in the ten languages of the app. The sun rises over the horizon while Amara installs, and sets while it is removed.
+- Removing Amara now shows how much space your settings and AI models take, and only deletes them if you tick the box.
+- The setup tells you if Amara is still open, and does not put back a desktop shortcut you have deleted.
+
+### Fixed
+- Removing Amara no longer leaves an empty folder behind.
+
+---
+
 ## [4.0.3] - Updates install again
 
 ### Fixed

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Amara Suite</title>
+  <link rel="stylesheet" href="css/setup.css" />
+</head>
+<body>
+  <canvas id="sky" aria-hidden="true"></canvas>
+  <header data-tauri-drag-region>
+    <p class="brand" data-tauri-drag-region><span data-tauri-drag-region>AMARA</span><small data-tauri-drag-region>SUITE</small></p>
+    <label class="lang"><span id="lang-name"></span><select id="lang"></select></label>
+    <button type="button" class="close" id="close"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" /></svg></button>
+  </header>
+  <main id="screen" aria-live="polite">
+    <h1 id="title"></h1>
+    <p class="sub" id="sub"></p>
+    <div class="actions">
+      <button type="button" class="go" id="go"></button>
+      <button type="button" class="quiet" id="second"></button>
+    </div>
+    <div class="options" id="options">
+      <p class="folder" id="folder"><span class="path" id="path" dir="ltr"></span><button type="button" class="link" id="change"></button></p>
+      <label class="check" id="check"><input type="checkbox" id="tick" /><span id="tick-text"></span></label>
+      <p class="note" id="note" role="alert"></p>
+    </div>
+  </main>
+  <script type="module" src="js/setup.js"></script>
+</body>
+</html>

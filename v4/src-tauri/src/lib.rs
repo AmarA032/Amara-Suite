@@ -23,6 +23,8 @@ mod onnx_vision;
 mod reframe;
 mod rust_tools;
 mod settings;
+#[cfg(target_os = "windows")]
+mod setup_ui;
 mod system;
 mod updater;
 
@@ -965,6 +967,12 @@ fn validate_url(raw: String) -> bool {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let raw_args: Vec<String> = std::env::args().collect();
+    // One place only: every use of this macro puts another copy of the interface into the program.
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "windows")]
+    if let Some(job) = setup_ui::Job::from_args(&raw_args) {
+        setup_ui::run(job, context);
+    }
     let init_files = system::extract_cli_files(&raw_args);
     let start_hidden = init_files.is_empty() && raw_args.iter().any(|a| a == "--tray");
 
@@ -1150,7 +1158,7 @@ pub fn run() {
             cmd_preview_encode, start_advanced_encode,
             cmd_check_update, cmd_apply_update
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running Amara Suite v4");
 }
 #[cfg(test)]

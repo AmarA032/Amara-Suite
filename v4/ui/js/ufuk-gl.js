@@ -7,14 +7,14 @@ import { requestEffectFrame, cancelEffectFrame } from "./effect-frames.js";
  * startup ignition sweep, and horizontal prismatic completion flare.
  */
 
-const VS_SRC = `#version 300 es
+export const VS_SRC = `#version 300 es
 in vec2 pos;
 void main() {
   gl_Position = vec4(pos, 0.0, 1.0);
 }
 `;
 
-const FS_SRC = `#version 300 es
+export const FS_SRC = `#version 300 es
 precision highp float;
 
 uniform vec2 u_res;
@@ -268,7 +268,7 @@ void main() {
 }
 `;
 
-function mulberry32(seed) {
+export function mulberry32(seed) {
   let a = seed >>> 0;
   return () => {
     a |= 0;

@@ -1,0 +1,54 @@
+/* Setup and remove screens. Same fonts and colours as the Horizon theme of the app. */
+@font-face { font-family: "Amara Display"; src: url("../assets/fonts/AmaraDisplay-Regular.ttf"); }
+@font-face { font-family: "Montserrat"; font-weight: 400; src: url("../assets/fonts/Montserrat-Regular.ttf"); }
+@font-face { font-family: "Montserrat"; font-weight: 500; src: url("../assets/fonts/Montserrat-Medium.ttf"); }
+@font-face { font-family: "Montserrat"; font-weight: 600; src: url("../assets/fonts/Montserrat-SemiBold.ttf"); }
+
+:root { color-scheme: dark; --text: #f5f5f7; --muted: #a9a9b0; --line: rgba(255, 255, 255, 0.16); }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; background: #000; }
+body { color: var(--text); font: 400 14px/1.5 "Montserrat", "Segoe UI", "Yu Gothic UI", "Malgun Gothic", "Microsoft YaHei UI", sans-serif; user-select: none; cursor: default; }
+button, select, input { font: inherit; color: inherit; }
+button { border: 0; background: none; padding: 0; }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+#sky { position: fixed; inset: 0; width: 100%; height: 100%; }
+
+header { position: fixed; inset: 0 0 auto; height: 60px; display: flex; align-items: center; gap: 6px; padding-inline: 24px 12px; z-index: 2; }
+.brand { margin: 0; margin-inline-end: auto; display: flex; flex-direction: column; line-height: 1; font-family: "Amara Display", serif; font-size: 17px; letter-spacing: 0.06em; direction: ltr; }
+.brand small { margin-top: 5px; font: 400 7px/1 "Montserrat", sans-serif; letter-spacing: 0.42em; color: var(--muted); }
+.lang { position: relative; height: 34px; padding-inline: 12px; display: flex; align-items: center; border-radius: 8px; color: var(--muted); font-size: 13px; }
+.lang:hover, .lang:focus-within { color: var(--text); background: rgba(255, 255, 255, 0.08); }
+.lang:focus-within:has(:focus-visible) { outline: 2px solid #fff; outline-offset: -2px; }
+.lang select { position: absolute; inset: 0; opacity: 0; width: 100%; }
+.lang option { background: #111113; color: var(--text); }
+.close { width: 40px; height: 34px; display: grid; place-items: center; border-radius: 8px; color: var(--muted); }
+.close:hover { background: rgba(255, 255, 255, 0.1); color: var(--text); }
+.close:disabled { opacity: 0.3; background: none; }
+.close svg { width: 12px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; }
+
+main { position: fixed; inset: 0; padding: 104px 60px 0; display: flex; flex-direction: column; align-items: center; text-align: center; transition: opacity 0.28s ease; }
+main.turning { opacity: 0; }
+h1 { margin: 0; max-width: 720px; font: 400 44px/1.15 "Amara Display", "Yu Mincho", "Batang", "SimSun", serif; letter-spacing: -0.01em; text-wrap: balance; }
+.sub { margin: 12px 0 0; max-width: 520px; color: var(--muted); font-size: 15px; text-wrap: balance; }
+.actions { margin-top: 28px; display: flex; gap: 10px; align-items: center; }
+.go { min-width: 148px; padding: 13px 28px; border-radius: 9px; background: var(--text); color: #000; font-weight: 600; font-size: 15px; transition: background 0.15s ease, transform 0.15s ease; }
+.go:hover { background: #fff; }
+.go:active { transform: scale(0.98); }
+.go:disabled { opacity: 0.45; }
+.quiet { padding: 13px 18px; border-radius: 9px; font-weight: 500; }
+.quiet:hover { background: rgba(255, 255, 255, 0.09); }
+.options { margin-top: 26px; display: flex; flex-direction: column; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+.options p { margin: 0; }
+.folder { display: flex; align-items: center; gap: 12px; max-width: 640px; }
+.path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link { flex: none; color: var(--text); font-weight: 500; text-decoration: underline; text-decoration-color: rgba(255, 255, 255, 0.35); text-underline-offset: 4px; }
+.link:hover { text-decoration-color: currentColor; }
+.check { display: flex; align-items: center; gap: 10px; }
+.check input { appearance: none; margin: 0; width: 18px; height: 18px; flex: none; border: 1px solid rgba(255, 255, 255, 0.4); border-radius: 5px; background: rgba(0, 0, 0, 0.4) center / 12px no-repeat; }
+.check:hover input { border-color: #fff; }
+.check input:checked { background-color: var(--text); border-color: var(--text); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 6.4l2.4 2.4 4.6-5.2'/%3E%3C/svg%3E"); }
+.note { max-width: 520px; color: #ffcf9e; }
+[hidden] { display: none !important; }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

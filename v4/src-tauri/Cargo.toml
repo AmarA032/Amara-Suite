@@ -1,6 +1,6 @@
 [package]
 name = "amara-suite"
-version = "4.0.3"
+version = "4.0.4"
 description = "Amara Suite — Offline Media & AI Desktop Studio (Rust + Tauri 2)"
 authors = ["AmarA032"]
 license = "GPL-3.0-or-later"

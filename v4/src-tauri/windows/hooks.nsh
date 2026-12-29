@@ -56,7 +56,7 @@
   Push $R1
   FileOpen $R1 "$INSTDIR\.amara_install" w
   ${If} $R1 != ""
-    FileWrite $R1 "4.0.3"
+    FileWrite $R1 "${VERSION}"
     FileClose $R1
   ${EndIf}
   Pop $R1
@@ -99,8 +99,16 @@
 
 !macro NSIS_HOOK_POSTUNINSTALL
   Delete "$INSTDIR\.amara_install"
+  RMDir "$INSTDIR"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "AmaraSuiteV4"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "AmaraSuiteV4"
+
+  ; Our own remove screen asks first and then passes /DELETEAPPDATA. Updates never do.
+  ${If} ${Silent}
+  ${AndIf} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
+    RMDir /r "$APPDATA\AmaraSuite"
+  ${EndIf}
 
   ; Only prompt when a user runs Uninstall interactively (NEVER during silent /S updates)
   ${Unless} ${Silent}
@@ -110,4 +118,49 @@
       amara_keep_appdata:
     ${EndIf}
   ${EndUnless}
+!macroend
+
+; Our own setup and remove screens (src/setup_ui.rs). They open just before the plain NSIS window would, and run this
+; same file with /S to do the work. If they cannot open, or crash, the plain pages follow as if nothing had happened.
+; Silent and passive runs, and with them every in-app update, never get here.
+!define MUI_CUSTOMFUNCTION_GUIINIT AmaraSetupScreen
+!define MUI_CUSTOMFUNCTION_UNGUIINIT un.AmaraRemoveScreen
+
+; This hook is only used because it is expanded after ${MAINBINARYSRCPATH} is known and outside of any section.
+!macro NSIS_HOOK_PREFINISHPAGE
+  Function AmaraSetupScreen
+    ${If} $PassiveMode = 1
+    ${OrIf} $UpdateMode = 1
+      Return
+    ${EndIf}
+    InitPluginsDir
+    SetOutPath "$PLUGINSDIR"
+    ; The same bytes as the app itself, so the setup does not grow. The name must differ from the installed app.
+    File "/oname=amara-setup.exe" "${MAINBINARYSRCPATH}"
+    StrCpy $0 "not started"
+    ExecWait '"$PLUGINSDIR\amara-setup.exe" --setup-ui "$EXEPATH" "$INSTDIR"' $0
+    SetOutPath "$TEMP"
+    ${If} $0 == "0"
+      Sleep 600
+      Quit
+    ${EndIf}
+  FunctionEnd
+
+  Function un.AmaraRemoveScreen
+    ${If} $PassiveMode = 1
+    ${OrIf} $UpdateMode = 1
+    ${OrIfNot} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+      Return
+    ${EndIf}
+    InitPluginsDir
+    SetOutPath "$PLUGINSDIR"
+    CopyFiles /SILENT "$INSTDIR\${MAINBINARYNAME}.exe" "$PLUGINSDIR\amara-setup.exe"
+    StrCpy $0 "not started"
+    ExecWait '"$PLUGINSDIR\amara-setup.exe" --remove-ui "$INSTDIR"' $0
+    SetOutPath "$TEMP"
+    ${If} $0 == "0"
+      Sleep 600
+      Quit
+    ${EndIf}
+  FunctionEnd
 !macroend
