@@ -31,6 +31,7 @@ Every format the app lists was opened and saved with real files, about 1,500 run
 - **iPhone and camera photos keep their colors.** Display P3 and Adobe RGB photos came out a little pale.
 - MP4 files made from MOV had raw sound that phones and browsers do not play.
 - Fonts inside MKV files stay with their subtitles.
+- **Computers without a graphics card** (virtual machines, remote desktops, missing drivers): the animated background took several processor cores all the time. Now it takes a quarter of one.
 - Removing Amara no longer leaves an empty folder behind.
 
 ---
