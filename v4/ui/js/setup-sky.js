@@ -5,7 +5,7 @@ import { VS_SRC, FS_SRC, mulberry32 } from "./ufuk-gl.js";
 export const PATHS = {
   // angle on the edge in degrees (90 is the top), brightness, height of the edge as a part of the window
   rise: { from: { angle: 129, heat: 0.5, top: 0.735 }, to: { angle: 90, heat: 0.98, top: 0.69 } },
-  set: { from: { angle: 90, heat: 0.86, top: 0.69 }, to: { angle: 47, heat: 0.3, top: 0.76 } },
+  set: { from: { angle: 90, heat: 0.86, top: 0.725 }, to: { angle: 47, heat: 0.3, top: 0.78 } },
 };
 
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);

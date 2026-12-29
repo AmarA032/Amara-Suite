@@ -322,7 +322,7 @@ pub fn run(job: Job, context: tauri::Context) -> ! {
             }
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_secs(20));
+                std::thread::sleep(Duration::from_secs(30));
                 if !handle.state::<Screen>().shown.load(Ordering::SeqCst) {
                     handle.exit(PLAIN_PAGES);
                 }
