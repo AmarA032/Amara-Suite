@@ -28,6 +28,9 @@ Every format the app lists was opened and saved with real files, about 1,500 run
 - GIFs from photos of different kinds or shapes were broken, and GIFs from the middle of camera videos (MTS) came out empty.
 - Levelling the loudness of an M4A with a cover picture failed. The cover now stays, in MP3 and FLAC too.
 - Subtitles burned into 10-bit video gave files many players cannot open.
+- **iPhone and camera photos keep their colors.** Display P3 and Adobe RGB photos came out a little pale.
+- MP4 files made from MOV had raw sound that phones and browsers do not play.
+- Fonts inside MKV files stay with their subtitles.
 - Removing Amara no longer leaves an empty folder behind.
 
 ---

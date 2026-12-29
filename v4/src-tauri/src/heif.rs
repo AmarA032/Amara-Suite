@@ -1,6 +1,7 @@
 //! AVIF and HEIC pictures. Both are the same kind of box file around compressed pictures. The boxes are read and
 //! written here, FFmpeg only turns the compressed pictures into pixels and back. So the old FFmpeg of some Linux
 //! systems, which does not know these files, works as well.
+use crate::icc::Wide;
 use crate::ffmpeg::{find_ffmpeg, frame_timing_option, quiet_cmd};
 use avif_serialize::constants::{ColorPrimaries, MatrixCoefficients, TransferCharacteristics};
 use image::metadata::Orientation;
@@ -386,6 +387,13 @@ pub fn open(path: &Path) -> Result<(DynamicImage, Option<Vec<u8>>), String> {
                 DynamicImage::ImageRgba8(both)
             }
         };
+        // A profile says it best. Without one, 12 stands for Display P3.
+        let colors: Vec<&[u8]> = main.props.iter().filter(|(k, _)| *k == b"colr").map(|(_, b)| *b).collect();
+        let wide = match colors.iter().find(|b| is_icc(b"colr", b)) {
+            Some(profile) => Wide::from_profile(&profile[4..]),
+            None => colors.iter().any(|b| b.starts_with(b"nclx") && be(b, 4, 2) == Some(12)).then(Wide::display_p3),
+        };
+        if let Some(wide) = wide { wide.apply(&mut img); }
         for (kind, body) in &main.props {
             let how = body.first().copied().unwrap_or(0);
             match *kind {

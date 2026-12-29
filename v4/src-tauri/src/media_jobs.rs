@@ -703,7 +703,7 @@ pub async fn run_cut(
             "-ss".into(), format!("{:.3}", s.start),
             "-i".into(), src_str,
             "-t".into(), format!("{:.3}", s.end - s.start),
-            "-map".into(), "0:v?".into(), "-map".into(), "0:a?".into(), "-map".into(), "0:s?".into(),
+            "-map".into(), "0:v?".into(), "-map".into(), "0:a?".into(), "-map".into(), "0:s?".into(), "-map".into(), "0:t?".into(),
             "-c".into(), "copy".into(),
         ];
         // A copied FLAC still claims the old length. Packed again it is just as lossless.
@@ -737,7 +737,7 @@ pub async fn run_cut(
         let (input, shift) = places[i];
         let (start, end) = ((s.start - shift).max(0.0), s.end - shift);
         if !is_audio_only {
-            fc.push(format!("[{input}:V]{plain}trim=start={start:.3}:end={end:.3},setpts=PTS-STARTPTS[v{i}]"));
+            fc.push(format!("[{input}:V]trim=start={start:.3}:end={end:.3},{plain}setpts=PTS-STARTPTS[v{i}]"));
             concat_in.push_str(&format!("[v{i}]"));
         }
         if keep_audio {
@@ -1391,7 +1391,6 @@ pub async fn run_gif(
     let out_str = clean_win_path(&out);
     let src_str = clean_win_path(&src);
     let (from, skip) = open_from(&real_ext(&src), start, clip_dur);
-    let plain = skip + &plain;
     let max_attempts = if discord { 4 } else { 1 };
     let discord_limit: u64 = 9_950_000; // safely below Discord's 10 MB cap
 
@@ -1409,9 +1408,9 @@ pub async fn run_gif(
         };
         let eff_dur = (clip_dur / speed) * if boomerang { 2.0 } else { 1.0 };
         let core_chain = if boomerang {
-            format!("{plain}{speed_vf}fps={fps},scale={width}:-2:flags=lanczos,split[gf][gr];[gr]reverse[grv];[gf][grv]concat=n=2:v=1:a=0")
+            format!("{skip}{speed_vf}fps={fps},{plain}scale={width}:-2:flags=lanczos,split[gf][gr];[gr]reverse[grv];[gf][grv]concat=n=2:v=1:a=0")
         } else {
-            format!("{plain}{speed_vf}fps={fps},scale={width}:-2:flags=lanczos")
+            format!("{skip}{speed_vf}fps={fps},{plain}scale={width}:-2:flags=lanczos")
         };
 
         if out_fmt == "webp" {

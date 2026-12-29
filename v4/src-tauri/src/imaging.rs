@@ -54,7 +54,9 @@ fn read_photo(path: &Path) -> Result<(DynamicImage, Option<Vec<u8>>), String> {
     let up = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut exif = decoder.exif_metadata().ok().flatten();
     if let Some(data) = &mut exif { let _ = Orientation::remove_from_exif_chunk(data); }
+    let wide = decoder.icc_profile().ok().flatten().and_then(|icc| crate::icc::Wide::from_profile(&icc));
     let mut img = DynamicImage::from_decoder(decoder).map_err(|e| format!("Failed to open image: {e}"))?;
+    if let Some(wide) = wide { wide.apply(&mut img); }
     img.apply_orientation(up);
     Ok((img, exif))
 }
@@ -794,6 +796,23 @@ mod tests {
         assert_eq!((big.get_pixel(200, 120)[3], big.get_pixel(4, 4)[3]), (255, 0));
         let (_, none) = split_alpha(DynamicImage::ImageRgba8(RgbaImage::from_pixel(9, 9, image::Rgba([1, 2, 3, 255]))));
         assert!(none.is_none());
+    }
+
+    #[test]
+    fn a_photo_with_a_wide_profile_is_opened_in_its_real_colors() {
+        let dir = tempfile::tempdir().unwrap();
+        // The P3 numbers of pure sRGB red, saved with and without the profile.
+        let red = RgbImage::from_pixel(32, 32, Rgb([234, 51, 35]));
+        for (name, icc, want) in [("p3.png", Some(crate::icc::tests::p3_profile()), [255, 0, 0]), ("plain.png", None, [234, 51, 35])] {
+            let mut png = Vec::new();
+            let mut encoder = PngEncoder::new(&mut png);
+            if let Some(icc) = icc { encoder.set_icc_profile(icc).unwrap(); }
+            encoder.write_image(&red, 32, 32, ExtendedColorType::Rgb8).unwrap();
+            let path = dir.path().join(name);
+            fs::write(&path, png).unwrap();
+            let got = open_photo(&path).unwrap().to_rgb8().get_pixel(9, 9).0;
+            assert!(got.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 3), "{name}: {got:?}");
+        }
     }
 
     #[test]

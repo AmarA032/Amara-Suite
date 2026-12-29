@@ -387,10 +387,11 @@ impl MediaInfo {
         if self.picture_end > 0.0 { self.picture_end.min(self.duration.max(0.1)) } else { self.duration }
     }
 
-    /// Sound for an MP4: untouched when the container takes every track, otherwise AAC (TrueHD, WMA and others).
+    /// Sound for an MP4: untouched when players expect every track there, otherwise AAC (TrueHD, WMA and others). Raw
+    /// PCM fits into the file, but hardly a phone or browser plays it.
     pub fn mp4_audio(&self) -> Vec<String> {
         const FITS: [&str; 10] = ["aac", "mp3", "mp2", "ac3", "eac3", "alac", "flac", "opus", "vorbis", "dts"];
-        let copy = self.audio_tracks.iter().all(|t| FITS.contains(&t.codec.as_str()) || t.codec.starts_with("pcm_s"));
+        let copy = self.audio_tracks.iter().all(|t| FITS.contains(&t.codec.as_str()));
         (if copy { &["-c:a", "copy"][..] } else { &["-c:a", "aac", "-b:a", "320k"] }).iter().map(|s| s.to_string()).collect()
     }
 
@@ -821,8 +822,8 @@ mod tests {
             let track = |c: &&str| TrackInfo { index: 0, codec: c.to_string(), lang: String::new(), title: String::new(), channels: 2 };
             MediaInfo { audio_tracks: codecs.iter().map(track).collect(), ..info(1920, 1080, "") }.mp4_audio().join(" ")
         };
-        for ok in [&["aac"][..], &["ac3", "dts"], &["pcm_s24le"], &[]] { assert_eq!(with(ok), "-c:a copy"); }
-        for no in [&["truehd"][..], &["wmav2"], &["aac", "truehd"]] { assert_eq!(with(no), "-c:a aac -b:a 320k"); }
+        for ok in [&["aac"][..], &["ac3", "dts"], &[]] { assert_eq!(with(ok), "-c:a copy"); }
+        for no in [&["truehd"][..], &["wmav2"], &["pcm_s24le"], &["aac", "truehd"]] { assert_eq!(with(no), "-c:a aac -b:a 320k"); }
     }
 
     #[test]

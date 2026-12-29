@@ -14,6 +14,7 @@ mod ffmpeg;
 mod history;
 mod hwmon;
 mod i18n;
+mod icc;
 mod imaging;
 mod installer;
 mod media_jobs;

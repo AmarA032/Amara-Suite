@@ -24,12 +24,18 @@ def problem(title, text):
         print(title, text)
 
 
+def is_old(ffmpeg):
+    """Ubuntu 22.04 has 4.4. It cannot open AVIF and HEIC by itself, and turns videos with another option."""
+    number = subprocess.run([ffmpeg, "-version"], capture_output=True, text=True).stdout.split()[2].lstrip("n").split(".")[0]
+    return number.isdigit() and int(number) < 6
+
+
 def every_format(ffmpeg, work, out, options):
     """One small real file for every ending the pages list, and the kinds that caused trouble. Each through the tools
     that take it. `want` says what has to come out, see `wrong_results`."""
     folder = work / "formats"
     folder.mkdir()
-    old = int("".join(c for c in subprocess.run([ffmpeg, "-version"], capture_output=True, text=True).stdout.split()[2].lstrip("n").split(".")[0] if c.isdigit()) or 99) < 6
+    old = is_old(ffmpeg)
 
     def make(name, *args):
         done = subprocess.run([ffmpeg, "-y", "-v", "error", *args, str(folder / name)], capture_output=True, text=True, errors="replace")
@@ -238,7 +244,7 @@ def main():
     files = sorted(p for p in out.rglob("*") if p.is_file())
     for path in files:
         # FFmpeg writes animated WebP but cannot read it.
-        if path.suffix in (".svg", ".cube") or b"ANIM" in path.read_bytes()[:64]:
+        if path.suffix in (".svg", ".cube") or (path.suffix in (".avif", ".heic") and is_old(ffmpeg)) or b"ANIM" in path.read_bytes()[:64]:
             continue
         check = subprocess.run([ffmpeg, "-v", "error", "-i", str(path), "-f", "null", "-"], capture_output=True, text=True, errors="replace")
         if check.returncode:

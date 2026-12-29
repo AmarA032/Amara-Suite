@@ -634,7 +634,7 @@ pub async fn run_compress_job(
         if container == "mp4" {
             p2.extend(["-movflags".into(), "+faststart".into()]);
         } else {
-            p2.extend(["-map".into(), "0:s?".into(), "-c:s".into(), "copy".into()]);
+            p2.extend(["-map".into(), "0:s?".into(), "-map".into(), "0:t?".into(), "-c:s".into(), "copy".into()]);
         }
         p2.push(out_str.clone());
 
@@ -675,7 +675,7 @@ pub async fn run_compress_job(
         if container == "mp4" {
             args.extend(["-movflags".into(), "+faststart".into()]);
         } else {
-            args.extend(["-map".into(), "0:s?".into(), "-c:s".into(), "copy".into()]);
+            args.extend(["-map".into(), "0:s?".into(), "-map".into(), "0:t?".into(), "-c:s".into(), "copy".into()]);
         }
         args.push(out_str.clone());
 
