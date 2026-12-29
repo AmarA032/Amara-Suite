@@ -270,6 +270,14 @@ jobs:
           Write-Host "Plain installer: $($plain.MainWindowTitle)"
           $plain | Stop-Process -Force
 
+      - name: What the setup wrote down, and what is still running
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-Content (Join-Path $env:TEMP 'amara-setup.log') -ErrorAction SilentlyContinue
+          Get-Process | Sort-Object CPU -Descending | Select-Object -First 15 Name, Id, CPU, StartTime | Format-Table | Out-String | Write-Host
+          Get-CimInstance Win32_Process | Where-Object Name -match 'amara|Un.exe|uninstall|setup' | Select-Object Name, ProcessId, ParentProcessId, CommandLine | Format-List | Out-String | Write-Host
+
       - name: Keep the pictures of the new screens
         if: always() && runner.os == 'Windows'
         uses: actions/upload-artifact@v7

@@ -182,15 +182,58 @@ fn wait_until(limit: Duration, ready: impl Fn() -> bool) -> bool {
     true
 }
 
+/// A few lines in the temporary folder, for the day somebody writes that the setup did not work.
+fn note(text: &str) {
+    use std::io::Write;
+    static BEGAN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let after = BEGAN.get_or_init(Instant::now).elapsed().as_secs_f32();
+    if let Ok(mut log) = fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("amara-setup.log")) {
+        let _ = writeln!(log, "{VERSION} {:>5} {after:7.2} s  {text}", std::process::id());
+    }
+}
+
+/// Ends every program that runs from exactly this file and waits until it is gone. Returns how many there were.
+fn end_programs(exe: &Path) -> usize {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE};
+    let same = |a: &str| fs::canonicalize(a).ok().zip(fs::canonicalize(exe).ok()).is_some_and(|(a, b)| a == b);
+    let mut ended = 0;
+    unsafe {
+        let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if all == INVALID_HANDLE_VALUE { return 0; }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(all, &mut entry);
+        while more != 0 {
+            let name = String::from_utf16_lossy(&entry.szExeFile);
+            if name.trim_end_matches('\0').eq_ignore_ascii_case(EXE) && entry.th32ProcessID != std::process::id() {
+                let program = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, 0, entry.th32ProcessID);
+                if !program.is_null() {
+                    let (mut path, mut len) = ([0u16; 1024], 1024u32);
+                    if QueryFullProcessImageNameW(program, 0, path.as_mut_ptr(), &mut len) != 0 && same(&String::from_utf16_lossy(&path[..len as usize])) {
+                        ended += usize::from(TerminateProcess(program, 0) != 0);
+                        WaitForSingleObject(program, 5000);
+                    }
+                    CloseHandle(program);
+                }
+            }
+            more = Process32NextW(all, &mut entry);
+        }
+        CloseHandle(all);
+    }
+    ended
+}
+
 /// The screens say beforehand that Amara will be closed. NSIS would ask it politely through Windows, and since Amara may
 /// only go to the tray, that took up to a minute and sometimes failed.
 fn close_app(folder: &Path) {
     let exe = folder.join(EXE);
-    if is_running(&exe) {
-        // With everything it has started, like FFmpeg.
-        let _ = Command::new("taskkill.exe").args(["/F", "/T", "/IM", EXE]).creation_flags(crate::ffmpeg::CREATE_NO_WINDOW).status();
-        wait_until(Duration::from_secs(10), || !is_running(&exe));
-    }
+    if !is_running(&exe) { return note("Amara is not open"); }
+    let ended = end_programs(&exe);
+    let free = wait_until(Duration::from_secs(10), || !is_running(&exe));
+    note(&format!("closed Amara, {ended} running, file free: {free}"));
 }
 
 fn install(setup: &Path, folder: &Path, shortcut: bool) -> Result<(), String> {
@@ -210,6 +253,7 @@ fn install(setup: &Path, folder: &Path, shortcut: bool) -> Result<(), String> {
         .raw_arg(format!("/D={}", folder.display()))
         .current_dir(std::env::temp_dir())
         .status();
+    note(&format!("the installer ended: {status:?}"));
     let written = fs::read_to_string(&marker).unwrap_or_default();
     if !status.as_ref().is_ok_and(|s| s.success()) || written.trim() != VERSION || !folder.join(EXE).is_file() {
         if let (false, Some(before)) = (marker.exists(), before) {
@@ -232,14 +276,19 @@ fn remove(folder: &Path, data: bool) -> Result<(), String> {
         command.raw_arg("/DELETEAPPDATA");
     }
     command.current_dir(std::env::temp_dir()).spawn().map_err(|e| e.to_string())?;
+    note("the uninstaller started");
     // It goes on in a copy of itself, so its own end says nothing. The files are gone when it is done.
     if !wait_until(Duration::from_secs(90), || !uninstaller.exists() && !folder.join(EXE).exists()) {
+        note("the app is still there");
         return Err("The app is still there".into());
     }
+    note("the app is gone");
     if let (true, Some(own)) = (data, data_folder()) {
         if !wait_until(Duration::from_secs(120), || !own.exists()) {
+            note("the settings are still there");
             return Err(format!("{} is still there", own.display()));
         }
+        note("the settings are gone");
     }
     Ok(())
 }
@@ -388,6 +437,26 @@ mod tests {
             Some(Job::Install { setup: "C:\\a b\\Setup.exe".into(), folder: "D:\\Amara Suite".into() })
         );
         assert_eq!(Job::from_args(&args(&["x", "--remove-ui", "D:\\Amara Suite"])), Some(Job::Remove { folder: "D:\\Amara Suite".into() }));
+    }
+
+    #[test]
+    fn only_the_program_of_this_folder_is_ended() {
+        // Something small that waits, once under our name in our folder and once in another.
+        let (ours, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let start = |dir: &Path| {
+            let exe = dir.join(EXE);
+            fs::copy(r"C:\Windows\System32\PING.EXE", &exe).unwrap();
+            Command::new(exe).args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).creation_flags(crate::ffmpeg::CREATE_NO_WINDOW).spawn().unwrap()
+        };
+        let (mut a, mut b) = (start(ours.path()), start(other.path()));
+        std::thread::sleep(Duration::from_millis(300));
+        let began = Instant::now();
+        close_app(ours.path());
+        assert!(began.elapsed() < Duration::from_secs(3));
+        assert!(a.try_wait().unwrap().is_some() && b.try_wait().unwrap().is_none());
+        assert!(!is_running(&ours.path().join(EXE)) && is_running(&other.path().join(EXE)));
+        let _ = b.kill();
+        let _ = b.wait();
     }
 
     #[test]
