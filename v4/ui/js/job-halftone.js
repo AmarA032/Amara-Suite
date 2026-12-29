@@ -1,4 +1,5 @@
 import { requestEffectFrame, cancelEffectFrame } from "./effect-frames.js";
+import { processorDraws } from "./graphics.js";
 
 // Adapted from the supplied Halftone Studio flow. Evaluate the field once per
 // dot in the vertex shader, keeping the image and application content untouched.
@@ -99,7 +100,7 @@ void main() {
 
 function renderer(canvas) {
   const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false });
-  if (!gl) return null;
+  if (!gl || processorDraws(gl)) return null;
   const program = gl.createProgram();
   for (const [type, code] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
     const shader = gl.createShader(type);

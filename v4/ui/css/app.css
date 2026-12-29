@@ -859,6 +859,17 @@ body.ufuk-glass-on .glass-stage {
   background: transparent;
 }
 
+/* Without WebGL, see glass-refract.js */
+body .plain-glass {
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  background: rgba(18, 18, 20, 0.42) !important;
+}
+
+body.theme-light .plain-glass {
+  border-color: rgba(30, 48, 72, 0.18) !important;
+  background: rgba(255, 255, 255, 0.42) !important;
+}
+
 .glass-stage:hover {
   box-shadow: 0 22px 54px rgba(0, 0, 0, 0.42);
 }

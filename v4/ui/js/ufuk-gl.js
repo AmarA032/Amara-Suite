@@ -1,4 +1,5 @@
 import { requestEffectFrame, cancelEffectFrame } from "./effect-frames.js";
+import { processorDraws } from "./graphics.js";
 /**
  * Literal WebGL2 port of `amara/widgets/ufuk.py` GLSL fragment shader (lines 622–828).
  * Preserves the exact sphere / planet / wave SDF, Follower cursor inertia + heat swell,
@@ -403,6 +404,7 @@ export class UfukEngine {
       });
       if (!gl) throw new Error("WebGL2 unavailable");
       this.gl = gl;
+      this.coarse = processorDraws(gl);
 
       const vs = this._compile(gl.VERTEX_SHADER, VS_SRC);
       const fs = this._compile(gl.FRAGMENT_SHADER, FS_SRC);
@@ -671,6 +673,7 @@ export class UfukEngine {
     this._glassReveal = 0.0;
     this._glassRevealGoal = 0.0;
     this._ensureGL();
+    if (this.coarse) { this.finishReveal(true); this.start(); return; }
     this.renderFrame(0.001);
     this.start();
   }
@@ -731,7 +734,7 @@ export class UfukEngine {
   }
 
   _syncDrawingBuffer() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2) * (this.coarse ? 0.4 : 1);
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
     if (w === this.w && h === this.h && dpr === this.dpr) return;
@@ -999,6 +1002,11 @@ export class UfukEngine {
     const tick = (now) => {
       this.raf = 0;
       if (!this.enabled || document.hidden) return;
+      // Drawn on the processor one picture takes a second of it: a new one now and then has to do.
+      if (this.coarse && now - this.lastTs < 3000 && this.w === window.innerWidth && this.h === window.innerHeight) {
+        this.raf = requestEffectFrame(tick);
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTs) / 1000));
       this.lastTs = now;
       this.renderFrame(dt);

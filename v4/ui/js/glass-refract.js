@@ -1,4 +1,5 @@
 import { requestEffectFrame } from "./effect-frames.js";
+import { processorDraws } from "./graphics.js";
 /**
  * Amara Suite v4.0 — Real-Time WebGL2 Optical Glass Refraction Engine
  * Mounts an in-element WebGL2 optical glass slab canvas inside every file drop box
@@ -537,6 +538,9 @@ class GlassSlab {
       powerPreference: "high-performance",
     });
 
+    // The page has a plain glass look for this case.
+    if (this.gl && processorDraws(this.gl)) this.gl = null;
+
     this.mx = 0;
     this.my = 0;
     this.mouseNear = 0;
@@ -553,8 +557,15 @@ class GlassSlab {
     if (this.gl) {
       this._initGl();
     } else {
-      this.canvas.remove();
+      this._plain();
     }
+  }
+
+  /** No WebGL, or none worth using: a simple frame shows where the glass would be. */
+  _plain() {
+    this.gl = null;
+    this.canvas.remove();
+    this.host.classList.add("plain-glass");
   }
 
   _initGl() {
@@ -562,8 +573,7 @@ class GlassSlab {
     const vs = compileShader(gl, gl.VERTEX_SHADER, VS_SRC);
     const fs = compileShader(gl, gl.FRAGMENT_SHADER, FS_SRC);
     if (!vs || !fs) {
-      this.gl = null;
-      this.canvas.remove();
+      this._plain();
       return;
     }
     const prog = gl.createProgram();
@@ -574,8 +584,7 @@ class GlassSlab {
     gl.deleteShader(fs);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
       console.warn("glass-refract link:", gl.getProgramInfoLog(prog));
-      this.gl = null;
-      this.canvas.remove();
+      this._plain();
       return;
     }
     this.prog = prog;

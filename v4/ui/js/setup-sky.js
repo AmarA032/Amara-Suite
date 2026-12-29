@@ -1,5 +1,6 @@
 // The sky of the setup and remove screens: the Horizon of the app, with a sun that can be moved.
 // Installing lets it rise along the edge, removing lets it set. The way it has travelled is the progress.
+import { processorDraws } from "./graphics.js";
 import { VS_SRC, FS_SRC, mulberry32 } from "./ufuk-gl.js";
 
 export const PATHS = {
@@ -57,6 +58,7 @@ export class SetupSky {
     const places = {};
     this.set = (kind, name, ...values) => gl[`uniform${kind}`]((places[name] ??= gl.getUniformLocation(program, name)), ...values);
     this.gl = gl;
+    this.light = processorDraws(gl);
     this.set("1i", "u_shape", 0);
     this.set("3f", "u_warm", 1.0, 0.52, 0.16);
     this.set("3f", "u_warmd", 0.85, 0.14, 0.04);
@@ -78,7 +80,7 @@ export class SetupSky {
   draw(dt) {
     if (!this.ready) return;
     const { gl, set } = this;
-    const w = window.innerWidth, h = window.innerHeight, dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = window.innerWidth, h = window.innerHeight, dpr = Math.min(window.devicePixelRatio || 1, 2) * (this.light ? 0.5 : 1);
     const width = Math.round(w * dpr), height = Math.round(h * dpr);
     if (this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;
@@ -119,11 +121,18 @@ export class SetupSky {
   }
 
   run() {
-    let last = performance.now();
+    let last = this.light ? -Infinity : performance.now();
     const tick = (now) => {
-      this.draw(Math.min(0.05, (now - last) / 1000));
-      last = now;
       requestAnimationFrame(tick);
+      if (this.light) {
+        // One picture costs half a second of a processor here, and unpacking needs it too. So the sun moves in steps.
+        const seen = `${this.progress.toFixed(2)} ${innerWidth} ${innerHeight}`;
+        if (now - last < 1000 || seen === this.seen) return;
+        this.seen = seen;
+        this.reveal = 1;
+      }
+      this.draw(this.light ? 0 : Math.min(0.05, (now - last) / 1000));
+      last = now;
     };
     requestAnimationFrame(tick);
   }
