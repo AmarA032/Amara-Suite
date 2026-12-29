@@ -43,6 +43,17 @@ impl Job {
         }
     }
 
+    /// The same signs the setup and the uninstaller have as files, here for the taskbar.
+    fn icon(&self) -> Option<tauri::image::Image<'static>> {
+        let png: &[u8] = match self {
+            Self::Install { .. } => include_bytes!("../icons/setup.png"),
+            Self::Remove { .. } => include_bytes!("../icons/remove.png"),
+        };
+        let img = image::load_from_memory(png).ok()?.into_rgba8();
+        let (w, h) = img.dimensions();
+        Some(tauri::image::Image::new_owned(img.into_raw(), w, h))
+    }
+
     fn folder(&self) -> &Path {
         match self {
             Self::Install { folder, .. } | Self::Remove { folder } => folder,
@@ -301,6 +312,7 @@ pub fn run(job: Job, context: tauri::Context) -> ! {
     }
     // Next to this copy, in the temporary folder that NSIS deletes afterwards.
     let view = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("view"))).unwrap_or_else(std::env::temp_dir);
+    let icon = job.icon();
     let screen = Screen { job, lang: chosen_lang(), shown: AtomicBool::new(false), busy: AtomicBool::new(false) };
     let app = tauri::Builder::default()
         .manage(screen)
@@ -317,6 +329,7 @@ pub fn run(job: Job, context: tauri::Context) -> ! {
                 .background_color(tauri::window::Color(0, 0, 0, 255))
                 .data_directory(view)
                 .build()?;
+            if let Some(icon) = icon { let _ = window.set_icon(icon); }
             if let Ok(hwnd) = window.hwnd() {
                 system::apply_window_frame_style(hwnd.0 as isize, "#000000", true, true);
             }
@@ -362,6 +375,15 @@ mod tests {
             Some(Job::Install { setup: "C:\\a b\\Setup.exe".into(), folder: "D:\\Amara Suite".into() })
         );
         assert_eq!(Job::from_args(&args(&["x", "--remove-ui", "D:\\Amara Suite"])), Some(Job::Remove { folder: "D:\\Amara Suite".into() }));
+    }
+
+    #[test]
+    fn setup_and_remove_have_their_own_icons() {
+        let icon = |job: Job| { let i = job.icon().unwrap(); (i.width(), i.height(), i.rgba().to_vec()) };
+        let install = icon(Job::Install { setup: "a".into(), folder: "b".into() });
+        let remove = icon(Job::Remove { folder: "b".into() });
+        assert_eq!((install.0, install.1, remove.0, remove.1), (256, 256, 256, 256));
+        assert_ne!(install.2, remove.2);
     }
 
     #[test]
