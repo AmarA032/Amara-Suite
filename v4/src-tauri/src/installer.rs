@@ -1150,7 +1150,7 @@ fn extract_filtered_local_zip(
                 return Err("CANCELLED".into());
             }
             let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
-            let Some(rel) = filter_zip_entry(filter_kind, entry.name()) else {
+            let Some(rel) = entry.name().ok().and_then(|n| filter_zip_entry(filter_kind, &n)) else {
                 continue;
             };
             let out_p = stage.join(&rel);
@@ -1243,7 +1243,7 @@ async fn install_zip_minimal(
             let mut picks: Vec<(usize, PathBuf, u64)> = Vec::new();
             for i in 0..archive.len() {
                 let raw = archive.by_index_raw(i).map_err(|e| e.to_string())?;
-                if let Some(rel) = filter_zip_entry(&fk_c, raw.name()) {
+                if let Some(rel) = raw.name().ok().and_then(|n| filter_zip_entry(&fk_c, &n)) {
                     picks.push((i, rel, raw.compressed_size()));
                 }
             }
@@ -1748,6 +1748,30 @@ pub async fn install_component(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "asks the servers of the pinned programs, a few MB"]
+    fn the_pinned_archives_open_and_hold_what_the_app_takes() {
+        for (kind, url) in [("ffmpeg", FFMPEG_URL), ("rife", RIFE_URL), ("whisper_cpu", WHISPER_CPU_URL), ("whisper_cuda", WHISPER_CUDA_URL),
+            ("ort_pkg", ORT_NUGET_URL), ("dml_pkg", DML_NUGET_URL)] {
+            let cancel = Arc::new(AtomicBool::new(false));
+            let probe = probe_http_range(url).expect(url);
+            let reader = HttpRangeReader::new(url.into(), probe, cancel, None);
+            let mut archive = zip::ZipArchive::new(BufReader::with_capacity(256 * 1024, reader)).unwrap();
+            let mut picks: Vec<(u64, usize, PathBuf)> = (0..archive.len()).filter_map(|i| {
+                let entry = archive.by_index_raw(i).unwrap();
+                let rel = entry.name().ok().and_then(|n| filter_zip_entry(kind, &n))?;
+                Some((entry.compressed_size(), i, rel))
+            }).collect();
+            picks.sort();
+            assert!(!picks.is_empty(), "{kind}");
+            // Unpacking also checks the sum that is stored in the archive.
+            let mut bytes = Vec::new();
+            archive.by_index(picks[0].1).unwrap().read_to_end(&mut bytes).unwrap();
+            assert!(!bytes.is_empty());
+            println!("{kind}: {} files, {} unpacked ({} B)", picks.len(), picks[0].2.display(), bytes.len());
+        }
+    }
 
     #[cfg(target_os = "windows")]
     #[test]

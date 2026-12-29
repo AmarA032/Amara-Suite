@@ -176,8 +176,8 @@ pub fn load_pth(path: &Path) -> Result<HashMap<String, TensorData>, String> {
     let mut pkl_name = None;
     for i in 0..zf.len() {
         if let Ok(ent) = zf.by_index(i) {
-            if ent.name().ends_with("data.pkl") {
-                pkl_name = Some(ent.name().to_string());
+            if let Some(name) = ent.name().ok().filter(|n| n.ends_with("data.pkl")) {
+                pkl_name = Some(name.to_string());
                 break;
             }
         }

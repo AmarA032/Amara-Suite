@@ -402,7 +402,7 @@ fn span_member(path: &Path, spec: &ModelSpec) -> Result<Vec<u8>, String> {
     let mut input = fs::File::open(path).map_err(|e| e.to_string())?;
     let member = zip::read::read_zipfile_from_stream(&mut input)
         .map_err(|e| e.to_string())?.ok_or("Missing SPAN checkpoint")?;
-    if member.name() != spec.file || member.size() != spec.size {
+    if !member.name().is_ok_and(|n| n == spec.file) || member.size() != spec.size {
         return Err("Unexpected SPAN archive version".into());
     }
     let mut bytes = Vec::new();
