@@ -629,14 +629,16 @@ mod tests {
             assert!(near(*img.get_pixel(10, 10), RED) && near(*img.get_pixel(50, 10), GREEN) && near(*img.get_pixel(10, 30), BLUE));
             assert_eq!(img.get_pixel(55, 35)[3], if clear { 0 } else { 255 });
         }
-        // Odd sizes, one pixel, and the lowest quality.
+        // Odd sizes, down to one pixel. At the lowest quality an old encoder keeps the size, but hardly the color.
         for (w, h) in [(1, 1), (33, 17), (1, 50)] {
-            let bytes = encode(&RgbaImage::from_pixel(w, h, image::Rgba([200, 90, 20, 255])), 10, None).unwrap();
-            let path = dir.path().join("odd.avif");
-            fs::write(&path, bytes).unwrap();
-            let img = open_photo(&path).unwrap().to_rgba8();
-            assert_eq!(img.dimensions(), (w, h));
-            assert!(near(*img.get_pixel(0, 0), [200, 90, 20]), "{:?}", img.get_pixel(0, 0));
+            for quality in [10, 80] {
+                let bytes = encode(&RgbaImage::from_pixel(w, h, image::Rgba([200, 90, 20, 255])), quality, None).unwrap();
+                let path = dir.path().join("odd.avif");
+                fs::write(&path, bytes).unwrap();
+                let img = open_photo(&path).unwrap().to_rgba8();
+                assert_eq!(img.dimensions(), (w, h));
+                assert!(quality == 10 || near(*img.get_pixel(0, 0), [200, 90, 20]), "{w}x{h}: {:?}", img.get_pixel(0, 0));
+            }
         }
     }
 

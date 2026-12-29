@@ -41,7 +41,7 @@
   "page.normalize.title": "音量标准化",
   "page.normalize.sub": "将响度调整到 YouTube / 播客标准",
   "page.images.title": "图片工具",
-  "page.images.sub": "批量转换与调整尺寸：PNG、JPG、WEBP、AVIF、ICO、PDF…",
+  "page.images.sub": "批量转换与调整尺寸：PNG、JPG、WEBP、AVIF、HEIC、ICO…",
   "page.qr.title": "二维码工作室",
   "page.qr.sub": "为链接、文字或 WiFi 生成二维码",
   "page.clicker.title": "自动点击器",

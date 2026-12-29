@@ -41,7 +41,7 @@
   "page.normalize.title": "음량 평준화",
   "page.normalize.sub": "음량을 YouTube / 팟캐스트 기준에 맞춥니다",
   "page.images.title": "이미지 도구",
-  "page.images.sub": "일괄 변환 및 크기 조정: PNG, JPG, WEBP, AVIF, ICO, PDF…",
+  "page.images.sub": "일괄 변환 및 크기 조정: PNG, JPG, WEBP, AVIF, HEIC, ICO…",
   "page.qr.title": "QR 스튜디오",
   "page.qr.sub": "링크, 텍스트, WiFi용 QR 코드를 만듭니다",
   "page.clicker.title": "오토 클리커",

@@ -15,6 +15,7 @@ Core Rust & Frontend Components
 - tokio - MIT - https://github.com/tokio-rs/tokio
 - serde & serde_json - MIT / Apache-2.0 - https://serde.rs
 - image - MIT / Apache-2.0 - https://github.com/image-rs/image
+- avif-serialize - BSD-3-Clause, Copyright (c) 2020, Cloudflare, Inc. - https://github.com/kornelski/cavif-rs [avif-serialize-LICENSE.txt]
 - fast_image_resize - MIT / Apache-2.0 - https://github.com/Cykooz/fast_image_resize
 - rayon - MIT / Apache-2.0 - https://github.com/rayon-rs/rayon
 - symphonia - MPL-2.0 - https://github.com/pdeljanov/Symphonia

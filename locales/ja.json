@@ -41,7 +41,7 @@
   "page.normalize.title": "音量ノーマライズ",
   "page.normalize.sub": "音量を YouTube / ポッドキャストの基準にそろえます",
   "page.images.title": "画像ツール",
-  "page.images.sub": "一括変換とリサイズ：PNG、JPG、WEBP、AVIF、ICO、PDF…",
+  "page.images.sub": "一括変換とリサイズ：PNG、JPG、WEBP、AVIF、HEIC、ICO…",
   "page.qr.title": "QR スタジオ",
   "page.qr.sub": "リンク、テキスト、WiFi の QR コードを作成します",
   "page.clicker.title": "オートクリッカー",
