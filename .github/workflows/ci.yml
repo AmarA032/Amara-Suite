@@ -95,7 +95,7 @@ jobs:
           $url = (Select-String -Path v4/src-tauri/src/ffmpeg.rs -Pattern 'https://github.com/GyanD/[^"]+zip').Matches[0].Value
           curl.exe -sSfL --retry 3 -o "$env:RUNNER_TEMP/ffmpeg.zip" $url
           Expand-Archive "$env:RUNNER_TEMP/ffmpeg.zip" -DestinationPath "$env:RUNNER_TEMP/ffmpeg"
-          (Get-ChildItem "$env:RUNNER_TEMP/ffmpeg/*/bin").Directory[0].FullName | Out-File -FilePath $env:GITHUB_PATH -Append
+          (Resolve-Path "$env:RUNNER_TEMP/ffmpeg/*/bin").Path | Out-File -FilePath $env:GITHUB_PATH -Append
 
       # The oldest FFmpeg people have (Ubuntu 22.04) and the one the app installs. Neither machine can open HEIC by itself.
       - name: Every picture format, read and written
