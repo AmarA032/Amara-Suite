@@ -920,7 +920,7 @@
   "interp.rife_model": "RIFE no pudo cargar su modelo de IA. Quita RIFE y descárgalo de nuevo.",
   "upd.pill": "Actualización disponible · v{v}",
   "upd.title": "Nueva versión disponible",
-  "upd.body": "Ya salió Amara Suite {v} (tienes {cur}).\n\nLa actualización se descarga en segundo plano; luego la app se cierra unos segundos y se abre con la nueva versión. Se conservan tus ajustes y tu licencia.",
+  "upd.body": "Ya salió Amara Suite {v} (tienes {cur}).\n\nLa actualización se descarga en segundo plano; luego la app se cierra unos segundos y se abre con la nueva versión. Se conservan tus ajustes y los modelos de IA descargados.",
   "upd.notes": "Novedades:",
   "upd.now": "Actualizar ahora",
   "upd.later": "Más tarde",
@@ -1561,5 +1561,9 @@
   "remove.done_title": "Amara se ha quitado",
   "remove.done_kept": "Tus ajustes y modelos de IA siguen aquí, por si vuelves.",
   "remove.done_clean": "Gracias por probarlo.",
-  "remove.fail_sub": "Tus archivos están a salvo. Inténtalo otra vez o usa el desinstalador sencillo de Windows."
+  "remove.fail_sub": "Tus archivos están a salvo. Inténtalo otra vez o usa el desinstalador sencillo de Windows.",
+  "file.empty": "Este archivo está vacío. Probablemente no se copió o descargó por completo.",
+  "file.broken": "Este archivo está dañado o incompleto y no se puede abrir.",
+  "file.unknown": "No es un vídeo, sonido o imagen que Amara conozca.",
+  "file.silent": "Este archivo no tiene sonido."
 }

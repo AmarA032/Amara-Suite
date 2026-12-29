@@ -1,4 +1,4 @@
-use crate::ffmpeg::{clean_win_path, ext_lower, find_ffmpeg, probe_media, IMG_COMPRESSIBLE_EXTS};
+use crate::ffmpeg::{clean_win_path, is_image, real_ext, find_ffmpeg, probe_media, IMG_COMPRESSIBLE_EXTS};
 use crate::settings::desktop_dir;
 use image::codecs::jpeg::JpegEncoder;
 use rayon::prelude::*;
@@ -203,7 +203,7 @@ fn lossy_webp(ff: &Path, img: &image::RgbaImage, quality: u8) -> Result<Vec<u8>,
     if done.status.success() && !done.stdout.is_empty() { Ok(done.stdout) } else { Err("WebP encoding failed".into()) }
 }
 
-/// Image compression in Rust. Only lossy WebP needs FFmpeg.
+/// Image compression in Rust. Only lossy WebP and AVIF need FFmpeg.
 pub fn compress_image_file(
     src: &Path,
     out_dir_setting: &str,
@@ -212,16 +212,21 @@ pub fn compress_image_file(
     custom_ffmpeg: &str,
 ) -> Result<(PathBuf, u64, u64, String), String> {
     let original = fs::read(src).map_err(|e| e.to_string())?;
-    let src_ext = ext_lower(src);
+    let src_ext = real_ext(src);
     if original.starts_with(b"RIFF") && original[..original.len().min(64)].windows(4).any(|w| w == b"ANIM") {
         return Err("Animated WebP is not supported here, only its first frame would be left.".into());
+    }
+    if crate::heif::is_moving(src) {
+        return Err("Animated AVIF and HEIC are not supported here, only its first frame would be left.".into());
     }
     let img = crate::imaging::open_photo(src)?;
     let target_ext = match src_ext.as_str() {
         "jpeg" | "jpg" => "jpg",
         "webp" => "webp",
+        // HEIC cannot be written, and a JPEG of the same look would be larger than the HEIC was.
+        "avif" | "heic" | "heif" => "avif",
         "tif" | "tiff" => "tiff",
-        "bmp" | "png" => "png",
+        "bmp" | "png" | "tga" | "ppm" => "png",
         _ => "jpg",
     };
     let limit = (target_mb.max(0.05) * 1024.0 * 1024.0) as usize;
@@ -251,6 +256,11 @@ pub fn compress_image_file(
             };
             let bytes = crate::imaging::encode_png_oxipng(rgba.as_raw(), w, h, preset)?;
             (bytes, format!("Rust PNG (p{preset}, lossless parallel)"))
+        }
+        "avif" => {
+            let rgba = img.to_rgba8();
+            let (bytes, q) = lossy(&|q| crate::heif::encode(&rgba, q, None))?;
+            (bytes, format!("AVIF (q={q})"))
         }
         _ => {
             let ff = find_ffmpeg(custom_ffmpeg).filter(|_| target_ext == "webp");
@@ -448,7 +458,7 @@ pub async fn run_compress_job(
         return Err(format!("File not found: {}", req.path));
     }
 
-    let ext = ext_lower(&src);
+    let ext = real_ext(&src);
     let target_mb = req.target_mb.unwrap_or(10.0);
 
     // Pure Rust image path (instant, no FFmpeg!)
@@ -511,7 +521,9 @@ pub async fn run_compress_job(
     let ffmpeg_bin = find_ffmpeg(&custom_ffmpeg)
         .ok_or_else(|| "FFmpeg not found. Install FFmpeg 8.0.1 or select ffmpeg.exe in Settings.".to_string())?;
     let before = fs::metadata(&src).map_err(|e| e.to_string())?.len();
-    let info = probe_media(&req.path, &custom_ffmpeg)?;
+    if is_image(&src) { return Err("FILE_NOT_HERE: this kind of picture cannot be compressed".into()); }
+    let mut info = probe_media(&req.path, &custom_ffmpeg)?;
+    let plain = info.make_plain();
     if info.duration <= 0.05 {
         return Err("Could not read the video duration.".into());
     }
@@ -543,11 +555,9 @@ pub async fn run_compress_job(
         let passlog_str = clean_win_path(&passlog);
         let null_sink = if cfg!(target_os = "windows") { "NUL" } else { "/dev/null" };
 
-        let mut vf_args: Vec<String> = Vec::new();
-        if plan.max_height > 0 && info.height > plan.max_height {
-            vf_args.push("-vf".into());
-            vf_args.push(format!("scale=-2:min(ih\\,{})", plan.max_height));
-        }
+        let mut vf = plain;
+        if plan.max_height > 0 && info.height > plan.max_height { vf += &format!("scale=-2:min(ih\\,{})", plan.max_height); }
+        let vf_args: Vec<String> = if vf.is_empty() { Vec::new() } else { vec!["-vf".into(), vf.trim_end_matches(',').into()] };
 
         // Pass 1
         emit_log(&app, &req.job_id, "Pass 1/2…");
@@ -600,7 +610,7 @@ pub async fn run_compress_job(
             "-i".into(),
             src_str,
             "-map".into(),
-            "0:v:0".into(),
+            "0:V:0".into(),
             "-map".into(),
             "0:a?".into(),
             "-c:v".into(),
@@ -651,7 +661,7 @@ pub async fn run_compress_job(
             "-i".into(),
             src_str,
             "-map".into(),
-            "0:v:0".into(),
+            "0:V:0".into(),
             "-map".into(),
             "0:a?".into(),
         ];
@@ -659,6 +669,7 @@ pub async fn run_compress_job(
         let (label, codec) = h264_args(chosen_hw.as_deref(), crf as u32);
         encoder_used = label;
         args.extend(codec);
+        if !plain.is_empty() { args.extend(["-vf".into(), plain.trim_end_matches(',').into()]); }
 
         args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "128k".into()]);
         if container == "mp4" {

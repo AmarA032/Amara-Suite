@@ -324,3 +324,30 @@ test("duplicate finder bounds large lists and never selects similar assets or th
   assert.equal(d.selected.size,0);
   assert.equal(d.page,0);
 });
+
+test("a refused file says why in the user's language", async () => {
+  const { explain, picturesAmong, readFile, IMG_EXTS } = await import("../ui/js/core.js");
+  const previous = { locale: state.locale, tauri: globalThis.window.__TAURI__ };
+  const files = {
+    "a.mp4": { kind: "video", ext: "mp4" }, "really a photo.mp4": { kind: "image", ext: "jpg", image_compressible: true },
+    "photo.jfif": { kind: "image", ext: "jpg", image_compressible: true }, "icon.ico": { kind: "image", ext: "ico" },
+  };
+  globalThis.window.__TAURI__ = { core: { invoke: async (_, { path }) => { if (!files[path]) throw "FILE_EMPTY: the file has no content"; return files[path]; } } };
+  try {
+    const { readFile: tr } = await import("node:fs/promises");
+    state.locale = { lang: "tr", strings: JSON.parse(await tr(new URL("../../locales/tr.json", import.meta.url), "utf8")) };
+    assert.equal(explain("FILE_SILENT: there is no sound in this file"), "Bu dosyada ses yok.");
+    assert.equal(explain("[1/3] a.heic — error: FILE_BROKEN: the file is damaged"), "[1/3] a.heic — error: Bu dosya bozuk ya da eksik, o yüzden açılamıyor.");
+    assert.equal(explain("Error: FILE_NOT_HERE"), "Bu araç bu dosyayı açamaz");
+    assert.equal(explain("some other error"), "some other error");
+    assert.equal((await readFile("a.mp4", ["video", "audio"])).kind, "video");
+    assert.equal(await readFile("really a photo.mp4", ["video", "audio"]), null);
+    assert.equal((await readFile("really a photo.mp4", ["video", "compressible"])).ext, "jpg");
+    assert.equal(await readFile("icon.ico", ["video", "compressible"]), null);
+    assert.equal(await readFile("nothing.mp4", ["video"]), null);
+    assert.deepEqual(await picturesAmong(["x.PNG", "photo.jfif", "a.mp4", "nothing.bin"], IMG_EXTS), ["x.PNG", "photo.jfif"]);
+  } finally {
+    state.locale = previous.locale;
+    globalThis.window.__TAURI__ = previous.tauri;
+  }
+});

@@ -58,9 +58,9 @@ I got tired of keeping 7 or 8 separate tools installed just to get everyday vide
 ### Image (6)
 | Tool | What it does |
 |---|---|
-| **Image Tools** | Pure-Rust multithreaded batch convert and resize across PNG, JPG, WebP, BMP, TIFF, GIF, and ICO. |
+| **Image Tools** | Pure-Rust multithreaded batch convert and resize across PNG, JPG, WebP, AVIF, BMP, TIFF, and ICO. Also opens HEIC, GIF, TGA, and PPM. |
 | **3D LUT Studio** *(new in v4)* | Real-time color grading with `.cube` LUT import/export, live preview, and native Rust image export (plus FFmpeg video grading). |
-| **EXIF Scrubber** *(new in v4)* | Inspect GPS, camera, and XMP tags and strip metadata losslessly from JPEG, PNG, and WebP without re-compressing pixels. |
+| **EXIF Scrubber** *(new in v4)* | Inspect GPS, camera, and XMP tags and strip metadata losslessly from JPEG, PNG, WebP, AVIF, and HEIC without re-compressing pixels. |
 | **Background Remover (AI)** | Photo and video background removal with Robust Video Matting (RVM), BiRefNet, IS-Net, Silueta, MODNet, or pure-Rust green/blue/custom chromakey. |
 | **Magic Eraser (AI)** | Brush over objects, text, or watermarks in photos and fill locally with LaMa Inpainting while keeping untouched areas at original resolution. |
 | **QR Studio** | Generate clean custom QR codes in PNG or SVG. |

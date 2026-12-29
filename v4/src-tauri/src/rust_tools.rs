@@ -7,7 +7,7 @@
 //!    trilinear 3D LUT + grading applied via `rayon` (photos) or FFmpeg `lut3d` + NVENC (videos).
 
 use crate::compress::{unique_output_path, JobProgressEvent};
-use crate::ffmpeg::{clean_win_path, ext_lower, find_ffmpeg, probe_media, quiet_cmd, IMG_COMPRESSIBLE_EXTS};
+use crate::ffmpeg::{clean_win_path, ext_lower, real_ext, find_ffmpeg, probe_media, quiet_cmd, IMG_COMPRESSIBLE_EXTS};
 use crate::imaging::{encode_png_oxipng, fast_resize_luma};
 use crate::media_jobs::{emit_log, emit_progress, MediaJobResult};
 use crate::reframe::escape_filter_path;
@@ -32,7 +32,7 @@ use std::time::{Instant, UNIX_EPOCH};
 use tauri::AppHandle;
 
 // ========================================================================= 1. DUPLICATE & SIMILAR FINDER
-const IMG_DEDUPE_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif"];
+const IMG_DEDUPE_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp", "avif", "heic", "heif", "bmp", "tif", "tiff", "gif"];
 const VID_DEDUPE_EXTS: &[&str] = &["mp4", "mkv", "mov", "avi", "webm", "m4v", "flv", "wmv", "ts", "3gp"];
 const AUD_DEDUPE_EXTS: &[&str] = &["mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "wma"];
 const SKIP_DIRS: &[&str] = &[
@@ -169,10 +169,11 @@ impl Drop for DecodePlace<'_> {
 // dHash is only a prefilter. Flat skies, paper, and transparent overlays
 // can all have the same 64 bits despite entirely different artwork.
 fn fingerprint(path: &Path, room: &DecodeRoom) -> Option<Print> {
-    let (w, h) = image::image_dimensions(path).ok()?;
+    let heif = crate::heif::is_heif(path);
+    let (w, h) = if heif { crate::heif::size(path).ok()? } else { image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_dimensions().ok()? };
     if w as u64 * h as u64 > 32_000_000 || w.min(h) < 16 { return None; }
     let _place = room.enter(w as usize * h as usize);
-    let img = image::open(path).ok()?;
+    let img = if heif { crate::heif::open(path).ok()?.0 } else { image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()? };
     if img.color().has_alpha() { return None; }
     let gray = img.to_luma8();
     let small = fast_resize_luma(&gray, 9, 8, false);
@@ -739,7 +740,7 @@ pub fn inspect_metadata(path: &Path) -> Result<MetaInspectResult, String> {
     let raw = fs::read(path).map_err(|e| format!("Read failed: {e}"))?;
     let size_bytes = raw.len() as u64;
     let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("image").to_string();
-    let ext = ext_lower(path);
+    let ext = real_ext(path);
 
     let mut has_exif = false;
     let mut has_gps = false;
@@ -867,7 +868,26 @@ pub fn inspect_metadata(path: &Path) -> Result<MetaInspectResult, String> {
                 }
             }
         }
-        _ => return Err(format!("Lossless metadata supports JPEG, PNG, and WebP (got .{ext}).")),
+        "avif" | "heic" | "heif" => {
+            let notes = crate::heif::notes(&raw)?;
+            fmt = notes.format;
+            has_icc = notes.icc.is_some();
+            if let Some((tiff, len)) = notes.exif {
+                has_exif = true;
+                let (t, g) = parse_exif_tags(&tiff);
+                has_gps = g;
+                tags.extend(t);
+                chunks.push(format!("EXIF ({len} B)"));
+                removable_bytes += len;
+            }
+            if let Some(len) = notes.xmp {
+                has_xmp = true;
+                chunks.push(format!("XMP ({len} B)"));
+                removable_bytes += len;
+            }
+            if let Some(len) = notes.icc { chunks.push(format!("Color profile ({len} B, kept by default)")); }
+        }
+        _ => return Err(format!("Lossless metadata supports JPEG, PNG, WebP, AVIF and HEIC (got .{ext}).")),
     }
 
     Ok(MetaInspectResult {
@@ -922,10 +942,11 @@ pub fn strip_single_lossless(
     let before = raw.len() as u64;
     let name = src.file_name().and_then(|s| s.to_str()).unwrap_or("image").to_string();
     let ext = ext_lower(src);
+    let kind = real_ext(src);
     let mut out_bytes = Vec::with_capacity(raw.len());
     let removed;
 
-    match ext.as_str() {
+    match kind.as_str() {
         "jpg" | "jpeg" => {
             let mut jpg = Jpeg::from_bytes(raw.into()).map_err(|e| format!("Invalid JPEG: {e}"))?;
             let before_cnt = jpg.segments().len();
@@ -994,7 +1015,8 @@ pub fn strip_single_lossless(
             }
             wp.encoder().write_to(&mut out_bytes).map_err(|e| e.to_string())?;
         }
-        _ => return Err(format!("Unsupported extension .{ext} (use JPEG/PNG/WebP)")),
+        "avif" | "heic" | "heif" => (out_bytes, removed) = crate::heif::clean(raw, keep_icc)?,
+        _ => return Err(format!("Unsupported extension .{ext} (use JPEG, PNG, WebP, AVIF or HEIC)")),
     }
 
     let out_path = if in_place {
@@ -1040,7 +1062,7 @@ pub fn strip_single_lossless(
 pub fn strip_metadata_batch(req: &ExifStripRequest, out_dir: &str) -> Result<ExifStripResult, String> {
     let t0 = Instant::now();
     if req.paths.is_empty() {
-        return Err("Pick at least one JPEG, PNG, or WebP file.".into());
+        return Err("Pick at least one JPEG, PNG, WebP, AVIF or HEIC file.".into());
     }
     let items: Vec<ExifStripItem> = req
         .paths
@@ -1345,7 +1367,7 @@ pub fn generate_cube_text(p: &GradeParams, cube: Option<&CubeLut>, size: usize, 
 pub struct LutExportRequest {
     pub job_id: String,
     pub path: String,
-    pub format: String, // same | png | jpg | webp (for photos)
+    pub format: String, // same | png | jpg | webp | avif (for photos)
     pub grade: GradeParams,
 }
 
@@ -1371,7 +1393,7 @@ pub async fn run_lut_export(
         return Err(format!("File not found: {}", req.path));
     }
     let before = fs::metadata(&src).map(|m| m.len()).unwrap_or(0);
-    let ext = ext_lower(&src);
+    let ext = real_ext(&src);
     let cube = match req.grade.cube_path.as_deref() {
         Some(cp) if !cp.trim().is_empty() => Some(parse_cube_file(Path::new(cp.trim()))?),
         _ => None,
@@ -1384,7 +1406,7 @@ pub async fn run_lut_export(
             job_id: req.job_id.clone(), pct: 20.0, speed: "SIMD".into(), fps: String::new(), eta_sec: None, pass: 1,
         });
         let target = if req.format == "same" || req.format.is_empty() {
-            match ext.as_str() { "jpg" | "jpeg" => "jpg", "webp" => "webp", _ => "png" }
+            crate::imaging::same_format(&src)
         } else {
             req.format.as_str()
         }.to_string();
@@ -1448,6 +1470,7 @@ pub async fn run_lut_export(
                         .map_err(|e| e.to_string())?;
                     fs::write(&out_c, cur.into_inner()).map_err(|e| e.to_string())?;
                 }
+                "avif" => crate::imaging::save_photo(&image::DynamicImage::ImageRgba8(rgba), &out_c, "avif")?,
                 _ => {
                     let bytes = encode_png_oxipng(rgba.as_raw(), w, h, 2)?;
                     fs::write(&out_c, bytes).map_err(|e| e.to_string())?;
@@ -1477,13 +1500,14 @@ pub async fn run_lut_export(
 
     // Video path: bake exact combined 33^3 .cube LUT -> FFmpeg `lut3d` + NVENC/x264!
     let ff = find_ffmpeg(&custom_ffmpeg).ok_or("FFmpeg not found for video LUT export.")?;
-    let info = probe_media(&req.path, &custom_ffmpeg).ok();
-    let dur = info.as_ref().map(|i| i.duration).unwrap_or(0.0);
+    let mut info = probe_media(&req.path, &custom_ffmpeg)?;
+    let plain = info.make_plain();
+    let dur = info.duration;
     let tmp_cube = std::env::temp_dir().join(format!("amara_lut_{}.cube", req.job_id));
     let cube_txt = generate_cube_text(&req.grade, cube.as_ref(), 33, &req.grade.preset);
     fs::write(&tmp_cube, cube_txt).map_err(|e| e.to_string())?;
 
-    let mut vf = vec![format!("lut3d='{}':interp=trilinear", escape_filter_path(&clean_win_path(&tmp_cube)))];
+    let mut vf = vec![format!("{plain}lut3d='{}':interp=trilinear", escape_filter_path(&clean_win_path(&tmp_cube)))];
     if req.grade.vignette > 0.02 {
         let ang = (0.18 + req.grade.vignette.clamp(0.0, 1.0) * 0.65).min(0.95);
         vf.push(format!("vignette=angle={ang:.3}"));
@@ -1500,7 +1524,7 @@ pub async fn run_lut_export(
     ];
     let (encoder, codec) = crate::compress::h264_args(hw_encoder.as_deref(), if hw_encoder.is_some() { 20 } else { 18 });
     args.extend(codec);
-    args.extend(info.as_ref().map(|i| i.mp4_audio()).unwrap_or_else(|| vec!["-c:a".into(), "copy".into()]));
+    args.extend(info.mp4_audio());
     args.extend([
         "-movflags".into(), "+faststart".into(),
         "-progress".into(), "pipe:1".into(),

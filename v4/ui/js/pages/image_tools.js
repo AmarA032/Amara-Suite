@@ -17,6 +17,7 @@ import {
   iconSpan,
   pageHeaderHtml,
   pageWrapClass,
+  picturesAmong,
   primaryLabel,
   renderJobFooterHtml,
   showToast,
@@ -26,14 +27,10 @@ import {
   toggleRowHtml,
 } from "../core.js";
 
-export function addImagesToBatch(paths) {
+export async function addImagesToBatch(paths) {
   const im = state.images;
-  const set = new Set(im.files);
-  for (const p of paths || []) {
-    const ext = String(p).split(".").pop()?.toLowerCase() || "";
-    if (IMG_EXTS.includes(ext)) set.add(p);
-  }
-  im.files = Array.from(set);
+  const good = await picturesAmong(paths, IMG_EXTS);
+  im.files = Array.from(new Set([...im.files, ...good]));
   if (state.activePage === "images") hooks.renderPage();
 }
 
@@ -43,7 +40,7 @@ export function addImagesToBatch(paths) {
 export function renderImages(ws) {
   const im = state.images;
   const slot = state.jobs.images;
-  const supportsExif = ["jpg", "png", "webp", "same"].includes(im.format);
+  const supportsExif = ["jpg", "png", "webp", "avif", "same"].includes(im.format);
   const isLosslessPng = im.format === "png";
   const compLabel = im.compression >= 9 ? tOr("img.o.level_max", "maximum") : im.compression <= 2 ? tOr("img.lvl_fast", "fast") : tOr("img.lvl_n", "level {n}", { n: im.compression });
 
@@ -55,7 +52,7 @@ export function renderImages(ws) {
         id: "im-drop",
         demo: "images",
         multiple: true,
-        exts: "PNG, JPG, JPEG, WEBP, GIF +4",
+        exts: "PNG, JPG, WEBP, AVIF, HEIC +9",
         pickFolderId: "im-pick-dir",
         slim: im.files.length > 0,
       })}
@@ -91,6 +88,7 @@ export function renderImages(ws) {
               <option value="png" ${im.format === "png" ? "selected" : ""}>PNG</option>
               <option value="jpg" ${im.format === "jpg" ? "selected" : ""}>JPG</option>
               <option value="webp" ${im.format === "webp" ? "selected" : ""}>WEBP</option>
+              <option value="avif" ${im.format === "avif" ? "selected" : ""}>AVIF</option>
               <option value="bmp" ${im.format === "bmp" ? "selected" : ""}>BMP</option>
               <option value="tiff" ${im.format === "tiff" ? "selected" : ""}>TIFF</option>
               <option value="ico" ${im.format === "ico" ? "selected" : ""}>ICO</option>
@@ -120,7 +118,7 @@ export function renderImages(ws) {
         <h2 class="section-title" style="font-size:0.9926rem;margin:2px 0 14px">${esc(tOr("img.settings", "Format settings"))}</h2>
 
         <div class="form-grid-2" style="margin-bottom:18px;align-items:end">
-          <div ${["jpg", "png", "same"].includes(im.format) ? "" : "hidden"}>
+          <div ${["jpg", "avif", "png", "same"].includes(im.format) ? "" : "hidden"}>
             <span class="field-label">${esc(isLosslessPng ? tOr("img.o.compression", "Compression") : tOr("img.o.quality", "Quality"))}</span>
             <div class="row-inline" style="gap:14px;padding-bottom:6px">
               ${
@@ -169,7 +167,7 @@ export function renderImages(ws) {
 
   const browse = async () => {
     const list = await pickFiles({ title: t("drop.choose"), filters: [{ name: "Images", extensions: IMG_EXTS }] });
-    if (list.length) { sounds.drop(); addImagesToBatch(list); }
+    if (list.length) { sounds.drop(); await addImagesToBatch(list); }
     else if (!isTauri()) showToast("Desktop file dialog active in native Tauri app.");
   };
 
@@ -185,7 +183,7 @@ export function renderImages(ws) {
     try {
       const paths = await invoke("list_image_files", { dir });
       if (!paths?.length) { showToast(t("drop.folder_empty")); return; }
-      addImagesToBatch(paths);
+      await addImagesToBatch(paths);
     } catch (err) { showToast(String(err)); }
   });
   document.getElementById("im-add-more")?.addEventListener("click", browse);

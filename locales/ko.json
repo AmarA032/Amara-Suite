@@ -920,7 +920,7 @@
   "interp.rife_model": "RIFE가 AI 모델을 불러오지 못했습니다. RIFE를 제거한 뒤 다시 다운로드하세요.",
   "upd.pill": "업데이트 있음 · v{v}",
   "upd.title": "새 버전이 나왔습니다",
-  "upd.body": "Amara Suite {v}이(가) 나왔습니다 (현재 {cur}).\n\n업데이트는 백그라운드에서 다운로드되고, 앱이 몇 초간 닫힌 뒤 새 버전으로 다시 열립니다. 설정과 라이선스는 그대로 유지됩니다.",
+  "upd.body": "Amara Suite {v}이(가) 나왔습니다 (현재 {cur}).\n\n업데이트는 백그라운드에서 다운로드되고, 앱이 몇 초간 닫힌 뒤 새 버전으로 다시 열립니다. 설정과 내려받은 AI 모델은 그대로 유지됩니다.",
   "upd.notes": "새로운 점:",
   "upd.now": "지금 업데이트",
   "upd.later": "나중에",
@@ -1561,5 +1561,9 @@
   "remove.done_title": "Amara를 제거했어요",
   "remove.done_kept": "설정과 AI 모델은 남겨 두었어요. 언제든 돌아오세요.",
   "remove.done_clean": "사용해 주셔서 고마워요.",
-  "remove.fail_sub": "파일은 안전합니다. 다시 시도하거나 기본 Windows 제거 프로그램을 사용하세요."
+  "remove.fail_sub": "파일은 안전합니다. 다시 시도하거나 기본 Windows 제거 프로그램을 사용하세요.",
+  "file.empty": "이 파일은 비어 있습니다. 복사나 다운로드가 끝까지 되지 않은 것 같습니다.",
+  "file.broken": "이 파일은 손상되었거나 불완전해서 열 수 없습니다.",
+  "file.unknown": "Amara가 아는 동영상, 소리 또는 그림이 아닙니다.",
+  "file.silent": "이 파일에는 소리가 없습니다."
 }

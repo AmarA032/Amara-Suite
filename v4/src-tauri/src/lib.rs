@@ -3,6 +3,8 @@ mod ai_engine;
 mod cublas;
 mod audio_dsp;
 mod audio_tap;
+mod hdr;
+mod heif;
 mod captions;
 mod clicker;
 mod compress;
@@ -743,7 +745,7 @@ async fn list_image_files(dir: String) -> Result<Vec<String>, String> {
             let entry = entry.map_err(|e| e.to_string())?;
             if !entry.file_type().map_err(|e| e.to_string())?.is_file() { continue; }
             let path = entry.path();
-            if matches!(ffmpeg::ext_lower(&path).as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "ico" | "tif" | "tiff") {
+            if ffmpeg::is_image(&path) {
                 files.push(ffmpeg::clean_win_path(&path));
             }
         }
@@ -1032,13 +1034,7 @@ pub fn run() {
                     return;
                 }
                 let pb = PathBuf::from(&file_path);
-                let ext = ffmpeg::ext_lower(&pb);
-                if !pb.is_file()
-                    || !matches!(
-                        ext.as_str(),
-                        "jpg" | "jpeg" | "png" | "webp" | "bmp" | "tif" | "tiff" | "gif" | "ico"
-                    )
-                {
+                if !pb.is_file() || !ffmpeg::is_image(&pb) {
                     responder.respond(err_resp(404, "Not an image file"));
                     return;
                 }

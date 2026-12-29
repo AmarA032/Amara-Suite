@@ -920,7 +920,7 @@
   "interp.rife_model": "RIFE konnte sein KI-Modell nicht laden. RIFE entfernen und erneut herunterladen.",
   "upd.pill": "Update verfügbar · v{v}",
   "upd.title": "Neue Version verfügbar",
-  "upd.body": "Amara Suite {v} ist da (du hast {cur}).\n\nDas Update lädt im Hintergrund, dann schließt sich die App für ein paar Sekunden und startet mit der neuen Version neu. Einstellungen und Lizenz bleiben erhalten.",
+  "upd.body": "Amara Suite {v} ist da (du hast {cur}).\n\nDas Update lädt im Hintergrund, dann schließt sich die App für ein paar Sekunden und startet mit der neuen Version neu. Deine Einstellungen und geladenen KI-Modelle bleiben erhalten.",
   "upd.notes": "Neu:",
   "upd.now": "Jetzt aktualisieren",
   "upd.later": "Später",
@@ -1561,5 +1561,9 @@
   "remove.done_title": "Amara ist entfernt",
   "remove.done_kept": "Deine Einstellungen und KI-Modelle sind noch da, falls du zurückkommst.",
   "remove.done_clean": "Danke fürs Ausprobieren.",
-  "remove.fail_sub": "Deine Dateien sind sicher. Versuch es noch einmal oder nimm das einfache Windows-Deinstallationsprogramm."
+  "remove.fail_sub": "Deine Dateien sind sicher. Versuch es noch einmal oder nimm das einfache Windows-Deinstallationsprogramm.",
+  "file.empty": "Diese Datei ist leer. Wahrscheinlich wurde sie nicht vollständig kopiert oder heruntergeladen.",
+  "file.broken": "Diese Datei ist beschädigt oder unvollständig und lässt sich nicht öffnen.",
+  "file.unknown": "Das ist kein Video, Ton oder Bild, das Amara kennt.",
+  "file.silent": "Diese Datei hat keinen Ton."
 }

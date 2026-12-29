@@ -850,6 +850,7 @@ async function handleDroppedPaths(paths, clientX, clientY) {
     if (p === "speed" && (info.kind === "video" || info.kind === "audio")) { state.speed.file = info; logFileLoaded("speed", info); renderPage(false); return; }
     if (p === "vertical" && info.kind === "video") { state.vertical.file = info; logFileLoaded("vertical", info); renderPage(false); return; }
     if (p === "gif" && info.kind === "video") { state.gif.file = info; state.gif.start = 0; state.gif.end = Math.min(10, Number((info.duration || 0).toFixed(1))); logFileLoaded("gif", info); renderPage(false); return; }
+    if (p === "gif" && info.kind === "image") { state.gif.file = null; state.gif.photos = paths; logFileLoaded("gif", paths.map((x) => x.split(/[\\/]/).pop())); renderPage(false); return; }
     if (p === "normalize" && (info.kind === "video" || info.kind === "audio")) { state.normalize.file = info; logFileLoaded("normalize", info); renderPage(false); return; }
     if (p === "lut" && (info.kind === "video" || info.kind === "image")) { if (state.lut) state.lut.file = info; logFileLoaded("lut", info); renderPage(false); return; }
     if (PAGE_TO_CHUNK[p] === "ai") {

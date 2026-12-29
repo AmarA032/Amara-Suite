@@ -11,10 +11,10 @@
 
 use crate::ai_engine::require_model_file;
 use crate::compress::{unique_output_path, JobProgressEvent};
-use crate::ffmpeg::{clean_win_path, ext_lower, find_ffmpeg, probe_media, quiet_cmd};
+use crate::ffmpeg::{clean_win_path, find_ffmpeg, probe_media, quiet_cmd};
 use crate::media_jobs::{emit_log, emit_progress, MediaJobResult};
 use crate::onnx_rt::{require_ort_dll, HeldSession};
-use image::{ImageBuffer, ImageFormat, RgbImage};
+use image::{ImageBuffer, RgbImage};
 use ort::value::TensorRef;
 use std::collections::HashMap;
 use std::fs;
@@ -1289,7 +1289,7 @@ pub struct UpscaleParams {
     pub preset: String,
     pub denoise: Option<f32>,   // 0.0..=1.0 override (`up_general` + `up_general_wdn` blend)
     pub grain: Option<u32>,     // 0..=15 override
-    pub img_fmt: String,        // same | png | jpg | webp
+    pub img_fmt: String,        // same | png | jpg | webp | avif
     pub vcodec: String,         // h264 | hevc
     pub speed: String,          // quality | fast (video only)
     pub video_frame: bool,      // `path` is a picture of a video, for the preview
@@ -1316,11 +1316,7 @@ pub async fn run_upscale_native(
     let started = Instant::now();
     let src = PathBuf::from(&params.path);
     let before = fs::metadata(&src).map_err(|e| e.to_string())?.len();
-    let ext = ext_lower(&src);
-    let is_video = matches!(
-        ext.as_str(),
-        "mp4" | "mkv" | "mov" | "webm" | "avi" | "flv" | "wmv" | "m4v" | "ts" | "mpg" | "mpeg"
-    );
+    let is_video = !crate::ffmpeg::is_image(&src);
 
     let mid = match params.model.as_str() {
         "up_anime_video" => "up_anime_video",
@@ -1338,7 +1334,8 @@ pub async fn run_upscale_native(
     let use_gpu = params.use_gpu;
     let fast_mode = params.speed == "fast" && (is_video || params.video_frame);
     let target_scale = params.scale.clamp(2, 4);
-    let video_info = if is_video { Some(probe_media(&params.path, &params.custom_ff)?) } else { None };
+    let mut video_info = if is_video { Some(probe_media(&params.path, &params.custom_ff)?) } else { None };
+    let first = video_info.as_mut().map(|i| i.make_steady() + &i.make_plain()).unwrap_or_default();
     let (iw, ih) = match &video_info {
         Some(info) => (info.width, info.height),
         None => crate::imaging::photo_size(&src)?,
@@ -1393,7 +1390,7 @@ pub async fn run_upscale_native(
         let od = params.out_dir.clone();
 
         let (out_p, dev_lbl, dims) = tokio::task::spawn_blocking(move || -> Result<(PathBuf, String, (u32, u32)), String> {
-            let mut img = crate::imaging::open_photo(&src_c)?.to_rgb8();
+            let (mut img, alpha) = crate::imaging::split_alpha(crate::imaging::open_photo(&src_c)?);
             if img.dimensions() != (in_w, in_h) { img = crate::imaging::fast_resize_rgb(&img, in_w, in_h, true); }
             let (w, h) = (img.width() as usize, img.height() as usize);
             let (held, limits) = lock_with_limits(&dll, &skey, mid, use_gpu)?;
@@ -1440,19 +1437,11 @@ pub async fn run_upscale_native(
                 "png" => "png",
                 "jpg" | "jpeg" => "jpg",
                 "webp" => "webp",
-                _ => match ext_lower(&src_c).as_str() {
-                    "jpg" | "jpeg" => "jpg",
-                    "webp" => "webp",
-                    _ => "png",
-                },
+                "avif" => "avif",
+                _ => crate::imaging::same_format(&src_c),
             };
             let out_p = unique_output_path(&src_c, &od, &suffix, out_ext);
-            let fmt = match out_ext {
-                "jpg" => ImageFormat::Jpeg,
-                "webp" => ImageFormat::WebP,
-                _ => ImageFormat::Png,
-            };
-            out_img.save_with_format(&out_p, fmt).map_err(|e| format!("Save failed: {e}"))?;
+            crate::imaging::save_photo(&crate::imaging::join_alpha(out_img, alpha), &out_p, out_ext).map_err(|e| format!("Save failed: {e}"))?;
             Ok((out_p, dev, (tw, th)))
         })
         .await
@@ -1520,7 +1509,7 @@ pub async fn run_upscale_native(
     let out_c = out_p.clone();
     let has_audio = info.has_audio;
     let shrink = if (in_w, in_h) == (iw, ih) { String::new() } else { format!("{in_w}:{in_h}:") };
-    let to_rgb = format!("scale={shrink}{}", info.to_frames_opts(false));
+    let to_rgb = format!("{first}scale={shrink}{}", info.to_frames_opts(false));
 
     let res = tokio::task::spawn_blocking(move || -> Result<String, String> {
         {

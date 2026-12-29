@@ -920,7 +920,7 @@
   "interp.rife_model": "RIFE 无法加载 AI 模型。请移除 RIFE 后重新下载。",
   "upd.pill": "有可用更新 · v{v}",
   "upd.title": "新版本已发布",
-  "upd.body": "Amara Suite {v} 已发布（你当前是 {cur}）。\n\n更新会在后台下载，然后应用关闭几秒钟并以新版本重新打开。你的设置和许可证都会保留。",
+  "upd.body": "Amara Suite {v} 已发布（你当前是 {cur}）。\n\n更新会在后台下载，然后应用关闭几秒钟并以新版本重新打开。你的设置和已下载的 AI 模型都会保留。",
   "upd.notes": "更新内容：",
   "upd.now": "立即更新",
   "upd.later": "稍后",
@@ -1561,5 +1561,9 @@
   "remove.done_title": "Amara 已卸载",
   "remove.done_kept": "设置和 AI 模型还在，欢迎随时回来。",
   "remove.done_clean": "感谢试用。",
-  "remove.fail_sub": "你的文件是安全的。可以再试一次，或使用普通的 Windows 卸载程序。"
+  "remove.fail_sub": "你的文件是安全的。可以再试一次，或使用普通的 Windows 卸载程序。",
+  "file.empty": "这个文件是空的，可能没有完整复制或下载。",
+  "file.broken": "这个文件已损坏或不完整，无法打开。",
+  "file.unknown": "这不是 Amara 能识别的视频、音频或图片。",
+  "file.silent": "这个文件没有声音。"
 }

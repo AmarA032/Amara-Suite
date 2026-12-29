@@ -1,5 +1,5 @@
 use crate::compress::{unique_output_path, JobLogEvent, JobProgressEvent};
-use crate::ffmpeg::{clean_win_path, ext_lower, find_ffmpeg, frame_timing_option, probe_media, quiet_cmd, use_available_av1, MediaInfo};
+use crate::ffmpeg::{clean_win_path, real_ext, find_ffmpeg, frame_timing_option, probe_media, quiet_cmd, use_available_av1, MediaInfo};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
@@ -261,6 +261,10 @@ fn finish_result(
     summary: String,
 ) -> Result<MediaJobResult, String> {
     let after = fs::metadata(out).map_err(|e| e.to_string())?.len();
+    if after == 0 {
+        let _ = fs::remove_file(out);
+        return Err("Nothing came out: this part of the file has no picture or sound.".into());
+    }
     let output_name = out
         .file_name()
         .and_then(|n| n.to_str())
@@ -320,8 +324,10 @@ pub async fn run_convert(
     let ff = require_ffmpeg(&custom_ff)?;
     let src = PathBuf::from(&req.path);
     let before = fs::metadata(&src).map_err(|e| e.to_string())?.len();
-    let info = probe_media(&req.path, &custom_ff)?;
+    let mut info = probe_media(&req.path, &custom_ff)?;
     let src_str = clean_win_path(&src);
+    let sound_only = matches!(req.format.as_str(), "mp3" | "wav" | "flac" | "m4a" | "alac" | "ogg" | "opus" | "aiff" | "wma" | "ac3");
+    if sound_only && !info.has_audio { return Err(SILENT.into()); }
 
     let crf = req.crf.unwrap_or(21).clamp(12, 42);
     let res = req.resolution.unwrap_or(0);
@@ -359,6 +365,17 @@ pub async fn run_convert(
     ];
 
     let mut vf: Vec<String> = Vec::new();
+    // These keep 10 bits, and with them HDR.
+    let stays_hdr = matches!(req.format.as_str(), "hevc" | "mkv_hevc" | "av1" | "vp9" | "prores");
+    let hdr = info.hdr && stays_hdr;
+    if !sound_only && !req.format.ends_with("_copy") {
+        if hdr { info.hdr = false; }
+        let plain = info.make_plain();
+        if !plain.is_empty() { vf.push(plain.trim_end_matches(',').into()); }
+        if matches!(req.format.as_str(), "h264" | "mkv_h264" | "mov_h264" | "hevc" | "mkv_hevc" | "av1" | "ts") {
+            args.extend(info.keep_tracks(ext));
+        }
+    }
     if res > 0 {
         vf.push(format!("scale=-2:min(ih\\,{res})"));
     }
@@ -422,8 +439,9 @@ pub async fn run_convert(
             if info.has_video && !info.video_fits_mp4() {
                 return Err(format!("An MP4 cannot hold {} video as it is. Pick H.264 instead.", info.vcodec));
             }
-            args.extend(["-map".into(), "0:v:0?".into(), "-map".into(), "0:a?".into(), "-c".into(), "copy".into(), "-movflags".into(), "+faststart".into()]);
+            args.extend(["-map".into(), "0:V:0?".into(), "-map".into(), "0:a?".into(), "-c".into(), "copy".into(), "-movflags".into(), "+faststart".into()]);
             args.extend(sound);
+            args.extend(info.keep_tracks("mp4").into_iter().skip(4));
         }
         "dnxhr" => {
             summary = "Avid DNxHR HQ MOV".into();
@@ -437,7 +455,8 @@ pub async fn run_convert(
             args.extend(["-c:v".into(), "mpeg4".into(), "-vtag".into(), "XVID".into(), "-q:v".into(), qv.clamp(2, 12).to_string(), "-c:a".into(), "libmp3lame".into(), "-b:a".into(), format!("{}k", ab.min(320))]);
         }
         "hevc" | "mkv_hevc" => {
-            if auto_hw && hw_encoder.as_deref() == Some("h264_nvenc") {
+            let gpu = auto_hw && hw_encoder.as_deref() == Some("h264_nvenc") && (!hdr || nvenc_takes_10_bits(&ff));
+            if gpu {
                 summary = format!("HEVC NVENC (CQ {crf})");
                 args.extend(["-c:v".into(), "hevc_nvenc".into(), "-preset".into(), "p4".into(), "-rc".into(), "vbr".into(), "-cq".into(), crf.to_string(), "-b:v".into(), "0".into(), "-tag:v".into(), "hvc1".into()]);
             } else {
@@ -445,7 +464,8 @@ pub async fn run_convert(
                 args.extend(["-c:v".into(), "libx265".into(), "-preset".into(), "medium".into(), "-crf".into(), crf.to_string(), "-tag:v".into(), "hvc1".into()]);
             }
             if !vf.is_empty() { args.extend(["-vf".into(), vf.join(",")]); }
-            args.extend(["-pix_fmt".into(), "yuv420p".into(), "-c:a".into(), "aac".into(), "-b:a".into(), format!("{ab}k")]);
+            let pix = match (hdr, gpu) { (false, _) => "yuv420p", (true, true) => "p010le", (true, false) => "yuv420p10le" };
+            args.extend(["-pix_fmt".into(), pix.into(), "-c:a".into(), "aac".into(), "-b:a".into(), format!("{ab}k")]);
             if matches!(ext, "mp4" | "mov") {
                 args.extend(["-movflags".into(), "+faststart".into()]);
             }
@@ -473,7 +493,7 @@ pub async fn run_convert(
             summary = format!("GIF {g_w}px {g_fps} fps");
             args.extend([
                 "-vf".into(),
-                format!("fps={g_fps},scale={g_w}:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse"),
+                format!("{}fps={g_fps},scale={g_w}:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse", vf.first().filter(|f| f.contains("lut3d")).map(|f| format!("{f},")).unwrap_or_default()),
             ]);
         }
         _ => {
@@ -566,10 +586,61 @@ pub struct CutRequest {
     pub fade: bool,
 }
 
+/// For sound that has to be encoded again: the same kind of file where that is possible, with a codec it can hold.
+fn sound_like(ext: &str, codec: &str) -> (&'static str, Vec<String>) {
+    let (ext, args): (_, &[&str]) = match ext {
+        "wav" => ("wav", if codec == "pcm_s16le" { &["-c:a", "pcm_s16le"] } else { &["-c:a", "pcm_s24le"] }),
+        "aiff" | "aif" => ("aiff", &["-c:a", "pcm_s16be"]),
+        "flac" => ("flac", &["-c:a", "flac"]),
+        "m4a" | "m4b" | "mp4" if codec == "alac" => ("m4a", &["-c:a", "alac"]),
+        "m4a" | "m4b" | "mp4" | "mov" | "3gp" => ("m4a", &["-c:a", "aac", "-b:a", "192k"]),
+        "aac" => ("aac", &["-c:a", "aac", "-b:a", "192k"]),
+        "ogg" | "oga" if codec != "opus" => ("ogg", &["-c:a", "libvorbis", "-b:a", "192k"]),
+        "ogg" | "oga" | "opus" => ("opus", &["-c:a", "libopus", "-b:a", "160k"]),
+        "wma" => ("wma", &["-c:a", "wmav2", "-b:a", "192k"]),
+        "ac3" => ("ac3", &["-c:a", "ac3", "-b:a", "384k"]),
+        _ => ("mp3", &["-c:a", "libmp3lame", "-b:a", "192k"]),
+    };
+    (ext, args.iter().map(|s| s.to_string()).collect())
+}
+
+/// Older NVIDIA cards make HEVC, but not with the 10 bits HDR needs.
+fn nvenc_takes_10_bits(ff: &Path) -> bool {
+    quiet_cmd(ff).args(["-v", "error", "-f", "lavfi", "-i", "color=s=640x360", "-frames:v", "1", "-c:v", "hevc_nvenc", "-pix_fmt", "p010le", "-f", "null", "-"])
+        .stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+}
+
+/// The page explains it in the language of the user, see `core.js`.
+pub const SILENT: &str = "FILE_SILENT: there is no sound in this file";
+
+/// Filters that show any video in ordinary colors, for the small pictures of the pages. They ask often, so it is remembered.
+pub fn preview_filters(path: &str, custom_ff: &str) -> String {
+    static SEEN: std::sync::Mutex<Vec<(String, u64, String)>> = std::sync::Mutex::new(Vec::new());
+    let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let known = |list: &Vec<(String, u64, String)>| list.iter().find(|(p, s, _)| p == path && *s == size).map(|(_, _, f)| f.clone());
+    if let Some(found) = known(&SEEN.lock().unwrap_or_else(|e| e.into_inner())) { return found; }
+    let filters = probe_media(path, custom_ff).map(|mut i| i.make_plain()).unwrap_or_default();
+    let mut list = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if list.len() >= 16 { list.remove(0); }
+    list.push((path.into(), size, filters.clone()));
+    filters
+}
+
 /// Containers with an index, where `-ss` before `-i` lands on the exact frame. In others (TS, MPG...)
 /// FFmpeg seeks by guessing and starts at the wrong picture.
 fn seeks_exactly(ext: &str) -> bool {
     matches!(ext, "mp4" | "m4v" | "mov" | "mkv" | "webm")
+}
+
+/// Opens a video from `start` on: arguments before `-i`, and filters that drop what came along too early. Camera files
+/// (MTS) gave no picture at all when asked for the middle, and FLV lost the first half second.
+fn open_from(ext: &str, start: f64, length: f64) -> (Vec<String>, String) {
+    const LEAD: f64 = 6.0; // There is a whole picture to start from at least this often.
+    let lead = if seeks_exactly(ext) { 0.0 } else { start.min(LEAD) };
+    let mut args = Vec::new();
+    if start - lead > 0.0 { args.extend(["-ss".into(), format!("{:.3}", start - lead)]); }
+    args.extend(["-t".into(), format!("{:.3}", length + lead)]);
+    (args, if lead > 0.0 { format!("trim=start={lead:.3},setpts=PTS-STARTPTS,") } else { String::new() })
 }
 
 /// Input arguments that open a video only around the wanted parts, instead of decoding all of it, and
@@ -602,7 +673,7 @@ pub async fn run_cut(
     let ff = require_ffmpeg(&custom_ff)?;
     let src = PathBuf::from(&req.path);
     let before = fs::metadata(&src).map_err(|e| e.to_string())?.len();
-    let info = probe_media(&req.path, &custom_ff)?;
+    let mut info = probe_media(&req.path, &custom_ff)?;
     let segs: Vec<CutSegment> = req
         .segments
         .into_iter()
@@ -613,23 +684,18 @@ pub async fn run_cut(
     }
 
     let total_kept: f64 = segs.iter().map(|s| s.end - s.start).sum();
-    let src_ext = ext_lower(&src);
+    let src_ext = real_ext(&src);
     let is_audio_only = !info.has_video;
-    let out_ext = if is_audio_only {
-        if src_ext.is_empty() { "mp3" } else { src_ext.as_str() }
-    } else if req.lossless && !src_ext.is_empty() {
-        src_ext.as_str()
-    } else if src_ext == "mkv" {
-        "mkv"
-    } else {
-        "mp4"
-    };
+    // One piece can be copied as it is. Everything else is encoded again, and then the file type has to suit H.264.
+    let as_it_is = segs.len() == 1 && req.lossless && !req.fade && !src_ext.is_empty();
+    let (sound_ext, sound_codec) = sound_like(&src_ext, &info.acodec);
+    let out_ext = if is_audio_only && !as_it_is { sound_ext } else if as_it_is { src_ext.as_str() } else if src_ext == "mkv" { "mkv" } else { "mp4" };
     let out = unique_output_path(&src, &out_dir, "_cut", out_ext);
     let out_str = clean_win_path(&out);
     let src_str = clean_win_path(&src);
 
     // Fast single-segment stream copy when no fade/mute re-encode required
-    if segs.len() == 1 && req.lossless && !req.fade {
+    if as_it_is {
         let s = &segs[0];
         let mut args = vec![
             "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
@@ -637,8 +703,11 @@ pub async fn run_cut(
             "-ss".into(), format!("{:.3}", s.start),
             "-i".into(), src_str,
             "-t".into(), format!("{:.3}", s.end - s.start),
+            "-map".into(), "0:v?".into(), "-map".into(), "0:a?".into(), "-map".into(), "0:s?".into(),
             "-c".into(), "copy".into(),
         ];
+        // A copied FLAC still claims the old length. Packed again it is just as lossless.
+        if src_ext == "flac" { args.extend(["-c:a".into(), "flac".into()]); }
         if req.mute { args.push("-an".into()); }
         if out_ext == "mp4" { args.extend(["-movflags".into(), "+faststart".into()]); }
         args.push(out_str.clone());
@@ -658,6 +727,7 @@ pub async fn run_cut(
     }
 
     // Frame-accurate multi-segment filter_complex trim + concat
+    let plain = info.make_plain();
     let mut fc = Vec::new();
     let mut concat_in = String::new();
     let keep_audio = info.has_audio && !req.mute;
@@ -667,7 +737,7 @@ pub async fn run_cut(
         let (input, shift) = places[i];
         let (start, end) = ((s.start - shift).max(0.0), s.end - shift);
         if !is_audio_only {
-            fc.push(format!("[{input}:v]trim=start={start:.3}:end={end:.3},setpts=PTS-STARTPTS[v{i}]"));
+            fc.push(format!("[{input}:V]{plain}trim=start={start:.3}:end={end:.3},setpts=PTS-STARTPTS[v{i}]"));
             concat_in.push_str(&format!("[v{i}]"));
         }
         if keep_audio {
@@ -718,11 +788,7 @@ pub async fn run_cut(
         args.extend(["-c:v".into(), "libx264".into(), "-preset".into(), "medium".into(), "-crf".into(), "20".into(), "-pix_fmt".into(), "yuv420p".into()]);
     }
     if a_out == 1 {
-        if is_audio_only && out_ext == "mp3" {
-            args.extend(["-c:a".into(), "libmp3lame".into(), "-b:a".into(), "192k".into()]);
-        } else if is_audio_only && out_ext == "wav" {
-            args.extend(["-c:a".into(), "pcm_s16le".into()]);
-        } else {
+        if is_audio_only { args.extend(sound_codec); } else {
             args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "192k".into()]);
         }
     }
@@ -769,7 +835,7 @@ fn speed_audio_filter(spd: f64, keep_pitch: bool) -> String {
 }
 
 /// The frame rate as FFmpeg should get it and as a number: 29.97 is really 30000/1001.
-fn exact_rate(fps: f64) -> (String, f64) {
+pub fn exact_rate(fps: f64) -> (String, f64) {
     let ntsc = (fps * 1.001).round();
     if (fps - fps.round()).abs() > 0.004 && (fps * 1.001 - ntsc).abs() < 0.002 {
         return (format!("{}/1001", ntsc * 1000.0), ntsc * 1000.0 / 1001.0);
@@ -793,7 +859,7 @@ fn piece_filter(from: u64, to: u64, spd: f64, rate: &(String, f64), backwards: b
 #[allow(clippy::too_many_arguments)]
 async fn speed_in_pieces(
     app: &AppHandle, req: &SpeedRequest, ff: &Path, custom_ff: &str, src: &str, out: &str,
-    spd: f64, loops: u32, parts: u64, keep_audio: bool, info: &MediaInfo, cancel: Arc<AtomicBool>,
+    spd: f64, loops: u32, parts: u64, keep_audio: bool, info: &MediaInfo, plain: &str, cancel: Arc<AtomicBool>,
 ) -> Result<(), String> {
     let scratch = tempfile::Builder::new().prefix("amara_v4_speed_").tempdir().map_err(|e| e.to_string())?;
     let at = |name: &str| clean_win_path(&scratch.path().join(name));
@@ -810,6 +876,7 @@ async fn speed_in_pieces(
     for (i, &(from, to, backwards)) in pieces.iter().enumerate() {
         let name = format!("{i}.mp4");
         let (seek, vf) = piece_filter(from, to, spd, &rate, backwards);
+        let vf = format!("{plain}{vf}");
         let mut args = base.clone();
         if seek > 0.0 { args.extend(["-ss".into(), format!("{seek:.6}")]); }
         args.extend(["-i", src, "-map", "0:v:0", "-vf", &vf, "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "21", "-pix_fmt", "yuv420p"].map(String::from));
@@ -860,7 +927,8 @@ pub async fn run_speed(
     let ff = require_ffmpeg(&custom_ff)?;
     let src = PathBuf::from(&req.path);
     let before = fs::metadata(&src).map_err(|e| e.to_string())?.len();
-    let info = probe_media(&req.path, &custom_ff)?;
+    let mut info = probe_media(&req.path, &custom_ff)?;
+    let plain = info.make_plain();
     let spd = req.speed.clamp(0.25, 4.0);
     let loops = req.loops.clamp(1, 10);
     let keep_audio = info.has_audio && !req.mute;
@@ -876,11 +944,11 @@ pub async fn run_speed(
     let raw_bytes = info.width as f64 * info.height as f64 * 1.5 * info.fps.clamp(1.0, 240.0) * info.video_end() / spd.min(1.0);
     let backwards = req.direction == "reverse" || req.direction == "boomerang";
     let too_big = backwards && raw_bytes > PIECE_BYTES;
-    if is_video && info.duration > 0.1 && (loops > 1 || too_big) && (!too_big || seeks_exactly(&ext_lower(&src))) {
+    if is_video && info.duration > 0.1 && (loops > 1 || too_big) && (!too_big || seeks_exactly(&real_ext(&src))) {
         let parts = if backwards { (raw_bytes / PIECE_BYTES).ceil().clamp(1.0, 200.0) as u64 } else { 0 };
         let summary = format!("{spd:.2}x · {} · ×{loops}", req.direction);
         emit_log(&app, &req.job_id, format!("Speed/Loop -> {summary}"));
-        match speed_in_pieces(&app, &req, &ff, &custom_ff, &src_str, &out_str, spd, loops, parts, keep_audio, &info, cancel.clone()).await {
+        match speed_in_pieces(&app, &req, &ff, &custom_ff, &src_str, &out_str, spd, loops, parts, keep_audio, &info, &plain, cancel.clone()).await {
             Ok(()) => return finish_result(req.job_id, "speed", &out, before, started, summary),
             Err(e) => {
                 let _ = fs::remove_file(&out);
@@ -897,9 +965,9 @@ pub async fn run_speed(
     if is_video {
         let pts = format!("setpts=PTS/{spd:.5}");
         match req.direction.as_str() {
-            "reverse" => fc.push(format!("[0:v]{pts},reverse[vb]")),
-            "boomerang" => fc.push(format!("[0:v]{pts},split[vf0][vr0];[vr0]reverse[vr1];[vf0][vr1]concat=n=2:v=1:a=0[vb]")),
-            _ => fc.push(format!("[0:v]{pts}[vb]")),
+            "reverse" => fc.push(format!("[0:V]{plain}{pts},reverse[vb]")),
+            "boomerang" => fc.push(format!("[0:V]{plain}{pts},split[vf0][vr0];[vr0]reverse[vr1];[vf0][vr1]concat=n=2:v=1:a=0[vb]")),
+            _ => fc.push(format!("[0:V]{plain}{pts}[vb]")),
         }
         v_label = "[vb]".into();
     }
@@ -991,10 +1059,11 @@ pub async fn run_vertical(
     let ff = require_ffmpeg(&custom_ff)?;
     let src = PathBuf::from(&req.path);
     let before = fs::metadata(&src).map_err(|e| e.to_string())?.len();
-    let info = probe_media(&req.path, &custom_ff)?;
+    let mut info = probe_media(&req.path, &custom_ff)?;
     if !info.has_video {
         return Err("This file has no video.".into());
     }
+    let plain = info.make_plain();
 
     let out_h = req.height.unwrap_or(1920);
     let out_w = ((out_h * 9) / 16) & !1;
@@ -1016,8 +1085,8 @@ pub async fn run_vertical(
         // Blurring a quarter-size copy looks the same (59 dB) and takes half the time.
         let (bg_w, bg_h) = (out_w / 4 & !1, out_h / 4 & !1);
         let fc = format!(
-            "[0:v]scale={bg_w}:{bg_h}:force_original_aspect_ratio=increase:flags=area,crop={bg_w}:{bg_h},gblur=sigma=7,scale={out_w}:{out_h}:flags=bicubic[bg];\
-             [0:v]scale={out_w}:{out_h}:force_original_aspect_ratio=decrease[fg];\
+            "[0:V]{plain}split[one][two];[one]scale={bg_w}:{bg_h}:force_original_aspect_ratio=increase:flags=area,crop={bg_w}:{bg_h},gblur=sigma=7,scale={out_w}:{out_h}:flags=bicubic[bg];\
+             [two]scale={out_w}:{out_h}:force_original_aspect_ratio=decrease[fg];\
              [bg][fg]overlay=(W-w)/2:(H-h)/2[v]"
         );
         args.extend(["-filter_complex".into(), fc, "-map".into(), "[v]".into(), "-map".into(), "0:a?".into()]);
@@ -1105,14 +1174,14 @@ pub async fn run_vertical(
         summary = format!("9:16 auto-follow ({out_w}×{out_h}, {cut_cnt} cuts)");
         emit_log(&app, &req.job_id, format!("2/2 · Rendering dynamic crop ({cut_cnt} scene cut(s) detected)…"));
         let vf = format!(
-            "scale={scaled_w}:{out_h},sendcmd=f='{esc_p}',crop={out_w}:{out_h}:{init_x}:0"
+            "{plain}scale={scaled_w}:{out_h},sendcmd=f='{esc_p}',crop={out_w}:{out_h}:{init_x}:0"
         );
         args.extend(["-vf".into(), vf]);
     } else {
         let frac = if req.mode == "manual" { (pan + 1.0) * 0.5 } else { 0.5 };
         summary = format!("9:16 {} crop ({out_w}×{out_h})", req.mode);
         let vf = format!(
-            "scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h}:(iw-{out_w})*{frac:.4}:(ih-{out_h})/2"
+            "{plain}scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h}:(iw-{out_w})*{frac:.4}:(ih-{out_h})/2"
         );
         args.extend(["-vf".into(), vf]);
     }
@@ -1165,6 +1234,30 @@ pub struct GifRequest {
     pub per_photo_sec: Option<f64>,
 }
 
+/// FFmpeg's list reader takes every photo for the same kind as the first one: a PNG after a JPG was garbage, and a gray
+/// or portrait photo after an ordinary one ended the job or lost its colors. So all of them are put on equal pages first.
+/// The first photo gives the shape. What cannot be opened here is left to FFmpeg.
+fn equal_pages(photos: Vec<String>, width: u32, dir: &Path) -> Vec<String> {
+    use rayon::prelude::*;
+    let fit = |(w, h): (u32, u32), (to_w, to_h): (u32, u32)| {
+        let scale = (to_w as f64 / w.max(1) as f64).min(to_h as f64 / h.max(1) as f64);
+        (((w as f64 * scale).round() as u32).clamp(1, to_w), ((h as f64 * scale).round() as u32).clamp(1, to_h))
+    };
+    let shape = photos.iter().find_map(|p| crate::imaging::photo_size(Path::new(p)).ok()).unwrap_or((width, width));
+    let page = (width, fit(shape, (width, width * 4)).1.div_ceil(2) * 2);
+    photos.into_par_iter().enumerate().map(|(i, p)| {
+        let copy = dir.join(format!("{i:04}.png"));
+        let ready = crate::imaging::open_photo(Path::new(&p)).ok().and_then(|img| {
+            let (w, h) = fit((img.width(), img.height()), page);
+            let small = crate::imaging::fast_resize_dynamic(&img, w, h, true).to_rgba8();
+            let mut sheet = image::RgbaImage::from_pixel(page.0, page.1, image::Rgba([0, 0, 0, 255]));
+            image::imageops::overlay(&mut sheet, &small, ((page.0 - w) / 2) as i64, ((page.1 - h) / 2) as i64);
+            image::DynamicImage::ImageRgba8(sheet).to_rgb8().save(&copy).ok()
+        });
+        if ready.is_some() { clean_win_path(&copy) } else { p }
+    }).collect()
+}
+
 pub async fn run_gif(
     app: AppHandle,
     req: GifRequest,
@@ -1205,6 +1298,10 @@ pub async fn run_gif(
         let width = req.width.clamp(160, 1280);
         let out = unique_output_path(&first, &out_dir, "_anim", out_fmt);
         let out_str = clean_win_path(&out);
+        let copies = tempfile::Builder::new().prefix("amara_gif_").tempdir().map_err(|e| e.to_string())?;
+        let copies_dir = copies.path().to_path_buf();
+        let photo_list = tokio::task::spawn_blocking(move || equal_pages(photo_list, width, &copies_dir))
+            .await.map_err(|e| e.to_string())?;
         let list_path = std::env::temp_dir().join(format!("amara_v4_giflist_{}.txt", req.job_id));
         let mut list_txt = String::new();
         for p in &photo_list {
@@ -1277,7 +1374,8 @@ pub async fn run_gif(
 
     let src = PathBuf::from(&req.path);
     let before = fs::metadata(&src).map_err(|e| e.to_string())?.len();
-    let info = probe_media(&req.path, &custom_ff)?;
+    let mut info = probe_media(&req.path, &custom_ff)?;
+    let plain = info.make_plain();
 
     let mut fps = req.fps.clamp(5, 30);
     let mut width = req.width.clamp(160, 1280);
@@ -1292,6 +1390,8 @@ pub async fn run_gif(
     let out = unique_output_path(&src, &out_dir, "", out_fmt);
     let out_str = clean_win_path(&out);
     let src_str = clean_win_path(&src);
+    let (from, skip) = open_from(&real_ext(&src), start, clip_dur);
+    let plain = skip + &plain;
     let max_attempts = if discord { 4 } else { 1 };
     let discord_limit: u64 = 9_950_000; // safely below Discord's 10 MB cap
 
@@ -1309,25 +1409,25 @@ pub async fn run_gif(
         };
         let eff_dur = (clip_dur / speed) * if boomerang { 2.0 } else { 1.0 };
         let core_chain = if boomerang {
-            format!("{speed_vf}fps={fps},scale={width}:-2:flags=lanczos,split[gf][gr];[gr]reverse[grv];[gf][grv]concat=n=2:v=1:a=0")
+            format!("{plain}{speed_vf}fps={fps},scale={width}:-2:flags=lanczos,split[gf][gr];[gr]reverse[grv];[gf][grv]concat=n=2:v=1:a=0")
         } else {
-            format!("{speed_vf}fps={fps},scale={width}:-2:flags=lanczos")
+            format!("{plain}{speed_vf}fps={fps},scale={width}:-2:flags=lanczos")
         };
 
         if out_fmt == "webp" {
             let q = match attempt { 1 => 76, 2 => 64, 3 => 52, _ => 42 };
             emit_log(&app, &req.job_id, format!("Encoding animated WebP ({width}px · {fps} fps · q={q})…"));
             let vf_flag = if boomerang { "-filter_complex" } else { "-vf" };
-            let args = vec![
+            let args = [vec![
                 "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
                 "-progress".into(), "pipe:1".into(), "-nostats".into(),
-                "-ss".into(), format!("{start:.3}"), "-t".into(), format!("{clip_dur:.3}"),
+            ], from.clone(), vec![
                 "-i".into(), src_str.clone(),
                 vf_flag.into(), core_chain,
                 "-c:v".into(), "libwebp".into(), "-lossless".into(), "0".into(), "-q:v".into(), q.to_string(),
                 "-preset".into(), "picture".into(), "-loop".into(), loop_flag.into(), "-an".into(),
                 out_str.clone(),
-            ];
+            ]].concat();
             if let Err(e) = run_ffmpeg_progress(&app, &req.job_id, &ff, args, eff_dur, 1, 1, cancel.clone()).await {
                 let _ = fs::remove_file(&out);
                 return Err(e);
@@ -1338,15 +1438,15 @@ pub async fn run_gif(
             // keeps every small frame in memory until the palette is ready.
             if eff_dur * fps as f64 * width as f64 * height * 4.0 < 1e9 {
                 emit_log(&app, &req.job_id, format!("Rendering GIF ({colors} colors, {stats_mode}, {width}px · {fps} fps, dither={dither}, loop={loop_mode})…"));
-                let args = vec![
+                let args = [vec![
                     "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
                     "-progress".into(), "pipe:1".into(), "-nostats".into(),
-                    "-ss".into(), format!("{start:.3}"), "-t".into(), format!("{clip_dur:.3}"),
+                ], from.clone(), vec![
                     "-i".into(), src_str.clone(),
                     "-lavfi".into(), format!("{core_chain},split[pa][pb];[pa]palettegen=max_colors={colors}:stats_mode={stats_mode}[pal];[pb][pal]paletteuse=dither={dither}"),
                     "-loop".into(), loop_flag.into(),
                     out_str.clone(),
-                ];
+                ]].concat();
                 if let Err(e) = run_ffmpeg_progress(&app, &req.job_id, &ff, args, eff_dur, 1, 1, cancel.clone()).await {
                     let _ = fs::remove_file(&out);
                     return Err(e);
@@ -1360,30 +1460,30 @@ pub async fn run_gif(
             } else {
                 format!("{core_chain},palettegen=max_colors={colors}:stats_mode={stats_mode}")
             };
-            let p1 = vec![
+            let p1 = [vec![
                 "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
                 "-progress".into(), "pipe:1".into(), "-nostats".into(),
-                "-ss".into(), format!("{start:.3}"), "-t".into(), format!("{clip_dur:.3}"),
+            ], from.clone(), vec![
                 "-i".into(), src_str.clone(),
                 if boomerang { "-lavfi" } else { "-vf" }.into(), p1_filter,
                 pal_str.clone(),
-            ];
+            ]].concat();
             if let Err(e) = run_ffmpeg_progress(&app, &req.job_id, &ff, p1, eff_dur, 1, 2, cancel.clone()).await {
                 let _ = fs::remove_file(&palette);
                 return Err(e);
             }
 
             emit_log(&app, &req.job_id, format!("2/2 · Rendering GIF (dither={dither}, loop={loop_mode})…"));
-            let p2 = vec![
+            let p2 = [vec![
                 "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
                 "-progress".into(), "pipe:1".into(), "-nostats".into(),
-                "-ss".into(), format!("{start:.3}"), "-t".into(), format!("{clip_dur:.3}"),
+            ], from.clone(), vec![
                 "-i".into(), src_str.clone(),
                 "-i".into(), pal_str,
                 "-lavfi".into(), format!("{core_chain}[x];[x][1:v]paletteuse=dither={dither}"),
                 "-loop".into(), loop_flag.into(),
                 out_str.clone(),
-            ];
+            ]].concat();
             let r2 = run_ffmpeg_progress(&app, &req.job_id, &ff, p2, eff_dur, 2, 2, cancel.clone()).await;
             let _ = fs::remove_file(&palette);
             if let Err(e) = r2 {
@@ -1417,14 +1517,14 @@ pub async fn run_gif(
 pub fn grab_video_frame_jpeg(path_str: &str, time_sec: f64, max_w: u32, custom_ff: &str) -> Result<Vec<u8>, String> {
     let ff = require_ffmpeg(custom_ff)?;
     let mw = max_w.clamp(120, 1920);
+    let plain = preview_filters(path_str, custom_ff);
     let ts = time_sec.max(0.0);
+    let (from, skip) = open_from(&real_ext(Path::new(path_str)), ts, 3.0);
     let mut cmd = std::process::Command::new(&ff);
-    cmd.args([
-        "-hide_banner", "-loglevel", "error",
-        "-ss", &format!("{ts:.3}"),
+    cmd.args(["-hide_banner", "-loglevel", "error"]).args(from).args([
         "-i", path_str,
         "-frames:v", "1",
-        "-vf", &format!("scale='min({mw},iw)':-2:flags=bilinear"),
+        "-vf", &format!("{skip}{plain}scale='min({mw},iw)':-2:flags=bilinear"),
         "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "4", "pipe:1",
     ])
     .stdin(Stdio::null())
@@ -1442,7 +1542,7 @@ pub fn grab_video_frame_jpeg(path_str: &str, time_sec: f64, max_w: u32, custom_f
         cmd2.args([
             "-hide_banner", "-loglevel", "error",
             "-i", path_str, "-frames:v", "1",
-            "-vf", &format!("scale='min({mw},iw)':-2:flags=bilinear"),
+            "-vf", &format!("{plain}scale='min({mw},iw)':-2:flags=bilinear"),
             "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "4", "pipe:1",
         ])
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -1464,7 +1564,8 @@ pub fn grab_video_frame_jpeg(path_str: &str, time_sec: f64, max_w: u32, custom_f
 pub fn grab_filmstrip_data_urls(path_str: &str, count: u32, thumb_w: u32, custom_ff: &str) -> Result<Vec<String>, String> {
     use base64::Engine;
     let ff = require_ffmpeg(custom_ff)?;
-    let info = probe_media(path_str, custom_ff)?;
+    let mut info = probe_media(path_str, custom_ff)?;
+    let plain = info.make_plain();
     let dur = info.duration.max(0.2);
     let n = count.clamp(4, 24);
     let tw = thumb_w.clamp(64, 240);
@@ -1489,7 +1590,7 @@ pub fn grab_filmstrip_data_urls(path_str: &str, count: u32, thumb_w: u32, custom
                 cmd.args(["-skip_frame", "nokey", "-noaccurate_seek", "-threads", "1", "-ss", &format!("{:.3}", (i as f64 + 0.5) * step), "-i", path_str]);
             }
             for (input, i) in (first..n).step_by(PROCESSES as usize).enumerate() {
-                cmd.args(["-map", &format!("{input}:v:0"), "-frames:v", "1", "-vf", &format!("scale={tw}:-2:flags=fast_bilinear"),
+                cmd.args(["-map", &format!("{input}:v:0"), "-frames:v", "1", "-vf", &format!("{plain}scale={tw}:-2:flags=fast_bilinear"),
                     // Its time is before the point asked for. Without passthrough FFmpeg would drop it for that.
                     frame_timing_option(&ff), "passthrough", "-q:v", "7", "-update", "1", &clean_win_path(&picture(i + 1))]);
             }
@@ -1503,7 +1604,7 @@ pub fn grab_filmstrip_data_urls(path_str: &str, count: u32, thumb_w: u32, custom
     cmd.args([
         "-hide_banner", "-loglevel", "error", "-y",
         "-i", path_str,
-        "-vf", &format!("fps={rate:.5},scale={tw}:-2:flags=fast_bilinear"),
+        "-vf", &format!("fps={rate:.5},{plain}scale={tw}:-2:flags=fast_bilinear"),
         "-frames:v", &n.to_string(),
         "-q:v", "7",
         &clean_win_path(&pattern),
@@ -1581,7 +1682,7 @@ pub async fn run_normalize(
     let before = fs::metadata(&src).map_err(|e| e.to_string())?.len();
     let info = probe_media(&req.path, &custom_ff)?;
     if !info.has_audio {
-        return Err("This file has no audio.".into());
+        return Err(SILENT.into());
     }
 
     let (target_i, target_tp, target_lra) = match req.preset.as_str() {
@@ -1634,7 +1735,7 @@ pub async fn run_normalize(
     emit_log(&app, &req.job_id, format!("Measured: {mi} LUFS, peak {mtp} dB"));
 
     // Pass 2: apply linear loudnorm (copy video losslessly if input has video!)
-    let src_ext = ext_lower(&src);
+    let src_ext = real_ext(&src);
     let out_ext = if info.has_video {
         if src_ext == "mkv" || !info.video_fits_mp4() { "mkv" } else { "mp4" }
     } else if matches!(src_ext.as_str(), "wav" | "flac" | "mp3" | "m4a" | "ogg" | "opus") {
@@ -1657,6 +1758,11 @@ pub async fn run_normalize(
     ];
     if info.has_video {
         p2.extend(["-c:v".into(), "copy".into()]);
+    } else if matches!(out_ext, "mp3" | "m4a" | "flac") {
+        // The cover picture comes along as it is.
+        p2.extend(["-map", "0:a:0", "-map", "0:v?", "-c:v", "copy", "-disposition:v", "attached_pic"].map(String::from));
+    } else {
+        p2.push("-vn".into());
     }
     p2.extend(["-af".into(), af, "-ar".into(), "48000".into()]);
     match out_ext {
@@ -1688,6 +1794,49 @@ pub async fn run_normalize(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_files_are_opened_a_little_early() {
+        let joined = |ext, start, length| { let (args, skip) = open_from(ext, start, length); (args.join(" "), skip) };
+        assert_eq!(joined("mp4", 0.0, 2.0), ("-t 2.000".into(), String::new()));
+        assert_eq!(joined("mp4", 90.5, 2.0), ("-ss 90.500 -t 2.000".into(), String::new()));
+        assert_eq!(joined("mts", 90.5, 2.0), ("-ss 84.500 -t 8.000".into(), "trim=start=6.000,setpts=PTS-STARTPTS,".into()));
+        assert_eq!(joined("mts", 1.5, 2.0), ("-t 3.500".into(), "trim=start=1.500,setpts=PTS-STARTPTS,".into()));
+        assert_eq!(joined("flv", 0.0, 2.0), ("-t 2.000".into(), String::new()));
+    }
+
+    #[test]
+    fn sound_is_packed_the_way_its_file_type_needs() {
+        for (ext, codec, want_ext, want) in [("flac", "flac", "flac", "flac"), ("ogg", "vorbis", "ogg", "libvorbis"), ("ogg", "opus", "opus", "libopus"),
+            ("opus", "opus", "opus", "libopus"), ("m4a", "alac", "m4a", "alac"), ("mp4", "aac", "m4a", "aac"), ("wav", "pcm_f32le", "wav", "pcm_s24le"),
+            ("wma", "wmav2", "wma", "wmav2"), ("mka", "dts", "mp3", "libmp3lame")] {
+            let (got, args) = sound_like(ext, codec);
+            assert_eq!((got, args[1].as_str()), (want_ext, want), "{ext} {codec}");
+        }
+    }
+
+    #[test]
+    fn unlike_photos_are_put_on_equal_pages_before_the_gif() {
+        let dir = tempfile::tempdir().unwrap();
+        let photo = |name: &str, w: u32, h: u32| {
+            let path = dir.path().join(name);
+            image::RgbImage::from_pixel(w, h, image::Rgb([200, 40, 40])).save(&path).unwrap();
+            path.to_string_lossy().to_string()
+        };
+        let (a, b, c) = (photo("a.jpg", 400, 300), photo("b.png", 400, 300), photo("c.jpeg", 400, 300));
+        let tall = photo("tall.jpg", 300, 600);
+        for list in [vec![a.clone(), c], vec![a.clone(), b], vec![a.clone(), tall], vec![a, "testdata/phone.heic".into()]] {
+            let ready = equal_pages(list, 320, dir.path());
+            // HEIC needs FFmpeg, which is not everywhere.
+            for (i, p) in ready.iter().enumerate().filter(|(_, p)| !p.ends_with(".heic")) {
+                let img = image::open(p).unwrap().to_rgb8();
+                assert_eq!(img.dimensions(), (320, 240));
+                if i == 0 { assert_eq!(img.get_pixel(160, 120)[0] / 100, 2); }
+            }
+        }
+        let ready = equal_pages(vec!["no such file.webp".into(), "testdata/plain.avif".into()], 320, dir.path());
+        assert_eq!(ready[0], "no such file.webp");
+    }
 
     #[test]
     fn atempo_chain_handles_extremes() {

@@ -4,14 +4,30 @@ All notable changes to **Amara Suite** are documented in this file.
 
 ---
 
-## [4.0.4] - A setup that looks like Amara
+## [4.0.4] - Every format on the list, and a setup that looks like Amara
 
 ### New
-- **New setup and remove screens on Windows:** one screen, one button, in the ten languages of the app. The sun rises over the horizon while Amara installs, and sets while it is removed.
+- **New setup and remove screens on Windows:** one screen, one button, in the ten languages of the app. The sun rises over the horizon while Amara installs, and sets while it is removed. Both have their own icon now.
 - Removing Amara now shows how much space your settings and AI models take, and only deletes them if you tick the box.
 - The setup tells you if Amara is still open, and does not put back a desktop shortcut you have deleted.
+- **AVIF in every photo tool:** opens, saves, gets compressed, cleaned of metadata and upscaled, with transparency.
+- **HEIC photos open everywhere,** iPhone ones too. Amara reads them by itself, Windows needs no extension for it. EXIF Cleaner can clean them without touching the picture.
+- **HDR video in ordinary colors:** tools that save 8 bits no longer turn HDR10 and HLG (iPhone) videos gray. HEVC, AV1, VP9 and ProRes in the Converter keep HDR as it is.
+- Files are recognized by what is in them. A photo with the wrong ending, or without one, just works.
+- An empty, damaged or unknown file now says so in your language, instead of an FFmpeg error.
 
 ### Fixed
+Every format the app lists was opened and saved with real files, about 1,500 runs. This is what came out:
+- **TGA, PPM** and some **ICO** files were on the list but did not open. **MTS and 3GP** videos did not work in the AI Upscaler and Background Remover.
+- **Videos with an uneven frame rate** (phones, screen recorders) and interlaced ones came out longer than their sound in the AI tools.
+- **FLAC, OGG, OPUS, AIFF and AC3** could not be cut precisely, and a cut FLAC showed the old length.
+- **WebM** could not be cut into several pieces.
+- Videos with an odd width or height failed in Cut, Speed and FPS Booster, and without an NVIDIA card in the Converter.
+- **Subtitles and second sound tracks** got lost in the Converter and in lossless cuts. Text subtitles now also fit into MP4.
+- The AI Upscaler, Magic Eraser and Background Remover forgot the **transparency** of pictures.
+- GIFs from photos of different kinds or shapes were broken, and GIFs from the middle of camera videos (MTS) came out empty.
+- Levelling the loudness of an M4A with a cover picture failed. The cover now stays, in MP3 and FLAC too.
+- Subtitles burned into 10-bit video gave files many players cannot open.
 - Removing Amara no longer leaves an empty folder behind.
 
 ---

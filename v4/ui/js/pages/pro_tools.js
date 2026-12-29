@@ -10,6 +10,8 @@ import { shakeError, sounds, syncAllRanges, syncSegmentedBars } from "../feel.js
 import {
   IMG_EDIT_EXTS,
   VIDEO_EXTS,
+  picturesAmong,
+  readFile,
   bindJobFooter,
   bindJobInput,
   dropZoneHtml,
@@ -334,15 +336,11 @@ export function renderDedupe(ws) {
 /* =========================================================================
    2. LOSSLESS EXIF / PRIVACY SCRUBBER (`exif`)
    ========================================================================= */
-export function addFilesToExif(paths) {
+const CLEANABLE_EXTS = ["jpg", "jpeg", "png", "webp", "avif", "heic", "heif"];
+export async function addFilesToExif(paths) {
   const ex = ensureProState().exif;
-  const allow = new Set(["jpg", "jpeg", "png", "webp"]);
-  const set = new Set(ex.files);
-  for (const p of paths || []) {
-    const ext = String(p).split(".").pop()?.toLowerCase() || "";
-    if (allow.has(ext)) set.add(p);
-  }
-  ex.files = Array.from(set);
+  const good = await picturesAmong(paths, CLEANABLE_EXTS);
+  ex.files = Array.from(new Set([...ex.files, ...good]));
   if (ex.files.length && !ex.activePath) ex.activePath = ex.files[0];
   if (state.activePage === "exif") hooks.renderPage();
 }
@@ -360,7 +358,7 @@ export function renderExif(ws) {
       ${dropZoneHtml({
         id: "ex-drop",
         multiple: true,
-        exts: "JPG, JPEG, PNG, WEBP",
+        exts: "JPG, PNG, WEBP, AVIF, HEIC",
         slim: ex.files.length > 0,
       })}
 
@@ -452,8 +450,8 @@ export function renderExif(ws) {
   ex.files.slice(0, 12).forEach(inspectOne);
 
   const pick = async () => {
-    const picked = await pickFiles({ title: L("Choose images", "Görselleri seç"), filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp"] }] });
-    if (picked.length) { sounds.drop(); addFilesToExif(picked); }
+    const picked = await pickFiles({ title: L("Choose images", "Görselleri seç"), filters: [{ name: "Images", extensions: CLEANABLE_EXTS }] });
+    if (picked.length) { sounds.drop(); await addFilesToExif(picked); }
   };
   document.getElementById("ex-drop").addEventListener("click", pick);
   document.getElementById("ex-add")?.addEventListener("click", pick);
@@ -534,7 +532,7 @@ export function renderLut(ws) {
     <div class="${pageWrapClass()}">
       ${pageHeaderHtml("lut")}
 
-      ${dropZoneHtml({ id: "lut-drop", exts: "PNG, JPG, WEBP, MP4, MKV, MOV", slim: true, slimText: f ? "" : tOr("lut.drop_empty", "Drop a photo or video here, or click to choose") })}
+      ${dropZoneHtml({ id: "lut-drop", exts: "PNG, JPG, WEBP, AVIF, HEIC, MP4, MKV, MOV", slim: true, slimText: f ? "" : tOr("lut.drop_empty", "Drop a photo or video here, or click to choose") })}
       ${f ? fileChipHtml(f, "lut-clr", slot.running) : ""}
 
       <div class="card" style="padding:14px">
@@ -578,6 +576,7 @@ export function renderLut(ws) {
               <option value="png" ${lt.format === "png" ? "selected" : ""}>PNG (lossless)</option>
               <option value="jpg" ${lt.format === "jpg" ? "selected" : ""}>JPG (92%)</option>
               <option value="webp" ${lt.format === "webp" ? "selected" : ""}>WebP</option>
+              <option value="avif" ${lt.format === "avif" ? "selected" : ""}>AVIF</option>
             </select>
           </div>` : ""}
       </div>
@@ -660,13 +659,9 @@ export function renderLut(ws) {
   document.getElementById("lut-drop").addEventListener("click", async () => {
     const p = await pickFile({ title: L("Choose photo or video", "Fotoğraf veya video seç"), filters: [{ name: "Media", extensions: [...IMG_EDIT_EXTS, ...VIDEO_EXTS] }] });
     if (!p) return;
-    try {
-      const info = await invoke("cmd_probe_media", { path: p });
-      lt.file = info;
-    } catch {
-      const ext = p.split(".").pop()?.toLowerCase() || "";
-      lt.file = { path: p, name: p.split(/[\\/]/).pop(), kind: VIDEO_EXTS.includes(ext) ? "video" : "image", size: 0, duration: 0 };
-    }
+    const info = await readFile(p, ["video", "image"]);
+    if (!info) return;
+    lt.file = info;
     sounds.drop();
     hooks.renderPage();
   });

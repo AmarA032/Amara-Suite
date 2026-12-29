@@ -22,10 +22,11 @@ export const CATEGORIES = ["video", "audio", "image", "tools", "fun"];
 
 export const VIDEO_EXTS = ["mp4", "mkv", "mov", "avi", "webm", "m4v", "flv", "wmv", "ts", "mts", "3gp"];
 export const AUDIO_EXTS = ["mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "wma"];
-export const IMG_EXTS = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "ico", "tga", "ppm", "avif", "heic"];
-export const IMG_EDIT_EXTS = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"];
+export const IMG_EXTS = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "ico", "tga", "ppm", "avif", "heic", "heif"];
+export const IMG_EDIT_EXTS = ["png", "jpg", "jpeg", "webp", "avif", "heic", "heif", "bmp", "tif", "tiff"];
 
-export const BATCH_IMAGE_EXTS = [...IMG_EDIT_EXTS, "gif", "ico"];
+export const COMPRESS_IMAGE_EXTS = [...IMG_EDIT_EXTS, "tga", "ppm"];
+export const BATCH_IMAGE_EXTS = [...COMPRESS_IMAGE_EXTS, "gif", "ico"];
 
 export const PAGES = [
   { id: "home", cat: "top", icon: "house", phase: 1, live: true },
@@ -166,6 +167,12 @@ export function tOr(key, fallback, vars = {}) {
   let s = fallback;
   for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v));
   return s;
+}
+
+/** The app says what is wrong with a file in code words. Here they become a sentence in the user's language. */
+export function explain(text) {
+  return String(text ?? "").replace(/(?:Error: )?FILE_(EMPTY|BROKEN|UNKNOWN|SILENT|NOT_HERE)\b[^\n]*/g,
+    (_, word) => word === "NOT_HERE" ? t("drop.reject") : t(`file.${word.toLowerCase()}`));
 }
 
 export function esc(s) {
@@ -428,14 +435,39 @@ export function checkDrawSvg(animate = true) {
 }
 
 let toastTimer = 0;
-export function showToast(msg) {
-  if (state.powerMode === "ultra" || state.powerMode === "saver") return;
+export function showToast(raw) {
+  const msg = explain(raw);
+  // Saving power hides the small talk, but not why a file was refused.
+  if (msg === String(raw) && (state.powerMode === "ultra" || state.powerMode === "saver")) return;
   const el = document.getElementById("toast");
   if (!el) return;
   el.textContent = msg;
   el.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, 3200);
+}
+
+/** What a dropped or picked file really is, or null after telling the user why it cannot be used.
+    `kinds`: "video", "audio", "image", or "compressible" for the pictures the File Compressor takes. */
+export async function readFile(path, kinds) {
+  let info;
+  try { info = await invoke("cmd_probe_media", { path }); } catch (err) { showToast(String(err)); return null; }
+  const fits = !info?.kind || kinds.includes(info.kind) || (kinds.includes("compressible") && info.image_compressible);
+  if (!fits) showToast("FILE_NOT_HERE");
+  return fits ? info : null;
+}
+
+/** The files among `paths` that a list of pictures can take. An unknown ending is not yet a reason to refuse one. */
+export async function picturesAmong(paths, exts) {
+  const known = (p) => exts.includes(String(p).split(".").pop()?.toLowerCase() || "");
+  const checked = await Promise.all((paths || []).map(async (p) => {
+    if (known(p)) return p;
+    const info = await invoke("cmd_probe_media", { path: p }).catch(() => null);
+    return info?.kind === "image" && exts.includes(info.ext) ? p : null;
+  }));
+  const good = checked.filter(Boolean);
+  if (good.length < checked.length) showToast("FILE_NOT_HERE");
+  return good;
 }
 
 export function anyJobRunning() {
@@ -476,7 +508,7 @@ function scrubHomePath(text) {
 export function appendJobLog(toolId, rawMsg) {
   const slot = state.jobs[toolId];
   if (!slot) return;
-  const text = String(rawMsg ?? "").replace(/\r?\n$/, "");
+  const text = explain(rawMsg).replace(/\r?\n$/, "");
   if (!text.trim()) return;
   const lines = text.split(/\r?\n/);
   const stamp = fmtLogTime();
@@ -617,11 +649,11 @@ export async function executeToolJob(toolId, title, command, buildPayload) {
       showToast(t("job.cancelled"));
     } else {
       slot.state = "err";
-      slot.error = msg;
+      slot.error = explain(msg);
       slot.statusText = t("job.fail_title", { name: t(`nav.${toolId}`) });
-      appendJobLog(toolId, `✕ ${msg}`);
+      appendJobLog(toolId, `✕ ${slot.error}`);
       taskRec.status = "error";
-      taskRec.summary = msg.slice(0, 80);
+      taskRec.summary = slot.error.slice(0, 80);
       if (state.powerMode !== "ultra") sounds.error();
     }
   } finally {

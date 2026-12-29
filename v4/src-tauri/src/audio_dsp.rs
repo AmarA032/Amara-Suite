@@ -645,7 +645,7 @@ fn run_ffmpeg_pipe(
     }
     let _ = child.wait();
     if az.total_frames == 0 {
-        return Err("No audio stream found in file".into());
+        return Err(crate::media_jobs::SILENT.into());
     }
     Ok(az.finish(buckets, "FFmpeg pipe + Rust DSP", started))
 }

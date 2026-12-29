@@ -280,6 +280,12 @@ pub fn normalize_options(raw: &EncodeOptions, info: Option<&MediaInfo>) -> (Enco
         if o.tonemap && !inf.hdr {
             o.tonemap = false;
         }
+        // Eight bits are too few for HDR, the picture would come out gray.
+        let ten = o.bitdepth == 10 && !matches!(o.vcodec.as_str(), "h264" | "mpeg4" | "dnxhr") || matches!(o.vcodec.as_str(), "copy" | "none" | "prores");
+        if inf.hdr && !ten && !o.tonemap {
+            o.tonemap = true;
+            notes.push("HDR colors converted to SDR, because this format has 8 bits. Pick 10 bits to keep HDR.".into());
+        }
         if o.acodec == "copy" && matches!(o.container.as_str(), "mp4" | "mov") {
             let bad = inf.audio_tracks.iter().any(|a| !MP4_AUDIO_OK.contains(&a.codec.to_ascii_lowercase().as_str()));
             if bad {
@@ -515,8 +521,11 @@ fn build_filters(o: &EncodeOptions, info: Option<&MediaInfo>, auto_crop: Option<
     }
     if o.hflip { vf.push("hflip".into()); }
     if o.vflip { vf.push("vflip".into()); }
-    if o.tonemap {
-        vf.push("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv".into());
+    if info.is_some_and(|i| i.width % 2 == 1 || i.height % 2 == 1) && o.vcodec != "copy" {
+        vf.push("crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0".into());
+    }
+    if let Some(hdr_filters) = info.filter(|_| o.tonemap).and_then(|i| crate::hdr::filters(&i.color_transfer).ok()) {
+        vf.push(hdr_filters);
     }
     if o.res == -1 && (o.width > 0 || o.height > 0) {
         if o.pad && o.width > 0 && o.height > 0 {

@@ -11,7 +11,7 @@
 
 use crate::ai_engine::require_model_file;
 use crate::compress::{unique_output_path, JobProgressEvent};
-use crate::ffmpeg::{clean_win_path, ext_lower, find_ffmpeg, probe_media, quiet_cmd};
+use crate::ffmpeg::{clean_win_path, find_ffmpeg, probe_media, quiet_cmd};
 use crate::imaging::{fast_resize_luma, fast_resize_rgb};
 use crate::media_jobs::{emit_log, emit_progress, MediaJobResult};
 use crate::onnx_rt::{require_ort_dll, with_sized_file_session};
@@ -533,7 +533,7 @@ pub async fn run_erase_native(
     let fmt_c = out_fmt.clone();
     let od_c = out_dir.clone();
     let (out_path, dev_lbl) = tokio::task::spawn_blocking(move || -> Result<(PathBuf, String), String> {
-        let img = crate::imaging::open_photo(&src_c)?.to_rgb8();
+        let (img, alpha) = crate::imaging::split_alpha(crate::imaging::open_photo(&src_c)?);
         let msk = image::load_from_memory(&mask_bytes)
             .map_err(|e| format!("Failed to decode mask PNG: {e}"))?
             .to_luma8();
@@ -544,25 +544,15 @@ pub async fn run_erase_native(
             Ok((r, dev.to_string()))
         })?;
 
-        let src_ext = ext_lower(&src_c);
         let chosen_ext = match fmt_c.as_str() {
             "png" => "png",
             "jpg" | "jpeg" => "jpg",
             "webp" => "webp",
-            _ => match src_ext.as_str() {
-                "jpg" | "jpeg" => "jpg",
-                "webp" => "webp",
-                _ => "png",
-            },
+            "avif" => "avif",
+            _ => crate::imaging::same_format(&src_c),
         };
         let out_p = unique_output_path(&src_c, &od_c, "_erased", chosen_ext);
-        let img_fmt = match chosen_ext {
-            "jpg" => ImageFormat::Jpeg,
-            "webp" => ImageFormat::WebP,
-            _ => ImageFormat::Png,
-        };
-        result_img
-            .save_with_format(&out_p, img_fmt)
+        crate::imaging::save_photo(&crate::imaging::join_alpha(result_img, alpha), &out_p, chosen_ext)
             .map_err(|e| format!("Failed to save erased image: {e}"))?;
         Ok((out_p, dev))
     })
@@ -764,11 +754,7 @@ pub async fn run_bgremove_native(
     let started = Instant::now();
     let src = PathBuf::from(&params.path);
     let before = fs::metadata(&src).map_err(|e| e.to_string())?.len();
-    let ext = ext_lower(&src);
-    let is_video = matches!(
-        ext.as_str(),
-        "mp4" | "mkv" | "mov" | "webm" | "avi" | "flv" | "wmv" | "m4v" | "ts" | "mpg" | "mpeg"
-    );
+    let is_video = !crate::ffmpeg::is_image(&src);
 
     let bg_rgb = parse_hex_rgb(&params.bg_color);
     let custom_key = if params.key_color.trim().is_empty() { bg_rgb } else { parse_hex_rgb(&params.key_color) };
@@ -808,7 +794,7 @@ pub async fn run_bgremove_native(
         let od = params.out_dir.clone();
         let mdl_in = mdl_id.clone();
         let (out_p, dev_lbl) = tokio::task::spawn_blocking(move || -> Result<(PathBuf, String), String> {
-            let rgb = crate::imaging::open_photo(&src_c)?.to_rgb8();
+            let (rgb, already_clear) = crate::imaging::split_alpha(crate::imaging::open_photo(&src_c)?);
             let (w, h) = (rgb.width() as usize, rgb.height() as usize);
 
             let (alpha, fg, dev) = if let Some(k) = key_rgb {
@@ -829,7 +815,9 @@ pub async fn run_bgremove_native(
 
             let out_p = if bg_mode == "transparent" {
                 let p = unique_output_path(&src_c, &od, "_nobg", "png");
-                let raw = composite_rgba(&fg, &alpha, w, h);
+                let mut raw = composite_rgba(&fg, &alpha, w, h);
+                // What was clear before stays clear.
+                for (p, was) in raw.chunks_exact_mut(4).zip(already_clear.iter().flat_map(|a| a.as_raw())) { p[3] = p[3].min(*was); }
                 let img: RgbaImage = ImageBuffer::from_raw(w as u32, h as u32, raw).ok_or("RGBA buffer")?;
                 img.save_with_format(&p, ImageFormat::Png).map_err(|e| e.to_string())?;
                 p
@@ -863,7 +851,8 @@ pub async fn run_bgremove_native(
 
     // ---- VIDEO STREAMING BACKGROUND REMOVAL (FFmpeg rawvideo pipes) ----
     let ff = find_ffmpeg(&params.custom_ff).ok_or("FFmpeg not found.")?;
-    let info = probe_media(&params.path, &params.custom_ff)?;
+    let mut info = probe_media(&params.path, &params.custom_ff)?;
+    let first = info.make_steady() + &info.make_plain();
     if !info.has_video || info.width == 0 || info.height == 0 {
         return Err("This file has no valid video stream.".into());
     }
@@ -903,7 +892,7 @@ pub async fn run_bgremove_native(
     let cancel_c = cancel.clone();
     let mdl_c = mdl_id.clone();
     let has_audio = info.has_audio;
-    let to_rgb = format!("scale={}", info.to_frames_opts(false));
+    let to_rgb = format!("{first}scale={}", info.to_frames_opts(false));
     let to_yuv = format!("scale={}", info.from_frames_opts(false));
     let out_ext_s = out_ext.to_string();
 

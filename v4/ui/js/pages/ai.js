@@ -16,6 +16,7 @@ import {
   AUDIO_EXTS,
   IMG_EDIT_EXTS,
   VIDEO_EXTS,
+  readFile,
   advDetailsHtml,
   bindJobFooter,
   bindJobInput,
@@ -119,10 +120,13 @@ export async function refreshAiInventory(rerender = true) {
   } catch {}
 }
 
-async function pickSingle(exts) {
+async function pickSingle(exts, kinds) {
   const p = await pickFile({ title: t("drop.choose"), filters: [{ name: t("drop.supported"), extensions: exts }] });
-  if (!p) { if (!isTauri()) showToast("Desktop file dialog active in native Tauri app."); return null; }
-  return invoke("cmd_probe_media", { path: p });
+  if (!p) {
+    if (!isTauri()) showToast("Desktop file dialog active in native Tauri app.");
+    return null;
+  }
+  return readFile(p, kinds);
 }
 
 /** Exact v3 minimal model cleanup button (`× Delete AI models`) — no bulky model card lists. */
@@ -327,7 +331,7 @@ export function renderInterpolate(ws) {
 
   const dropEl = document.getElementById("ip-drop");
   dropEl.addEventListener("click", async () => {
-    const info = await pickSingle(VIDEO_EXTS);
+    const info = await pickSingle(VIDEO_EXTS, ["video"]);
     if (info) { ip.file = info; logFileLoaded("interpolate", info); sounds.drop(); hooks.renderPage(); }
   });
   bindJobInput("interpolate", "ip-clr", ip, () => { ip.file = null; });
@@ -432,7 +436,7 @@ export function renderUpscale(ws) {
     <div class="${pageWrapClass("wide-wrap")}">
       ${pageHeaderHtml("upscale", { presets: true })}
 
-      ${dropZoneHtml({ id: "up-drop", demo: "upscale", multiple: true, exts: "MP4, MKV, MOV, WEBM, AVI +19", slim: Boolean(f) })}
+      ${dropZoneHtml({ id: "up-drop", demo: "upscale", multiple: true, exts: "MP4, MKV, MOV, WEBM, AVI +16", slim: Boolean(f) })}
       ${f ? fileChipHtml(f, "up-clr", slot.running) : ""}
 
       <div class="card">
@@ -482,6 +486,7 @@ export function renderUpscale(ws) {
                 <option value="png" ${u.imgFmt === "png" ? "selected" : ""}>PNG</option>
                 <option value="jpg" ${u.imgFmt === "jpg" ? "selected" : ""}>JPG</option>
                 <option value="webp" ${u.imgFmt === "webp" ? "selected" : ""}>WebP</option>
+                <option value="avif" ${u.imgFmt === "avif" ? "selected" : ""}>AVIF</option>
               </select>
             </div>
             <div>
@@ -560,7 +565,7 @@ export function renderUpscale(ws) {
 
   const dropEl = document.getElementById("up-drop");
   dropEl.addEventListener("click", async () => {
-    const info = await pickSingle([...IMG_EDIT_EXTS, ...VIDEO_EXTS]);
+    const info = await pickSingle([...IMG_EDIT_EXTS, ...VIDEO_EXTS], ["video", "image"]);
     if (info) { loadFileIntoAi("upscale", info); logFileLoaded("upscale", info); sounds.drop(); hooks.renderPage(); }
   });
   bindJobInput("upscale", "up-clr", u, () => { u.file = null; u.pvBefore = ""; u.pvAfter = ""; u.pvStrip = []; u.pvPath = ""; });
@@ -933,7 +938,7 @@ export function renderSubtitles(ws) {
 
   const dropEl = document.getElementById("sub-drop");
   dropEl.addEventListener("click", async () => {
-    const info = await pickSingle([...VIDEO_EXTS, ...AUDIO_EXTS]);
+    const info = await pickSingle([...VIDEO_EXTS, ...AUDIO_EXTS], ["video", "audio"]);
     if (info) { s.file = info; s.capPvKey = ""; logFileLoaded("subtitles", info); sounds.drop(); hooks.renderPage(); }
   });
   bindJobInput("subtitles", "sub-clr", s, () => { s.file = null; s.capPvKey = ""; });
@@ -1105,7 +1110,7 @@ export function renderVocals(ws) {
 
   const dropEl = document.getElementById("vc-drop");
   dropEl.addEventListener("click", async () => {
-    const info = await pickSingle([...AUDIO_EXTS, ...VIDEO_EXTS]);
+    const info = await pickSingle([...AUDIO_EXTS, ...VIDEO_EXTS], ["video", "audio"]);
     if (info) { v.file = info; sounds.drop(); hooks.renderPage(); }
   });
   bindJobInput("vocals", "vc-clr", v, () => { v.file = null; });
@@ -1221,7 +1226,7 @@ export function renderEnhance(ws) {
 
   const dropEl = document.getElementById("enh-drop");
   dropEl.addEventListener("click", async () => {
-    const info = await pickSingle([...AUDIO_EXTS, ...VIDEO_EXTS]);
+    const info = await pickSingle([...AUDIO_EXTS, ...VIDEO_EXTS], ["video", "audio"]);
     if (info) { e.file = info; sounds.drop(); hooks.renderPage(); }
   });
   bindJobInput("enhance", "enh-clr", e, () => { e.file = null; });
@@ -1262,7 +1267,7 @@ export function renderBgRemove(ws) {
     <div class="${pageWrapClass()}">
       ${pageHeaderHtml("bgremove", { presets: true })}
 
-      ${dropZoneHtml({ id: "bg-drop", demo: "bgremove", multiple: true, exts: "MP4, MKV, MOV, WEBM, AVI +19", slim: Boolean(f) })}
+      ${dropZoneHtml({ id: "bg-drop", demo: "bgremove", multiple: true, exts: "MP4, MKV, MOV, WEBM, AVI +16", slim: Boolean(f) })}
       ${f ? fileChipHtml(f, "bg-clr", slot.running) : ""}
 
       <div class="card">
@@ -1384,7 +1389,7 @@ export function renderBgRemove(ws) {
 
   const dropEl = document.getElementById("bg-drop");
   dropEl.addEventListener("click", async () => {
-    const info = await pickSingle([...IMG_EDIT_EXTS, ...VIDEO_EXTS]);
+    const info = await pickSingle([...IMG_EDIT_EXTS, ...VIDEO_EXTS], ["video", "image"]);
     if (info) { loadFileIntoAi("bgremove", info); logFileLoaded("bgremove", info); sounds.drop(); hooks.renderPage(); }
   });
   bindJobInput("bgremove", "bg-clr", b, () => { b.file = null; b.pvBefore = ""; b.pvAfter = ""; b.pvPath = ""; });
@@ -1568,7 +1573,7 @@ export function renderErase(ws) {
     <div class="${pageWrapClass("wide-wrap")}">
       ${pageHeaderHtml("erase")}
 
-      ${dropZoneHtml({ id: "er-drop", exts: "PNG, JPG, JPEG, WEBP, GIF +8", slim: Boolean(f) })}
+      ${dropZoneHtml({ id: "er-drop", exts: "PNG, JPG, WEBP, AVIF, HEIC +5", slim: Boolean(f) })}
       ${f ? fileChipHtml(f, "er-clr", slot.running) : ""}
 
       <div class="card">
@@ -1592,6 +1597,7 @@ export function renderErase(ws) {
                 <option value="png" ${er.outFmt === "png" ? "selected" : ""}>PNG</option>
                 <option value="jpg" ${er.outFmt === "jpg" ? "selected" : ""}>JPG</option>
                 <option value="webp" ${er.outFmt === "webp" ? "selected" : ""}>WebP</option>
+                <option value="avif" ${er.outFmt === "avif" ? "selected" : ""}>AVIF</option>
               </select>
             </div>
           </div>
@@ -1649,7 +1655,7 @@ export function renderErase(ws) {
 
   const dropEl = document.getElementById("er-drop");
   dropEl.addEventListener("click", async () => {
-    const info = await pickSingle(IMG_EDIT_EXTS);
+    const info = await pickSingle(IMG_EDIT_EXTS, ["image"]);
     if (!info) return;
     loadFileIntoAi("erase", info);
     logFileLoaded("erase", info);

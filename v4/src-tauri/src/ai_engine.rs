@@ -9,7 +9,7 @@
 //!   lazy dynamically-loaded `ort` (ONNX Runtime 1.24 + DirectML GPU / CPU fallback) — zero Python!
 
 use crate::compress::{unique_output_path, JobProgressEvent};
-use crate::ffmpeg::{clean_win_path, ext_lower, find_ffmpeg, probe_media};
+use crate::ffmpeg::{clean_win_path, ext_lower, real_ext, find_ffmpeg, probe_media};
 use crate::media_jobs::{emit_log, emit_progress, run_ffmpeg_progress, MediaJobResult};
 use crate::settings::data_dir;
 use serde::{Deserialize, Serialize};
@@ -585,7 +585,7 @@ pub async fn run_enhance(
     let src = PathBuf::from(&req.path);
     let before = fs::metadata(&src).map_err(|e| e.to_string())?.len();
     let info = probe_media(&req.path, &custom_ff)?;
-    if !info.has_audio { return Err("This file has no audio.".into()); }
+    if !info.has_audio { return Err(crate::media_jobs::SILENT.into()); }
 
     let mode = match req.mode.as_deref().unwrap_or("denoise") {
         "dereverb" => "dereverb",
@@ -686,7 +686,7 @@ pub async fn run_enhance(
         labels.push(format!("DeepFilterNet 3 ({} · {} dB)", req.strength, atten));
     }
 
-    let src_ext = ext_lower(&src);
+    let src_ext = real_ext(&src);
     let out_ext = if info.has_video {
         if src_ext == "mkv" { "mkv" } else if src_ext == "mov" { "mov" } else if src_ext == "webm" { "webm" } else { "mp4" }
     } else {
@@ -787,7 +787,8 @@ pub async fn run_subtitles(
 
     let src = PathBuf::from(&req.path);
     let before = fs::metadata(&src).map_err(|e| e.to_string())?.len();
-    let info = probe_media(&req.path, &custom_ff)?;
+    let mut info = probe_media(&req.path, &custom_ff)?;
+    let plain = info.make_plain();
 
     // Require already-approved GGML model (never downloads silently!)
     let model_path = clean_win_path(&require_model_file(&req.model_id)?);
@@ -948,8 +949,8 @@ pub async fn run_subtitles(
                 "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
                 "-progress".into(), "pipe:1".into(), "-nostats".into(),
                 "-i".into(), clean_win_path(&src),
-                "-vf".into(), format!("ass='{esc_ass}'{fonts_opt}"),
-                "-c:v".into(), "libx264".into(), "-preset".into(), "medium".into(), "-crf".into(), "19".into(),
+                "-vf".into(), format!("{plain}ass='{esc_ass}'{fonts_opt}"),
+                "-c:v".into(), "libx264".into(), "-pix_fmt".into(), "yuv420p".into(), "-preset".into(), "medium".into(), "-crf".into(), "19".into(),
                 "-movflags".into(), "+faststart".into(),
             ], info.mp4_audio(), vec![clean_win_path(&final_out)]].concat(),
             info.duration, 1, 1, cancel,
@@ -966,8 +967,8 @@ pub async fn run_subtitles(
                 "-y".into(), "-hide_banner".into(), "-loglevel".into(), "warning".into(),
                 "-progress".into(), "pipe:1".into(), "-nostats".into(),
                 "-i".into(), clean_win_path(&src),
-                "-vf".into(), format!("subtitles='{esc_srt}'"),
-                "-c:v".into(), "libx264".into(), "-preset".into(), "medium".into(), "-crf".into(), "20".into(),
+                "-vf".into(), format!("{plain}subtitles='{esc_srt}'"),
+                "-c:v".into(), "libx264".into(), "-pix_fmt".into(), "yuv420p".into(), "-preset".into(), "medium".into(), "-crf".into(), "20".into(),
                 "-movflags".into(), "+faststart".into(),
             ], info.mp4_audio(), vec![clean_win_path(&final_out)]].concat(),
             info.duration, 1, 1, cancel,
@@ -1054,9 +1055,9 @@ fn frame_complete(bytes: &[u8], is_png: bool) -> bool {
 // A showinfo counter after select would count cuts instead of source frames.
 // `to_frames` (scale options) applies to the extracted frames only, never to the analysis.
 // Frame 0 always passes (scene_indices drops it): FFmpeg fails when an output receives no frame at all.
-fn scene_filter(sensitivity: u32, to_frames: &str) -> String {
+fn scene_filter(sensitivity: u32, first: &str, to_frames: &str) -> String {
     let thresh = (0.55 - (sensitivity.min(95) as f64 / 100.0) * 0.45).clamp(0.08, 0.55);
-    format!("[0:v:0]split[src][sc];[src]scale={to_frames}[frames];[sc]scale=160:-2:flags=fast_bilinear,settb=1/1,setpts=N,select='eq(n,0)+gt(scene,{thresh:.3})'[cuts]")
+    format!("[0:V:0]{first}split[src][sc];[src]scale={to_frames}[frames];[sc]scale=160:-2:flags=fast_bilinear,settb=1/1,setpts=N,select='eq(n,0)+gt(scene,{thresh:.3})'[cuts]")
 }
 
 fn scene_indices(text: &str) -> std::collections::HashSet<usize> {
@@ -1122,8 +1123,9 @@ pub async fn run_interpolate(
     let ff = find_ffmpeg(&custom_ff).ok_or("FFmpeg not found.")?;
     let src = PathBuf::from(&req.path);
     let before = fs::metadata(&src).map_err(|e| e.to_string())?.len();
-    let info = probe_media(&req.path, &custom_ff)?;
+    let mut info = probe_media(&req.path, &custom_ff)?;
     if !info.has_video || info.duration <= 0.05 { return Err("Invalid video.".into()); }
+    let plain = info.make_plain();
 
     let tfps = req.target_fps.clamp(24, 240);
     let out_kind = req.output.as_deref().unwrap_or("h264");
@@ -1134,6 +1136,7 @@ pub async fn run_interpolate(
 
     if req.engine == "rife" {
         if let Some((rife_exe, avail)) = find_rife() {
+            let steady = info.make_steady();
             let chosen_model = if avail.contains(&req.model) { req.model.clone() } else { avail[0].clone() };
             let use_png = req.frame_fmt.as_deref().unwrap_or("jpg") == "png";
             let f_pat = if use_png { "%08d.png" } else { "%08d.jpg" };
@@ -1152,11 +1155,12 @@ pub async fn run_interpolate(
             ];
             let sens = req.sensitivity.unwrap_or(15).min(100);
             let cut_file = tmp.join("cuts.framecrc");
+            let first = steady + &plain;
             let to_frames = info.to_frames_opts(!use_png);
             if sens > 0 {
-                ext_args.extend(["-filter_complex".into(), scene_filter(sens, &to_frames), "-map".into(), "[frames]".into()]);
+                ext_args.extend(["-filter_complex".into(), scene_filter(sens, &first, &to_frames), "-map".into(), "[frames]".into()]);
             } else {
-                ext_args.extend(["-vf".into(), format!("scale={to_frames}")]);
+                ext_args.extend(["-vf".into(), format!("{first}scale={to_frames}")]);
             }
             if use_png {
                 ext_args.extend(["-compression_level".into(), "1".into()]);
@@ -1477,9 +1481,9 @@ pub async fn run_interpolate(
     // CPU fallback (FFmpeg minterpolate with fast | balanced | best quality modes!)
     let cq = req.cpu_quality.as_deref().unwrap_or("balanced");
     let vf_cpu = match cq {
-        "fast" => format!("minterpolate=fps={tfps}:mi_mode=blend"),
-        "best" => format!("minterpolate=fps={tfps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1:mb_size=8:search_param=64"),
-        _ => format!("minterpolate=fps={tfps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1"),
+        "fast" => format!("{plain}minterpolate=fps={tfps}:mi_mode=blend"),
+        "best" => format!("{plain}minterpolate=fps={tfps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1:mb_size=8:search_param=64"),
+        _ => format!("{plain}minterpolate=fps={tfps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1"),
     };
     emit_log(&app, &req.job_id, format!("CPU minterpolate ({cq}) -> {tfps} fps…"));
     let mut cpu_args = vec![
@@ -1674,11 +1678,7 @@ pub async fn run_onnx_preview(
     let out_dir = tmp.join("out");
     fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
 
-    let ext = ext_lower(&src);
-    let is_video = matches!(
-        ext.as_str(),
-        "mp4" | "mkv" | "mov" | "avi" | "webm" | "m4v" | "flv" | "wmv" | "ts" | "mts" | "3gp"
-    );
+    let is_video = !crate::ffmpeg::is_image(&src);
     let in_file = tmp.join("frame.png");
 
     // Resolve absolute targets against the original before capping the preview.
@@ -1765,7 +1765,7 @@ mod tests {
         let cuts = dir.path().join("cuts.framecrc");
         let run = |source: &str| {
             let out = crate::ffmpeg::quiet_cmd(&ff).args(["-y", "-v", "error", "-f", "lavfi", "-i", source,
-                "-filter_complex", &scene_filter(15, "flags=lanczos"), "-map", "[frames]", "-f", "null", "-",
+                "-filter_complex", &scene_filter(15, "", "flags=lanczos"), "-map", "[frames]", "-f", "null", "-",
                 "-map", "[cuts]", "-fps_mode", "passthrough", "-enc_time_base", "1:1", "-c:v", "rawvideo", "-f", "framecrc"])
                 .arg(&cuts).output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

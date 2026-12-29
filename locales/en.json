@@ -920,7 +920,7 @@
   "interp.rife_model": "RIFE couldn't load its AI model. Remove RIFE and download it again.",
   "upd.pill": "Update available · v{v}",
   "upd.title": "New version available",
-  "upd.body": "Amara Suite {v} is out (you have {cur}).\n\nThe update downloads in the background, then the app closes for a few seconds and reopens with the new version. Your settings and license are kept.",
+  "upd.body": "Amara Suite {v} is out (you have {cur}).\n\nThe update downloads in the background, then the app closes for a few seconds and reopens with the new version. Your settings and downloaded AI models stay.",
   "upd.notes": "What's new:",
   "upd.now": "Update now",
   "upd.later": "Later",
@@ -1561,5 +1561,9 @@
   "remove.done_title": "Amara is removed",
   "remove.done_kept": "Your settings and AI models are still here, in case you come back.",
   "remove.done_clean": "Thanks for trying it.",
-  "remove.fail_sub": "Your files are safe. Try again, or use the plain Windows uninstaller."
+  "remove.fail_sub": "Your files are safe. Try again, or use the plain Windows uninstaller.",
+  "file.empty": "This file is empty. It was probably not copied or downloaded completely.",
+  "file.broken": "This file is damaged or incomplete, so it cannot be opened.",
+  "file.unknown": "This is not a video, sound or picture Amara knows.",
+  "file.silent": "There is no sound in this file."
 }

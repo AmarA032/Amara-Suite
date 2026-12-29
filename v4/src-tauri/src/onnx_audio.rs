@@ -566,7 +566,7 @@ pub async fn run_vocals_native(
     let before = fs::metadata(&src).map_err(|e| e.to_string())?.len();
     let info = probe_media(&params.path, &params.custom_ff)?;
     if !info.has_audio {
-        return Err("This file has no audio.".into());
+        return Err(crate::media_jobs::SILENT.into());
     }
 
     let dll = require_ort_dll()?;

@@ -40,7 +40,8 @@ fn run_jobs() {
             let flag = cancel.clone();
             std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_secs_f64(sec)); flag.store(true, Ordering::Relaxed); });
         }
-        let (a, o, hw, ff) = (app.clone(), out.clone(), hw.clone(), String::new());
+        let own = job["out"].as_str().map(|dir| { std::fs::create_dir_all(dir).unwrap(); dir.to_string() });
+        let (a, o, hw, ff) = (app.clone(), own.unwrap_or_else(|| out.clone()), hw.clone(), String::new());
         macro_rules! req { () => { serde_json::from_value(req).unwrap() } }
         fn done(r: Result<MediaJobResult, String>) -> Result<String, String> {
             r.map(|r| format!("{} | {} | {:.2} MB", r.output_name, r.summary, r.after_bytes as f64 / 1e6))
@@ -90,6 +91,9 @@ fn run_jobs() {
                 }
                 "analyze" => audio_dsp::analyze_audio_file(Path::new(req["path"].as_str().unwrap()), 200, "")
                     .map(|r| format!("{:.1} LUFS, peak {:.1}, {:?} BPM, key {:?}, {:.1} s", r.lufs_integrated, r.true_peak_dbtp, r.bpm, r.key, r.duration_sec)),
+                "probe" => probe_media(req["path"].as_str().unwrap(), "").map(|m| format!("{} {} {}x{} {:.2}s {} {} subs {} tracks {}{}", m.kind, m.ext,
+                    m.width, m.height, m.duration, m.vcodec, m.acodec, m.sub_tracks.len(), m.audio_tracks.len(), if m.hdr { " HDR" } else { "" })),
+                "frame" => media_jobs::grab_video_frame_jpeg(req["path"].as_str().unwrap(), 1.0, 640, "").map(|v| format!("{} KB", v.len() / 1024)),
                 "thumb" => imaging::render_fast_thumbnail(Path::new(req["path"].as_str().unwrap()), 512).map(|(b, m)| format!("{} KB {m}", b.len() / 1024)),
                 "command" => encode::preview_encode_command(req["path"].as_str(), &serde_json::from_value(req["opts"].clone()).unwrap(), "", hw.as_deref()).map(|r| r.command),
                 _ => Err(format!("unknown tool {tool}")),

@@ -1,5 +1,6 @@
+use crate::heif;
 use crate::compress::{unique_output_path, JobProgressEvent};
-use crate::ffmpeg::{clean_win_path, ext_lower};
+use crate::ffmpeg::{clean_win_path, problem_with, real_ext};
 use crate::media_jobs::{emit_log, emit_progress};
 use fast_image_resize::images::{Image as FirImage, ImageRef as FirImageRef};
 use fast_image_resize::{FilterType as FirFilter, PixelType, ResizeAlg, ResizeOptions, Resizer};
@@ -34,7 +35,22 @@ pub fn open_photo(path: &Path) -> Result<DynamicImage, String> { open_photo_with
 
 /// Also returns the EXIF data, without the note: the pixels are upright now.
 fn open_photo_with_exif(path: &Path) -> Result<(DynamicImage, Option<Vec<u8>>), String> {
+    // A video called .jpg, a text file, half a download: say that, not what the decoder tripped over.
+    read_photo(path).or_else(|e| rare_photo(path, &e).map(|img| (img, None)).ok_or(e)).map_err(|e| if heif::is_heif(path) && !e.contains("damaged") { e } else if crate::ffmpeg::is_image(path) { problem_with(path) } else { "FILE_NOT_HERE: this is no picture".into() })
+}
+
+/// Kinds the `image` crate knows by name but not from inside, such as scans stored like video (YCbCr TIFF). FFmpeg reads them.
+fn rare_photo(path: &Path, why: &str) -> Option<DynamicImage> {
+    if !why.contains("not support") { return None; }
+    let done = crate::ffmpeg::quiet_cmd(&heif::ffmpeg().ok()?).args(["-hide_banner", "-loglevel", "error", "-xerror", "-i", &clean_win_path(path)])
+        .args(["-frames:v", "1", "-c:v", "png", "-f", "image2pipe", "pipe:1"]).output().ok()?;
+    if done.status.success() { image::load_from_memory_with_format(&done.stdout, image::ImageFormat::Png).ok() } else { None }
+}
+
+fn read_photo(path: &Path) -> Result<(DynamicImage, Option<Vec<u8>>), String> {
+    if heif::is_heif(path) { return heif::open(path); }
     let mut decoder = photo_decoder(path)?;
+    if real_ext(path) == "ico" { if let Some(icon) = open_icon(path) { return Ok((icon, None)); } }
     let up = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut exif = decoder.exif_metadata().ok().flatten();
     if let Some(data) = &mut exif { let _ = Orientation::remove_from_exif_chunk(data); }
@@ -43,9 +59,80 @@ fn open_photo_with_exif(path: &Path) -> Result<(DynamicImage, Option<Vec<u8>>), 
     Ok((img, exif))
 }
 
+/// The largest picture of an icon, when it is a PNG. The `image` crate refuses those without transparency.
+fn open_icon(path: &Path) -> Option<DynamicImage> {
+    let file = fs::read(path).ok()?;
+    let number = |at: usize| Some(u32::from_le_bytes(file.get(at..at + 4)?.try_into().ok()?) as usize);
+    let side = |v: u8| if v == 0 { 256u32 } else { v as u32 };
+    let count = *file.get(4)? as usize;
+    let best = (0..count).map(|i| 6 + i * 16).filter(|at| at + 16 <= file.len())
+        .max_by_key(|&at| (side(file[at]) * side(file[at + 1]), number(at + 8)))?;
+    let from = number(best + 12)?;
+    let png = file.get(from..from.checked_add(number(best + 8)?)?)?;
+    image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()
+}
+
+/// Splits off the transparency, for the AI tools: they only know colors. Under clear parts the color is invisible and
+/// often black, and would show up as a dark edge, so it is filled in from around.
+pub fn split_alpha(img: DynamicImage) -> (RgbImage, Option<GrayImage>) {
+    let rgba = if img.color().has_alpha() { img.into_rgba8() } else { return (img.into_rgb8(), None) };
+    if rgba.as_raw().par_chunks_exact(4).all(|p| p[3] == 255) { return (DynamicImage::ImageRgba8(rgba).into_rgb8(), None); }
+    let (w, h) = rgba.dimensions();
+    let (sw, sh) = (w.div_ceil(8), h.div_ceil(8));
+    let alpha = GrayImage::from_raw(w, h, rgba.as_raw().par_chunks_exact(4).map(|p| p[3]).collect()).unwrap_or_else(|| GrayImage::new(w, h));
+    let weighted: Vec<u8> = rgba.as_raw().par_chunks_exact(4).flat_map_iter(|p| [0, 1, 2].map(|c| (p[c] as u16 * p[3] as u16 / 255) as u8)).collect();
+    let weighted = RgbImage::from_raw(w, h, weighted).unwrap_or_else(|| RgbImage::new(w, h));
+    let (mut around, cover) = (fast_resize_rgb(&weighted, sw, sh, false), fast_resize_luma(&alpha, sw, sh, false));
+    for (p, a) in around.pixels_mut().zip(cover.pixels()) {
+        if a[0] > 0 { for c in &mut p.0 { *c = (*c as u32 * 255 / a[0] as u32).min(255) as u8; } }
+    }
+    let around = fast_resize_rgb(&around, w, h, false);
+    let mut rgb = DynamicImage::ImageRgba8(rgba).into_rgb8();
+    for ((p, a), fill) in rgb.pixels_mut().zip(alpha.pixels()).zip(around.pixels()) { if a[0] == 0 { *p = *fill; } }
+    (rgb, Some(alpha))
+}
+
+/// Puts the transparency back, at whatever size the picture has now.
+pub fn join_alpha(rgb: RgbImage, alpha: Option<GrayImage>) -> DynamicImage {
+    let Some(alpha) = alpha else { return DynamicImage::ImageRgb8(rgb) };
+    let alpha = fast_resize_luma(&alpha, rgb.width(), rgb.height(), true);
+    let mut both = DynamicImage::ImageRgb8(rgb).into_rgba8();
+    for (p, a) in both.pixels_mut().zip(alpha.pixels()) { p[3] = a[0]; }
+    DynamicImage::ImageRgba8(both)
+}
+
+/// What "same as the photo" means for the AI tools and the converter. HEIC can be read, but not written.
+pub fn same_format(path: &Path) -> &'static str {
+    match real_ext(path).as_str() {
+        "jpg" | "jpeg" | "heic" | "heif" => "jpg",
+        "webp" => "webp",
+        "avif" => "avif",
+        _ => "png",
+    }
+}
+
+/// Saves a finished photo as jpg, webp, avif or png.
+pub fn save_photo(img: &DynamicImage, out: &Path, ext: &str) -> Result<(), String> {
+    let format = match ext {
+        "avif" => return fs::write(out, heif::encode(&img.to_rgba8(), 90, None)?).map_err(|e| e.to_string()),
+        // JPEG knows no transparency. Clear parts become white, as in the converter.
+        "jpg" if img.color().has_alpha() => {
+            return flatten_alpha(img, [255; 3]).save_with_format(out, image::ImageFormat::Jpeg).map_err(|e| e.to_string());
+        }
+        "jpg" => image::ImageFormat::Jpeg,
+        "webp" => image::ImageFormat::WebP,
+        _ => image::ImageFormat::Png,
+    };
+    img.save_with_format(out, format).map_err(|e| e.to_string())
+}
+
 /// Size of the upright photo.
 pub fn photo_size(path: &Path) -> Result<(u32, u32), String> {
-    let mut decoder = photo_decoder(path)?;
+    if heif::is_heif(path) { return heif::size(path); }
+    let mut decoder = match photo_decoder(path) {
+        Ok(decoder) => decoder,
+        Err(e) => return rare_photo(path, &e).map(|img| (img.width(), img.height())).ok_or(e),
+    };
     let (w, h) = decoder.dimensions();
     let sideways = decoder.orientation().is_ok_and(|o| o.to_exif() >= 5);
     Ok(if sideways { (h, w) } else { (w, h) })
@@ -235,8 +322,8 @@ pub fn render_fast_thumbnail(path: &Path, max_side: u32) -> Result<(Vec<u8>, &'s
     } else {
         img
     };
-    let ext = ext_lower(path);
-    if matches!(ext.as_str(), "png" | "webp" | "ico" | "gif") && resized.color().has_alpha() {
+    let ext = real_ext(path);
+    if matches!(ext.as_str(), "png" | "webp" | "avif" | "ico" | "gif") && resized.color().has_alpha() {
         let rgba = resized.to_rgba8();
         let mut buf = Vec::new();
         PngEncoder::new_with_quality(&mut buf, CompressionType::Fast, FilterType::Sub)
@@ -289,7 +376,7 @@ fn flatten_alpha(img: &DynamicImage, bg_rgb: [u8; 3]) -> RgbImage {
 pub struct BatchImageRequest {
     pub job_id: String,
     pub paths: Vec<String>,
-    /// same | jpg | png | webp | bmp | tiff | ico
+    /// same | jpg | png | webp | avif | bmp | tiff | ico
     pub format: String,
     pub quality: u8,          // 10..100
     #[serde(default)]
@@ -413,15 +500,13 @@ fn process_single_image_reserved(
         _ => {}
     }
 
-    let src_ext = ext_lower(src);
+    let src_ext = real_ext(src);
     let target = if req.format == "same" {
         match src_ext.as_str() {
-            "jpeg" | "jpg" => "jpg",
-            "webp" => "webp",
             "bmp" => "bmp",
             "tif" | "tiff" => "tiff",
             "ico" => "ico",
-            _ => "png",
+            _ => same_format(src),
         }
     } else {
         req.format.as_str()
@@ -459,6 +544,7 @@ fn process_single_image_reserved(
                 .map_err(|e| e.to_string())?;
             fs::write(&out, buf.into_inner()).map_err(|e| e.to_string())?;
         }
+        "avif" => fs::write(&out, heif::encode(&img.to_rgba8(), q, exif)?).map_err(|e| e.to_string())?,
         "ico" => {
             // ICO supports max 256x256 square
             let sz = img.width().max(img.height()).min(256).max(16);
@@ -695,6 +781,42 @@ pub fn save_qr_file(req: &QrRequest, out_path: &Path, is_svg: bool) -> Result<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn transparency_survives_tools_that_only_know_colors() {
+        // A red disc on clear black, the way logos come.
+        let logo = RgbaImage::from_fn(200, 120, |x, y| if (x as i32 - 100).pow(2) + (y as i32 - 60).pow(2) < 2500 { image::Rgba([220, 30, 30, 255]) } else { image::Rgba([0, 0, 0, 0]) });
+        let (rgb, alpha) = split_alpha(DynamicImage::ImageRgba8(logo));
+        // Just outside the disc the invisible color is red now, not black.
+        assert!(rgb.get_pixel(100, 7)[0] > 150, "{:?}", rgb.get_pixel(100, 7));
+        let big = join_alpha(fast_resize_rgb(&rgb, 400, 240, true), alpha).to_rgba8();
+        assert_eq!((big.get_pixel(200, 120)[3], big.get_pixel(4, 4)[3]), (255, 0));
+        let (_, none) = split_alpha(DynamicImage::ImageRgba8(RgbaImage::from_pixel(9, 9, image::Rgba([1, 2, 3, 255]))));
+        assert!(none.is_none());
+    }
+
+    #[test]
+    fn icons_and_other_old_formats_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let red = RgbImage::from_pixel(48, 48, Rgb([200, 40, 40]));
+        for ext in ["tga", "ppm", "bmp", "gif", "tiff"] {
+            let path = dir.path().join(format!("a.{ext}"));
+            red.save(&path).unwrap();
+            assert_eq!(photo_size(&path).unwrap(), (48, 48), "{ext}");
+            assert!(open_photo(&path).unwrap().to_rgb8().get_pixel(9, 9)[0] > 190, "{ext}");
+        }
+        // An icon whose picture is a PNG without transparency.
+        let mut png = Vec::new();
+        red.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let mut ico = vec![0, 0, 1, 0, 1, 0, 48, 48, 0, 0, 1, 0, 24, 0];
+        ico.extend((png.len() as u32).to_le_bytes());
+        ico.extend(22u32.to_le_bytes());
+        ico.extend(&png);
+        let path = dir.path().join("a.ico");
+        fs::write(&path, ico).unwrap();
+        assert_eq!(open_photo(&path).unwrap().to_rgb8().get_pixel(9, 9)[0], 200);
+    }
 
     #[test]
     fn qr_svg_and_png_generation_works() {

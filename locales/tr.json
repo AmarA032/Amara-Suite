@@ -920,7 +920,7 @@
   "interp.rife_model": "RIFE yapay zekâ modelini yükleyemedi. RIFE'yi kaldırıp tekrar indirin.",
   "upd.pill": "Güncelleme var · v{v}",
   "upd.title": "Yeni sürüm hazır",
-  "upd.body": "Amara Suite {v} çıktı (sendeki: {cur}).\n\nGüncelleme arka planda iner, sonra uygulama birkaç saniyeliğine kapanıp yeni sürümle yeniden açılır. Ayarların ve lisansın korunur.",
+  "upd.body": "Amara Suite {v} çıktı (sendeki: {cur}).\n\nGüncelleme arka planda iner, sonra uygulama birkaç saniyeliğine kapanıp yeni sürümle yeniden açılır. Ayarların ve indirdiğin AI modelleri kalır.",
   "upd.notes": "Yenilikler:",
   "upd.now": "Şimdi güncelle",
   "upd.later": "Daha sonra",
@@ -1561,5 +1561,9 @@
   "remove.done_title": "Amara kaldırıldı",
   "remove.done_kept": "Ayarların ve modellerin duruyor, belki geri dönersin.",
   "remove.done_clean": "Denediğin için teşekkürler.",
-  "remove.fail_sub": "Dosyaların güvende. Yeniden dene ya da sade Windows kaldırıcısını kullan."
+  "remove.fail_sub": "Dosyaların güvende. Yeniden dene ya da sade Windows kaldırıcısını kullan.",
+  "file.empty": "Bu dosya boş. Büyük ihtimalle tam kopyalanmamış ya da inmemiş.",
+  "file.broken": "Bu dosya bozuk ya da eksik, o yüzden açılamıyor.",
+  "file.unknown": "Bu, Amara'nın tanıdığı bir video, ses ya da resim değil.",
+  "file.silent": "Bu dosyada ses yok."
 }

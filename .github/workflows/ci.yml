@@ -10,8 +10,8 @@ jobs:
   locales-and-frontend:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "20"
       - name: Check 10-locale JSON parity & frontend JS syntax
@@ -58,7 +58,7 @@ jobs:
         os: [ubuntu-22.04, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Linux Tauri system libraries
         if: runner.os == 'Linux'
@@ -88,9 +88,26 @@ jobs:
       - name: Run Rust unit tests
         run: cargo test --manifest-path v4/src-tauri/Cargo.toml --lib
 
+      - name: Get the FFmpeg the app installs (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $url = (Select-String -Path v4/src-tauri/src/ffmpeg.rs -Pattern 'https://github.com/GyanD/[^"]+zip').Matches[0].Value
+          curl.exe -sSfL --retry 3 -o "$env:RUNNER_TEMP/ffmpeg.zip" $url
+          Expand-Archive "$env:RUNNER_TEMP/ffmpeg.zip" -DestinationPath "$env:RUNNER_TEMP/ffmpeg"
+          (Get-ChildItem "$env:RUNNER_TEMP/ffmpeg/*/bin").Directory[0].FullName | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      # The oldest FFmpeg people have (Ubuntu 22.04) and the one the app installs. Neither machine can open HEIC by itself.
+      - name: Every picture format, read and written
+        run: cargo test --manifest-path v4/src-tauri/Cargo.toml --lib -- --ignored heif webp_gets_smaller
+
       - name: Run the real tools on small files (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a python3 v4/tests/tools_smoke.py
+
+      - name: Run the real tools on small files (Windows)
+        if: runner.os == 'Windows'
+        run: python v4/tests/tools_smoke.py
 
       - name: Open the app once (Linux)
         if: runner.os == 'Linux'
@@ -115,7 +132,7 @@ jobs:
             bundles: deb,appimage
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Linux Tauri & AppImage dependencies
         if: runner.os == 'Linux'
@@ -126,7 +143,7 @@ jobs:
             libayatana-appindicator3-dev librsvg2-dev patchelf libasound2-dev xdg-utils squashfs-tools
 
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "20"
       - uses: Swatinem/rust-cache@v2
@@ -164,6 +181,30 @@ jobs:
           Start-Process (Join-Path $dir 'uninstall.exe') -ArgumentList '/S' -Wait
           Start-Sleep 8
           if (Test-Path (Join-Path $dir 'amara-suite.exe')) { throw 'The uninstaller left the app behind' }
+
+      - name: Setup and uninstaller carry their own icons (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          New-Item -ItemType Directory -Force setup-pictures | Out-Null
+          $setup = Get-ChildItem v4/src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $dir = Join-Path $env:LOCALAPPDATA 'Amara Suite'
+          foreach ($pair in @(@($setup.FullName, 'setup'), @((Join-Path $dir 'uninstall.exe'), 'remove'), @((Join-Path $dir 'amara-suite.exe'), 'icon'))) {
+            $is = [System.Drawing.Icon]::ExtractAssociatedIcon($pair[0]).ToBitmap()
+            $want = (New-Object System.Drawing.Icon((Resolve-Path "v4/src-tauri/icons/$($pair[1]).ico").Path, 32, 32)).ToBitmap()
+            $is.Save("$pwd/setup-pictures/icon-$($pair[1]).png")
+            $off = 0
+            foreach ($y in 0..31) { foreach ($x in 0..31) {
+              $a = $is.GetPixel($x, $y); $b = $want.GetPixel($x, $y)
+              if ([math]::Abs($a.R - $b.R) + [math]::Abs($a.G - $b.G) + [math]::Abs($a.B - $b.B) -gt 24) { $off++ }
+            } }
+            Write-Host "$($pair[1]): $off of 1024 points differ"
+            if ($off -gt 40) { throw "$($pair[0]) does not show the icon $($pair[1])" }
+          }
+          Start-Process (Join-Path $dir 'uninstall.exe') -ArgumentList '/S' -Wait
+          Start-Sleep 8
 
       - name: Install and remove with the buttons of the new screens (Windows)
         if: runner.os == 'Windows'
@@ -265,48 +306,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           trap { Write-Host "::error::$($_.Exception.Message)"; exit 1 }
-          # The runner is an administrator, and WebView2 then only accepts a debugging port from this policy.
-          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
-          New-Item $policy -Force | Out-Null
-          New-ItemProperty $policy -Name 'amara-suite.exe' -Value '--remote-debugging-port=9333' -Force | Out-Null
-
-          $exe = Join-Path $env:LOCALAPPDATA 'Amara Suite/amara-suite.exe'
-          $data = Join-Path $env:APPDATA 'AmaraSuite'
           $release = Invoke-RestMethod 'https://api.github.com/repos/AmarA032/Amara-Suite/releases/latest' -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
           $published = $release.tag_name.TrimStart('v')
           $release.tag_name = 'v99.0.0'
-          $marker = Join-Path $env:LOCALAPPDATA 'Amara Suite/.amara_install'
-          function Press($release, $want) {
-            Get-Process amara-suite -ErrorAction SilentlyContinue | Stop-Process -Force
-            Start-Sleep 3
-            '{"update_checked":0,"auto_update":true}' | Set-Content (Join-Path $data 'settings_v4.json') -Encoding utf8NoBOM
-            $info = Join-Path $env:RUNNER_TEMP 'release.json'
-            $release | ConvertTo-Json -Depth 20 | Set-Content $info -Encoding utf8NoBOM
-            node --experimental-websocket v4/scripts/update-click.mjs $exe ([Uri]$info).AbsoluteUri $want
-            if ($LASTEXITCODE) { throw "The update button did not do what it should ($want)" }
-          }
+          $info = Join-Path $env:RUNNER_TEMP 'release.json'
 
           # This build installs a published, signed package by itself and comes back.
-          Write-Host "Installed: $((Get-Item $exe).VersionInfo.ProductVersion), published: $published"
-          # The two can have the same number, so the installer has to write this file anew.
-          'before the update' | Set-Content $marker
-          Press $release 'install'
-          $end = (Get-Date).AddSeconds(120)
-          do {
-            Start-Sleep 2
-            $now = "$(Get-Content $marker -ErrorAction SilentlyContinue)".Trim()
-            $open = Get-Process amara-suite -ErrorAction SilentlyContinue
-          } until (($now -eq $published -and $open) -or (Get-Date) -gt $end)
-          if ($now -ne $published) { throw "The update was not installed, the version file says: $now" }
-          if (-not $open) { throw 'The app did not come back after the update' }
-          Start-Sleep 5
-          $left = Get-ChildItem (Join-Path $data 'temp/update') -ErrorAction SilentlyContinue
-          if ($left) { throw "The update left files behind: $($left.Name)" }
-          Write-Host 'Installed by itself and opened again'
+          $release | ConvertTo-Json -Depth 20 | Set-Content $info -Encoding utf8NoBOM
+          ./v4/scripts/update-test.ps1 -Release $info -Version $published
+          if ($LASTEXITCODE) { exit 1 }
 
           # Without a signature the app must open the download page and install nothing.
           $release.assets = @($release.assets | Where-Object { $_.name -notlike '*.exe.*' })
-          Press $release 'page'
+          $release | ConvertTo-Json -Depth 20 | Set-Content $info -Encoding utf8NoBOM
+          '{"update_checked":0,"auto_update":true}' | Set-Content (Join-Path $env:APPDATA 'AmaraSuite/settings_v4.json') -Encoding utf8NoBOM
+          Start-Sleep 3
+          node --experimental-websocket v4/scripts/update-click.mjs (Join-Path $env:LOCALAPPDATA 'Amara Suite/amara-suite.exe') ([Uri]$info).AbsoluteUri page
+          if ($LASTEXITCODE) { throw 'Without a signature the app did not open the download page' }
           Get-Process amara-suite -ErrorAction SilentlyContinue | Stop-Process -Force
 
       - name: Install and start the package (Linux)

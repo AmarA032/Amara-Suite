@@ -3,6 +3,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::env;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -24,10 +25,10 @@ pub const AUDIO_EXTS: &[&str] = &[
     "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "wma",
 ];
 pub const IMAGE_EXTS: &[&str] = &[
-    "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "ico", "tga", "ppm", "avif", "heic",
+    "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "ico", "tga", "ppm", "avif", "heic", "heif",
 ];
 pub const IMG_COMPRESSIBLE_EXTS: &[&str] = &[
-    "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff",
+    "png", "jpg", "jpeg", "webp", "avif", "heic", "heif", "bmp", "tif", "tiff", "tga", "ppm",
 ];
 
 pub fn ext_lower(path: &Path) -> String {
@@ -35,6 +36,80 @@ pub fn ext_lower(path: &Path) -> String {
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase()
+}
+
+/// The usual ending of what is really in the file, told by its first bytes. Several endings can mean the same,
+/// the first one is the usual.
+fn endings_by_content(path: &Path) -> &'static [&'static str] {
+    let mut start = [0u8; 600];
+    let mut read = 0;
+    if let Ok(mut f) = fs::File::open(path) {
+        while let Ok(n) = f.read(&mut start[read..]) {
+            if n == 0 { break; }
+            read += n;
+        }
+    }
+    let start = &start[..read];
+    let has = |at: usize, text: &[u8]| start.get(at..).is_some_and(|rest| rest.starts_with(text));
+    let every = |from: usize, step: usize| (0..3).all(|i| start.get(from + i * step) == Some(&0x47));
+    match start {
+        [0x89, b'P', b'N', b'G', ..] => &["png", "apng"],
+        [0xff, 0xd8, 0xff, ..] => &["jpg", "jpeg"],
+        [b'G', b'I', b'F', b'8', ..] => &["gif"],
+        [b'I', b'I', 42, 0, ..] | [b'M', b'M', 0, 42, ..] => &["tif", "tiff"],
+        [b'B', b'M', _, _, _, _, 0, 0, 0, 0, ..] => &["bmp"],
+        [0, 0, 1, 0, n, 0, ..] if *n > 0 => &["ico"],
+        [b'P', b'1'..=b'6', b' ' | b'\n' | b'\r' | b'\t', ..] => &["ppm", "pgm", "pbm", "pnm"],
+        [b'R', b'I', b'F', b'F', ..] | [b'R', b'F', b'6', b'4', ..] if has(8, b"WAVE") => &["wav"],
+        [b'R', b'I', b'F', b'F', ..] if has(8, b"WEBP") => &["webp"],
+        [b'R', b'I', b'F', b'F', ..] if has(8, b"AVI ") => &["avi"],
+        _ if has(4, b"ftyp") && crate::heif::is_heif(path) => {
+            if has(8, b"avi") || start[..start.len().min(64)].windows(4).any(|w| w == b"avif") { &["avif"] } else { &["heic", "heif"] }
+        }
+        _ if has(4, b"ftypM4A") || has(4, b"ftypM4B") => &["m4a", "m4b", "mp4"],
+        _ if has(4, b"ftypqt") => &["mov", "mp4", "m4v"],
+        _ if has(4, b"ftyp") => &["mp4", "m4v", "mov", "3gp", "3g2", "m4a", "m4b"],
+        _ if has(4, b"moov") || has(4, b"mdat") || has(4, b"wide") => &["mov", "mp4"],
+        [0x1a, 0x45, 0xdf, 0xa3, ..] if start.windows(4).any(|w| w == b"webm") => &["webm", "mkv"],
+        [0x1a, 0x45, 0xdf, 0xa3, ..] => &["mkv", "mka", "mk3d"],
+        [b'f', b'L', b'a', b'C', ..] => &["flac"],
+        [b'O', b'g', b'g', b'S', ..] if has(28, b"OpusHead") => &["opus", "ogg", "oga"],
+        [b'O', b'g', b'g', b'S', ..] => &["ogg", "oga", "ogv", "spx"],
+        [b'F', b'L', b'V', 1, ..] => &["flv"],
+        [0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, ..] => &["wmv", "wma", "asf"],
+        [b'F', b'O', b'R', b'M', ..] if has(8, b"AIF") => &["aiff", "aif", "aifc"],
+        [0, 0, 1, 0xba, ..] => &["mpg", "mpeg", "vob"],
+        [0x0b, 0x77, ..] => &["ac3", "eac3"],
+        _ if every(0, 188) => &["ts", "m2t", "mts"],
+        _ if every(4, 192) => &["mts", "m2ts", "ts"],
+        [b'I', b'D', b'3', ..] => &["mp3"],
+        [0xff, b, ..] if b & 0xf6 == 0xf0 => &["aac"],
+        [0xff, b, ..] if b & 0xe0 == 0xe0 && b & 6 != 0 => &["mp3", "mp2"],
+        _ => &[],
+    }
+}
+
+/// The ending a file should have. Files from the web and from phones often carry a wrong one, or none.
+pub fn real_ext(path: &Path) -> String {
+    let named = ext_lower(path);
+    match endings_by_content(path) {
+        [] => named,
+        known if known.contains(&named.as_str()) => named,
+        known => known[0].into(),
+    }
+}
+
+pub fn is_image(path: &Path) -> bool { classify_ext(&real_ext(path)) == "image" }
+
+/// Files the page explains in the language of the user. It looks for these words.
+const EMPTY: &str = "FILE_EMPTY: the file has no content";
+const UNKNOWN: &str = "FILE_UNKNOWN: this is no video, sound or picture";
+const BROKEN: &str = "FILE_BROKEN: the file is damaged or incomplete";
+
+/// Why a file cannot be used.
+pub fn problem_with(path: &Path) -> String {
+    if fs::metadata(path).is_ok_and(|m| m.len() == 0) { return EMPTY.into(); }
+    if endings_by_content(path).is_empty() { UNKNOWN.into() } else { BROKEN.into() }
 }
 
 pub fn classify_ext(ext: &str) -> &'static str {
@@ -270,7 +345,10 @@ pub struct MediaInfo {
     pub duration: f64,
     pub width: u32,
     pub height: u32,
+    /// Average. Phones and screen recorders do not keep it steady.
     pub fps: f64,
+    /// The rate the frames are timed for, where it differs from the average.
+    pub beat: f64,
     pub vcodec: String,
     pub acodec: String,
     pub hdr: bool,
@@ -314,6 +392,49 @@ impl MediaInfo {
         const FITS: [&str; 10] = ["aac", "mp3", "mp2", "ac3", "eac3", "alac", "flac", "opus", "vorbis", "dts"];
         let copy = self.audio_tracks.iter().all(|t| FITS.contains(&t.codec.as_str()) || t.codec.starts_with("pcm_s"));
         (if copy { &["-c:a", "copy"][..] } else { &["-c:a", "aac", "-b:a", "320k"] }).iter().map(|s| s.to_string()).collect()
+    }
+
+    /// What nearly every output here needs: an even size, and ordinary colors instead of HDR. Returns the filters for
+    /// it, ready to stand in front of others, and describes the video as it is behind them.
+    pub fn make_plain(&mut self) -> String {
+        let mut first = String::new();
+        if (self.width % 2 == 1 || self.height % 2 == 1) && self.width.min(self.height) > 1 {
+            (self.width, self.height) = (self.width & !1, self.height & !1);
+            first += &format!("crop={}:{}:0:0,", self.width, self.height);
+        }
+        if let Some(filters) = self.hdr.then(|| crate::hdr::filters(&self.color_transfer)).and_then(Result::ok) {
+            first += &filters;
+            first.push(',');
+            self.hdr = false;
+            for tag in [&mut self.color_space, &mut self.color_primaries, &mut self.color_transfer] { *tag = "bt709".into(); }
+        }
+        first
+    }
+
+    /// For tools that take the video apart into frames and put them together again at one steady rate. Without it a
+    /// video of 4 seconds came back with 6, and its sound ran away.
+    pub fn make_steady(&mut self) -> String {
+        if self.beat <= 0.0 { return String::new(); }
+        self.fps = std::mem::take(&mut self.beat);
+        format!("fps={},", crate::media_jobs::exact_rate(self.fps).0)
+    }
+
+    /// Every sound track, and the subtitles the file type can hold. Left alone, FFmpeg takes one of each, or none.
+    pub fn keep_tracks(&self, ext: &str) -> Vec<String> {
+        let mut args: Vec<String> = ["-map", "0:V:0?", "-map", "0:a?"].map(String::from).into();
+        match ext {
+            "mkv" => {
+                args.extend(["-map", "0:s?", "-map", "0:t?", "-c:s", "copy"].map(String::from));
+                args.extend(self.mkv_subtitles());
+            }
+            "mp4" | "mov" => {
+                let text = |t: &&TrackInfo| matches!(t.codec.as_str(), "subrip" | "srt" | "ass" | "ssa" | "mov_text" | "webvtt" | "text");
+                for t in self.sub_tracks.iter().filter(text) { args.extend(["-map".into(), format!("0:s:{}", t.index)]); }
+                if self.sub_tracks.iter().any(|t| text(&t)) { args.extend(["-c:s".into(), "mov_text".into()]); }
+            }
+            _ => {}
+        }
+        args
     }
 
     /// Whether an MP4 can hold the picture without encoding it again.
@@ -441,7 +562,8 @@ pub fn probe_media(path_str: &str, custom_ffmpeg: &str) -> Result<MediaInfo, Str
         return Err(format!("File not found: {path_str}"));
     }
     let meta = fs::metadata(&p).map_err(|e| e.to_string())?;
-    let ext = ext_lower(&p);
+    if meta.len() == 0 { return Err(EMPTY.into()); }
+    let ext = real_ext(&p);
     let kind = classify_ext(&ext).to_string();
     let name = p
         .file_name()
@@ -459,6 +581,7 @@ pub fn probe_media(path_str: &str, custom_ffmpeg: &str) -> Result<MediaInfo, Str
         width: 0,
         height: 0,
         fps: 0.0,
+        beat: 0.0,
         vcodec: String::new(),
         acodec: String::new(),
         hdr: false,
@@ -476,10 +599,7 @@ pub fn probe_media(path_str: &str, custom_ffmpeg: &str) -> Result<MediaInfo, Str
     };
 
     if kind == "image" {
-        if let Ok((w, h)) = crate::imaging::photo_size(&p) {
-            info.width = w;
-            info.height = h;
-        }
+        (info.width, info.height) = crate::imaging::photo_size(&p).map_err(|_| problem_with(&p))?;
         return Ok(info);
     }
 
@@ -501,13 +621,12 @@ pub fn probe_media(path_str: &str, custom_ffmpeg: &str) -> Result<MediaInfo, Str
         .output()
         .map_err(|e| e.to_string())?;
 
-    if !output.status.success() {
-        return Ok(info);
-    }
+    let val = Some(&output.stdout).filter(|_| output.status.success())
+        .and_then(|raw| serde_json::from_slice::<Value>(raw).ok()).ok_or_else(|| problem_with(&p))?;
 
-    let Ok(val) = serde_json::from_slice::<Value>(&output.stdout) else {
-        return Ok(info);
-    };
+    // Kinds of pictures the app does not know, but FFmpeg does. As videos of no length they would only confuse.
+    let format = val.pointer("/format/format_name").and_then(Value::as_str).unwrap_or("");
+    if format.ends_with("_pipe") || format == "image2" { return Err(UNKNOWN.into()); }
 
     info.chapters = val
         .get("chapters")
@@ -572,6 +691,12 @@ pub fn probe_media(path_str: &str, custom_ffmpeg: &str) -> Result<MediaInfo, Str
                         avg
                     };
                     info.fps = parse_ratio(raw);
+                    let beat = parse_ratio(s.get("r_frame_rate").and_then(Value::as_str).unwrap_or(""));
+                    let fields = matches!(s.get("field_order").and_then(Value::as_str), Some("tt" | "bb" | "tb" | "bt"));
+                    if (beat / info.fps.max(0.01) - 1.0).abs() > 0.01 {
+                        // Interlaced video counts its half pictures. Others say 90000 and mean "whenever".
+                        info.beat = if beat > info.fps && beat <= 120.0 && !fields { beat } else { info.fps };
+                    }
                 }
                 "audio" => {
                     if !info.has_audio {
@@ -599,6 +724,12 @@ pub fn probe_media(path_str: &str, custom_ffmpeg: &str) -> Result<MediaInfo, Str
             }
         }
     }
+    // What is in it counts, not what it is called: an .mp4 can be sound only.
+    info.kind = match (info.has_video && info.width > 0, info.has_audio) {
+        (true, _) => "video".into(),
+        (false, true) => "audio".into(),
+        _ => return Err(problem_with(&p)),
+    };
 
     Ok(info)
 }
@@ -610,11 +741,67 @@ mod tests {
     fn info(width: u32, height: u32, color_space: &str) -> MediaInfo {
         MediaInfo {
             path: String::new(), name: String::new(), ext: String::new(), kind: "video".into(),
-            size_bytes: 0, duration: 1.0, width, height, fps: 30.0, vcodec: String::new(), acodec: String::new(),
+            size_bytes: 0, duration: 1.0, width, height, fps: 30.0, beat: 0.0, vcodec: String::new(), acodec: String::new(),
             hdr: false, color_space: color_space.into(), color_primaries: String::new(), color_transfer: String::new(),
             pixel_aspect: String::new(), picture_end: 0.0, has_video: true, has_audio: false, audio_tracks: Vec::new(), sub_tracks: Vec::new(), chapters: 0,
             image_compressible: false,
         }
+    }
+
+    #[test]
+    fn files_are_known_by_what_is_in_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, start: &[u8]| {
+            let path = dir.path().join(name);
+            fs::write(&path, [start, &[0; 700]].concat()).unwrap();
+            real_ext(&path)
+        };
+        let mkv = |kind: &str| [b"\x1a\x45\xdf\xa3\x01\0\0\0\0\0\0\x1f\x42\x82\x84", kind.as_bytes()].concat();
+        for (name, start, want) in [
+            ("a.png", &b"\xff\xd8\xff\xe0"[..], "jpg"), ("a.jpeg", b"\xff\xd8\xff\xe0", "jpeg"), ("no ending", b"\x89PNG\r\n\x1a\n", "png"),
+            ("a.jpg", b"RIFF\0\0\0\0WEBPVP8 ", "webp"), ("a.mp3", b"RIFF\0\0\0\0WAVEfmt ", "wav"), ("a.wav", b"ID3\x04", "mp3"),
+            ("a.jpg", b"\0\0\0\x18ftypheic\0\0\0\0mif1heic", "heic"), ("a.heif", b"\0\0\0\x18ftypheic\0\0\0\0mif1heic", "heif"),
+            ("a.avi", b"\0\0\0\x20ftypisom", "mp4"), ("a.mov", b"\0\0\0\x20ftypisom", "mov"), ("a.mp3", b"\0\0\0\x20ftypM4A ", "m4a"),
+            ("a.mp4", &mkv("matroska"), "mkv"), ("a.webm", &mkv("matroska"), "mkv"), ("a.mkv", &mkv("webm"), "mkv"), ("a.mp4", &mkv("webm"), "webm"),
+            ("a.wma", b"\x30\x26\xb2\x75\x8e\x66\xcf\x11", "wma"), ("a.ogg", b"OggS", "ogg"), ("a.mp3", b"fLaC", "flac"),
+            ("a.tga", b"\0\0\x02\0\0", "tga"), ("a.txt", b"hello", "txt"), ("a.jpg", b"hello", "jpg"), ("a.mp4", b"", "mp4"),
+        ] { assert_eq!(file(name, start), want, "{name} {start:?}"); }
+    }
+
+    #[test]
+    fn unusable_files_say_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let why = |name: &str, content: &[u8]| {
+            let path = dir.path().join(name);
+            fs::write(&path, content).unwrap();
+            probe_media(path.to_str().unwrap(), "").map(|i| i.kind).unwrap_or_else(|e| e.split(':').next().unwrap().to_string())
+        };
+        assert_eq!(why("a.mp4", b""), "FILE_EMPTY");
+        assert_eq!(why("a.jpg", b"only text"), "FILE_UNKNOWN");
+        assert_eq!(why("a.png", b"\x89PNG\r\n\x1a\nand then nothing"), "FILE_BROKEN");
+        assert_eq!(why("a.heic", &fs::read("testdata/phone.heic").unwrap()[..300]), "FILE_BROKEN");
+    }
+
+    #[test]
+    fn odd_sizes_uneven_rates_and_hdr_are_put_in_order_first() {
+        let mut fine = info(1920, 1080, "bt709");
+        assert_eq!((fine.make_plain(), fine.make_steady()), (String::new(), String::new()));
+        let mut odd = MediaInfo { beat: 60000.0 / 1001.0, ..info(1921, 1081, "bt709") };
+        assert_eq!((odd.make_steady(), odd.make_plain()), ("fps=60000/1001,".into(), "crop=1920:1080:0:0,".into()));
+        assert_eq!((odd.width, odd.height, odd.fps.round()), (1920, 1080, 60.0));
+        let mut hdr = MediaInfo { hdr: true, color_transfer: "smpte2084".into(), ..info(3840, 2160, "bt2020nc") };
+        let filters = hdr.make_plain();
+        assert!(filters.contains("lut3d") && filters.ends_with(','));
+        assert!(!hdr.hdr && hdr.to_frames_opts(false).starts_with("in_color_matrix=bt709"));
+    }
+
+    #[test]
+    fn nothing_is_lost_on_the_way_into_another_file_type() {
+        let track = |index: usize, codec: &str| TrackInfo { index, codec: codec.into(), lang: String::new(), title: String::new(), channels: 0 };
+        let film = MediaInfo { sub_tracks: vec![track(0, "hdmv_pgs_subtitle"), track(1, "subrip"), track(2, "ass")], ..info(1920, 1080, "") };
+        assert_eq!(film.keep_tracks("mp4").join(" "), "-map 0:V:0? -map 0:a? -map 0:s:1 -map 0:s:2 -c:s mov_text");
+        assert_eq!(film.keep_tracks("mkv").join(" "), "-map 0:V:0? -map 0:a? -map 0:s? -map 0:t? -c:s copy");
+        assert_eq!(film.keep_tracks("ts").join(" "), "-map 0:V:0? -map 0:a?");
     }
 
     #[test]

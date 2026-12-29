@@ -920,7 +920,7 @@
   "interp.rife_model": "RIFE n'a pas pu charger son modèle d'IA. Supprimez RIFE et retéléchargez-le.",
   "upd.pill": "Mise à jour disponible · v{v}",
   "upd.title": "Nouvelle version disponible",
-  "upd.body": "Amara Suite {v} est sortie (tu as {cur}).\n\nLa mise à jour se télécharge en arrière-plan, puis l'app se ferme quelques secondes et se rouvre avec la nouvelle version. Tes réglages et ta licence sont conservés.",
+  "upd.body": "Amara Suite {v} est sortie (tu as {cur}).\n\nLa mise à jour se télécharge en arrière-plan, puis l'app se ferme quelques secondes et se rouvre avec la nouvelle version. Tes réglages et les modèles d'IA téléchargés sont conservés.",
   "upd.notes": "Nouveautés :",
   "upd.now": "Mettre à jour",
   "upd.later": "Plus tard",
@@ -1561,5 +1561,9 @@
   "remove.done_title": "Amara est supprimé",
   "remove.done_kept": "Tes réglages et modèles d'IA sont toujours là, au cas où tu reviendrais.",
   "remove.done_clean": "Merci de l'avoir essayé.",
-  "remove.fail_sub": "Tes fichiers sont intacts. Réessaie, ou utilise le désinstallateur Windows simple."
+  "remove.fail_sub": "Tes fichiers sont intacts. Réessaie, ou utilise le désinstallateur Windows simple.",
+  "file.empty": "Ce fichier est vide. Il n'a sans doute pas été copié ou téléchargé en entier.",
+  "file.broken": "Ce fichier est endommagé ou incomplet, impossible de l'ouvrir.",
+  "file.unknown": "Ce n'est pas une vidéo, un son ou une image qu'Amara connaît.",
+  "file.silent": "Il n'y a pas de son dans ce fichier."
 }

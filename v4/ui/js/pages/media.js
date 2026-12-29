@@ -31,6 +31,8 @@ import {
   AUDIO_EXTS,
   IMG_EXTS,
   VIDEO_EXTS,
+  readFile,
+  COMPRESS_IMAGE_EXTS,
   advDetailsHtml,
   bindJobFooter,
   bindJobInput,
@@ -57,13 +59,13 @@ import {
   toggleRowHtml,
 } from "../core.js";
 
-async function pickSingleMedia(exts) {
+async function pickSingleMedia(exts, kinds) {
   const p = await pickFile({ title: t("drop.choose"), filters: [{ name: t("drop.supported"), extensions: exts }] });
   if (!p) {
     if (!isTauri()) showToast("Desktop file dialog active in native Tauri app.");
     return null;
   }
-  return invoke("cmd_probe_media", { path: p });
+  return readFile(p, kinds);
 }
 
 async function pasteClipboard() {
@@ -584,7 +586,7 @@ export function renderConvert(ws) {
   });
   const dropEl = document.getElementById("conv-drop");
   dropEl.addEventListener("click", async () => {
-    const info = await pickSingleMedia([...VIDEO_EXTS, ...AUDIO_EXTS]);
+    const info = await pickSingleMedia([...VIDEO_EXTS, ...AUDIO_EXTS], ["video", "audio"]);
     if (info) { c.file = info; sounds.drop(); hooks.renderPage(); }
   });
   bindJobInput("convert", "conv-clr", c, () => { c.file = null; });
@@ -675,7 +677,7 @@ export function renderCompress(ws) {
         </div>
       </div>
 
-      ${dropZoneHtml({ id: "comp-drop", demo: "compress", exts: "MP4, MKV, MOV, WEBM, AVI, PNG, JPG, WEBP +10", slim: Boolean(f) })}
+      ${dropZoneHtml({ id: "comp-drop", demo: "compress", exts: "MP4, MKV, MOV, WEBM, AVI, PNG, JPG, WEBP, AVIF, HEIC +14", slim: Boolean(f) })}
       ${f ? fileChipHtml(f, "comp-clr", slot.running) : ""}
 
       ${
@@ -691,6 +693,7 @@ export function renderCompress(ws) {
               <option value="same" ${(c.imgFmt || "same") === "same" ? "selected" : ""}>${esc(tOr("comp.img.same", "Keep original format"))}</option>
               <option value="jpg" ${c.imgFmt === "jpg" ? "selected" : ""}>JPG</option>
               <option value="webp" ${c.imgFmt === "webp" ? "selected" : ""}>${esc(tOr("comp.img.webp", "WEBP (smaller)"))}</option>
+              <option value="avif" ${c.imgFmt === "avif" ? "selected" : ""}>${esc(tOr("comp.img.avif", "AVIF (smallest)"))}</option>
               <option value="png" ${c.imgFmt === "png" ? "selected" : ""}>PNG (lossless 16T)</option>
             </select>
           </div>
@@ -791,7 +794,7 @@ export function renderCompress(ws) {
   });
   const dropEl = document.getElementById("comp-drop");
   dropEl.addEventListener("click", async () => {
-    const info = await pickSingleMedia([...VIDEO_EXTS, ...IMG_EXTS]);
+    const info = await pickSingleMedia([...VIDEO_EXTS, ...COMPRESS_IMAGE_EXTS], ["video", "compressible"]);
     if (info) { c.file = info; sounds.drop(); hooks.renderPage(); }
   });
   bindJobInput("compress", "comp-clr", c, () => { c.file = null; });
@@ -1066,7 +1069,7 @@ export function renderCut(ws) {
 
   const dropEl = document.getElementById("cut-drop");
   dropEl.addEventListener("click", async () => {
-    const info = await pickSingleMedia([...VIDEO_EXTS, ...AUDIO_EXTS]);
+    const info = await pickSingleMedia([...VIDEO_EXTS, ...AUDIO_EXTS], ["video", "audio"]);
     if (info) { logFileLoaded("cut", info); sounds.drop(); loadFileIntoCut(info); }
   });
   bindJobInput("cut", "cut-clr", c, () => { c.file = null; c.segments = []; c.thumbs = []; });
@@ -1440,7 +1443,7 @@ export function renderSpeed(ws) {
 
   const dropEl = document.getElementById("spd-drop");
   dropEl.addEventListener("click", async () => {
-    const info = await pickSingleMedia([...VIDEO_EXTS, ...AUDIO_EXTS]);
+    const info = await pickSingleMedia([...VIDEO_EXTS, ...AUDIO_EXTS], ["video", "audio"]);
     if (info) { s.file = info; sounds.drop(); hooks.renderPage(); }
   });
   bindJobInput("speed", "spd-clr", s, () => { s.file = null; });
@@ -1601,7 +1604,7 @@ export function renderVertical(ws) {
 
   const dropEl = document.getElementById("vt-drop");
   dropEl.addEventListener("click", async () => {
-    const info = await pickSingleMedia(VIDEO_EXTS);
+    const info = await pickSingleMedia(VIDEO_EXTS, ["video"]);
     if (info) { v.file = info; v._pvImg = null; v._pvPath = ""; logFileLoaded("vertical", info); sounds.drop(); hooks.renderPage(); }
   });
   bindJobInput("vertical", "vt-clr", v, () => { v.file = null; v._pvImg = null; v._pvPath = ""; });
@@ -1881,12 +1884,12 @@ export function renderGif(ws) {
   dropEl.addEventListener("click", async () => {
     const paths = await pickFiles({ title: t("drop.choose"), filters: [{ name: t("drop.supported"), extensions: [...VIDEO_EXTS, ...IMG_EXTS] }] });
     if (!paths.length) { if (!isTauri()) showToast("Desktop file dialog active in native Tauri app."); return; }
-    const imgOnly = paths.every((p) => IMG_EXTS.includes((p.split(".").pop() || "").toLowerCase()));
-    if (imgOnly) {
+    const info = await readFile(paths[0], ["video", "image"]);
+    if (!info) return;
+    if (info.kind === "image") {
       g.file = null; g.photos = paths; g._strip = []; g._stripPath = "";
       logFileLoaded("gif", paths.map((p) => p.split(/[\\/]/).pop()));
     } else {
-      const info = await invoke("cmd_probe_media", { path: paths[0] });
       g.photos = []; g.file = info; g._strip = []; g._stripPath = "";
       g.start = 0; g.end = Math.min(10, Number((info.duration || 0).toFixed(1)));
       logFileLoaded("gif", info);
@@ -2001,7 +2004,7 @@ export function renderNormalize(ws) {
 
   const dropEl = document.getElementById("nm-drop");
   dropEl.addEventListener("click", async () => {
-    const info = await pickSingleMedia([...VIDEO_EXTS, ...AUDIO_EXTS]);
+    const info = await pickSingleMedia([...VIDEO_EXTS, ...AUDIO_EXTS], ["video", "audio"]);
     if (info) { n.file = info; sounds.drop(); hooks.renderPage(); }
   });
   bindJobInput("normalize", "nm-clr", n, () => { n.file = null; });
