@@ -250,11 +250,11 @@ jobs:
           Wait-Gone 'The remover' 'amara-setup', 'amara-suite', 'Un'
           if ((Test-Path $dir) -or (Test-Path $data)) { throw 'Something is left behind after removing everything' }
 
-          # Installing again while Amara is open and sits in the tray.
+          # Installing again while Amara waits in the tray, as it does after starting with Windows.
           Start-Process $setup -ArgumentList '/S' -Wait
-          '{"close_to_tray":true}' | Set-Content (New-Item -Force (Join-Path $data 'settings_v4.json')) -Encoding utf8NoBOM
-          Start-Process (Join-Path $dir 'amara-suite.exe')
+          Start-Process (Join-Path $dir 'amara-suite.exe') -ArgumentList '--tray'
           Start-Sleep 8
+          if (-not (Get-Process amara-suite -ErrorAction SilentlyContinue)) { throw 'Amara does not wait in the tray' }
           Click $setup 'open'
           Wait-Gone 'The setup' 'amara-setup', ([IO.Path]::GetFileNameWithoutExtension($setup))
           Start-Sleep 6

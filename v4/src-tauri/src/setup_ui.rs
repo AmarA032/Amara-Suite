@@ -192,38 +192,67 @@ fn note(text: &str) {
     }
 }
 
-/// Ends every program that runs from exactly this file and waits until it is gone. Returns how many there were.
-fn end_programs(exe: &Path) -> usize {
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+/// What Amara starts and nobody needs without it. Left alone, its WebView can go on for minutes and keep a whole
+/// processor busy, and FFmpeg would finish a job nobody waits for.
+const HELPERS: [&str; 8] = ["msedgewebview2.exe", "ffmpeg.exe", "ffprobe.exe", "yt-dlp.exe", "deno.exe", "rife-ncnn-vulkan.exe", "whisper-cli.exe",
+    "deep-filter-0.5.6-x86_64-pc-windows-msvc.exe"];
+
+/// Ends every program that runs from exactly this file, with its helpers, and waits until they are gone.
+/// Returns how many programs and helpers there were.
+fn end_programs(exe: &Path) -> (usize, usize) {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
-    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
+    use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
         PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE};
-    let same = |a: &str| fs::canonicalize(a).ok().zip(fs::canonicalize(exe).ok()).is_some_and(|(a, b)| a == b);
-    let mut ended = 0;
+    struct Program { id: u32, parent: u32, name: String, handle: HANDLE, began: u64 }
+    impl Drop for Program { fn drop(&mut self) { unsafe { CloseHandle(self.handle); } } }
+
+    let Ok(wanted) = fs::canonicalize(exe) else { return (0, 0) };
+    let mut all: Vec<Program> = Vec::new();
     unsafe {
-        let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if all == INVALID_HANDLE_VALUE { return 0; }
+        let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if list == INVALID_HANDLE_VALUE { return (0, 0); }
         let mut entry: PROCESSENTRY32W = std::mem::zeroed();
         entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-        let mut more = Process32FirstW(all, &mut entry);
+        let mut more = Process32FirstW(list, &mut entry);
         while more != 0 {
-            let name = String::from_utf16_lossy(&entry.szExeFile);
-            if name.trim_end_matches('\0').eq_ignore_ascii_case(EXE) && entry.th32ProcessID != std::process::id() {
-                let program = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, 0, entry.th32ProcessID);
-                if !program.is_null() {
-                    let (mut path, mut len) = ([0u16; 1024], 1024u32);
-                    if QueryFullProcessImageNameW(program, 0, path.as_mut_ptr(), &mut len) != 0 && same(&String::from_utf16_lossy(&path[..len as usize])) {
-                        ended += usize::from(TerminateProcess(program, 0) != 0);
-                        WaitForSingleObject(program, 5000);
-                    }
-                    CloseHandle(program);
+            let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..len]).to_ascii_lowercase();
+            if (name == EXE || HELPERS.contains(&name.as_str())) && entry.th32ProcessID != std::process::id() {
+                let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, 0, entry.th32ProcessID);
+                if !handle.is_null() {
+                    let mut times: [FILETIME; 4] = std::mem::zeroed();
+                    let [began, ended, kernel, user] = &mut times;
+                    GetProcessTimes(handle, began, ended, kernel, user);
+                    let began = (began.dwHighDateTime as u64) << 32 | began.dwLowDateTime as u64;
+                    all.push(Program { id: entry.th32ProcessID, parent: entry.th32ParentProcessID, name, handle, began });
                 }
             }
-            more = Process32NextW(all, &mut entry);
+            more = Process32NextW(list, &mut entry);
         }
-        CloseHandle(all);
+        CloseHandle(list);
     }
-    ended
+    let runs_here = |p: &Program| {
+        let (mut path, mut len) = ([0u16; 1024], 1024u32);
+        p.name == EXE && unsafe { QueryFullProcessImageNameW(p.handle, 0, path.as_mut_ptr(), &mut len) } != 0
+            && fs::canonicalize(String::from_utf16_lossy(&path[..len as usize])).is_ok_and(|p| p == wanted)
+    };
+    let mut ours: Vec<usize> = (0..all.len()).filter(|&i| runs_here(&all[i])).collect();
+    let programs = ours.len();
+    // Windows gives numbers out again, so a helper only counts when it is younger than the program it belongs to.
+    let mut next = 0;
+    while next < ours.len() {
+        let (id, began) = (all[ours[next]].id, all[ours[next]].began);
+        for i in 0..all.len() {
+            if all[i].parent == id && all[i].began >= began && all[i].name != EXE && !ours.contains(&i) { ours.push(i); }
+        }
+        next += 1;
+    }
+    unsafe {
+        for &i in &ours { TerminateProcess(all[i].handle, 0); }
+        for &i in &ours { WaitForSingleObject(all[i].handle, 5000); }
+    }
+    (programs, ours.len() - programs)
 }
 
 /// The screens say beforehand that Amara will be closed. NSIS would ask it politely through Windows, and since Amara may
@@ -231,12 +260,14 @@ fn end_programs(exe: &Path) -> usize {
 fn close_app(folder: &Path) {
     let exe = folder.join(EXE);
     if !is_running(&exe) { return note("Amara is not open"); }
-    let ended = end_programs(&exe);
+    note("Amara is open");
+    let (programs, helpers) = end_programs(&exe);
     let free = wait_until(Duration::from_secs(10), || !is_running(&exe));
-    note(&format!("closed Amara, {ended} running, file free: {free}"));
+    note(&format!("closed it: {programs} and {helpers} helpers, file free: {free}"));
 }
 
 fn install(setup: &Path, folder: &Path, shortcut: bool) -> Result<(), String> {
+    note(&format!("install, {:?} is there", installed_version(folder)));
     if !can_install(folder) {
         return Err(format!("No access to {}", folder.display()));
     }
@@ -268,6 +299,7 @@ fn install(setup: &Path, folder: &Path, shortcut: bool) -> Result<(), String> {
 }
 
 fn remove(folder: &Path, data: bool) -> Result<(), String> {
+    note(&format!("remove, settings too: {data}"));
     close_app(folder);
     let uninstaller = folder.join("uninstall.exe");
     let mut command = Command::new(&uninstaller);
@@ -440,22 +472,24 @@ mod tests {
     }
 
     #[test]
-    fn only_the_program_of_this_folder_is_ended() {
-        // Something small that waits, once under our name in our folder and once in another.
+    fn only_the_program_of_this_folder_and_its_helpers_are_ended() {
+        use std::process::{Child, Stdio};
         let (ours, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let start = |dir: &Path| {
-            let exe = dir.join(EXE);
-            fs::copy(r"C:\Windows\System32\PING.EXE", &exe).unwrap();
-            Command::new(exe).args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).creation_flags(crate::ffmpeg::CREATE_NO_WINDOW).spawn().unwrap()
+        let ping = Path::new(r"C:\Windows\System32\PING.EXE");
+        // A command prompt under our name that starts something which waits, called ffmpeg.exe or something unknown.
+        let start = |dir: &Path, helper: &str| -> Child {
+            fs::copy(r"C:\Windows\System32\cmd.exe", dir.join(EXE)).unwrap();
+            fs::copy(ping, dir.join(helper)).unwrap();
+            Command::new(dir.join(EXE)).current_dir(dir).raw_arg(format!("/c .\\{helper} -n 30 127.0.0.1")).stdout(Stdio::null())
+                .creation_flags(crate::ffmpeg::CREATE_NO_WINDOW).spawn().unwrap()
         };
-        let (mut a, mut b) = (start(ours.path()), start(other.path()));
-        std::thread::sleep(Duration::from_millis(300));
-        let began = Instant::now();
-        close_app(ours.path());
-        assert!(began.elapsed() < Duration::from_secs(3));
+        let (mut a, mut b) = (start(ours.path(), "ffmpeg.exe"), start(other.path(), "ffmpeg.exe"));
+        assert!(wait_until(Duration::from_secs(5), || is_running(&ours.path().join("ffmpeg.exe")) && is_running(&other.path().join("ffmpeg.exe"))));
+        assert_eq!(end_programs(&ours.path().join(EXE)), (1, 1));
         assert!(a.try_wait().unwrap().is_some() && b.try_wait().unwrap().is_none());
-        assert!(!is_running(&ours.path().join(EXE)) && is_running(&other.path().join(EXE)));
-        let _ = b.kill();
+        assert!(wait_until(Duration::from_secs(3), || !is_running(&ours.path().join(EXE)) && !is_running(&ours.path().join("ffmpeg.exe"))));
+        assert!(is_running(&other.path().join("ffmpeg.exe")));
+        assert_eq!(end_programs(&other.path().join(EXE)), (1, 1));
         let _ = b.wait();
     }
 
